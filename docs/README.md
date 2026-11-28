@@ -29,6 +29,14 @@ successor CLI. The walkthrough covers first activation, current evidence,
 correction, justified replanning and base closeout.
 
 Current adopted work is tracked by the [active roadmap](roadmap/).
+The two [cockpit consumer Epics](roadmap/README.md#cockpit-consumer-epics) are
+Planned. [PANEL](roadmap/README.md#panel-cockpit-read-profile) declares the
+read-only observer profile that Gul uses and follows the
+[cockpit read profile dossier](todo/TODO-podway-cockpit-read-profile.md).
+[XREFS](roadmap/README.md#xrefs-session-correlation-refs) records correlation
+refs on a session at `start` and follows the
+[session correlation refs dossier](todo/TODO-podway-session-correlation-refs.md).
+No target release is assigned.
 [HANDS](roadmap/README.md#hands-hands-on-usability-corrections) completed the
 ten usability corrections from the `v0.2.18` hands-on evaluation. The
 [CLI specification](specs/interfaces/cli-specification.md) and

@@ -61,3 +61,6 @@ narrative architecture and specifications when sources conflict.
   retained execution history and a new-session-only single-model cutover;
   implementation remains planned under FRAME, GROUP, TRACE and ADOPT, with
   product and preset supersession at ADOPT-001.
+- ADR-0045 and ADR-0046 are reserved and unwritten. PANEL-001 and XREFS-001 of
+  the [cockpit consumer Epics](../roadmap/README.md#cockpit-consumer-epics)
+  author them; use ADR-0047 for any other new decision.

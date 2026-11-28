@@ -102,6 +102,14 @@ must not use the release-program identifier as a synthetic epic or task prefix.
 
 ## Current adopted dossiers
 
+- The [cockpit read profile dossier](TODO-podway-cockpit-read-profile.md)
+  records the design for
+  [PANEL](../roadmap/README.md#panel-cockpit-read-profile): the read-only
+  observer profile for Gul.
+- The [session correlation refs dossier](TODO-podway-session-correlation-refs.md)
+  records the design for
+  [XREFS](../roadmap/README.md#xrefs-session-correlation-refs): correlation refs
+  recorded on a session at `start`.
 - The [execution-group continuation dossier](TODO-podway-continuation-groups.md)
   records the shared design for
   [FRAME, GROUP, TRACE and ADOPT](../roadmap/README.md#execution-group-continuation-program).
@@ -111,14 +119,14 @@ must not use the release-program identifier as a synthetic epic or task prefix.
 
 ## Related candidates
 
-These three documents group possible epic scopes. Their working labels reserve
+These two documents group possible epic scopes. Their working labels reserve
 no roadmap identifiers and establish no task order or implementation commitment.
 Each remains `Candidate`; adoption requires closing its decisions and registering
 bounded work in the active roadmap. Existing-interface guidance was delivered by
 CALLS; AGENT delivered batches and returned observations.
 
 Select work from a concrete product need and each finding's revisit condition.
-These groupings are not three sequential implementation commitments.
+These groupings are not two sequential implementation commitments.
 Independent improvements do not wait for the entire PROOF program. A selected
 scope carries its applicable correctness and verification obligations; grouping
 does not waive them.
@@ -127,7 +135,12 @@ does not waive them.
 |---|---|---|---|
 | Future executor qualification | [Executor integration](TODO-podway-executor-integration.md) | Real adapter and selected-build qualification beyond the bounded INTEG readiness work | Existing real executor candidate |
 | PROOF | [Graph evolution feasibility](TODO-podway-graph-evolution-feasibility.md) | S1-S6 coordination research and the unperformed S7 comparison. The [adopted continuation scope](../roadmap/README.md#execution-group-continuation-program) is complete through FRAME, GROUP, TRACE and ADOPT. | Existing graph and continuation research |
-| WEBUI | [Operations console](TODO-podway-operations-console.md) | Foreground human operations after the graph direction is settled | Existing Web console candidate |
+
+The WEBUI operations-console candidate was retired on 2026-11-29. The owner
+selected Gul as the host of the human operations console, so Podway adds no Web
+host or listener. The [cockpit read profile dossier](TODO-podway-cockpit-read-profile.md#2-verified-context-and-evidence)
+carries its views forward without mutation controls. The candidate owned no
+deferred-feedback entry.
 
 The [deferred-feedback register](../deferred-feedback/README.md) retains each
 feedback ID and source. Candidate-owned details live in the linked candidate;

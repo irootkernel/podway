@@ -20,6 +20,66 @@ sequence, for example `OPTIM-001`. Existing alphanumeric epic IDs, including
 `V2CTR` and `REL12`, and the compact `REL12` task IDs remain unchanged historical
 identifiers. Do not rename completed work to apply the new convention.
 
+## Cockpit Consumer Epics
+
+On 2026-11-29 the owner adopted two development Epics for the Aquarium cockpit
+direction, in which Gul becomes the single frontend and reads Podway as a
+read-only observer. PANEL and XREFS are separately accepted Epics with a fixed
+order, not a release program, and no target release is assigned. Complete
+PANEL, then XREFS. Complete each Epic's own checks, independent assessment and
+actual acceptance before starting the next Epic. At most the first unfinished
+Task is In Progress, In Review or Blocked; later Tasks remain Planned. Tasks run
+in numeric order within each Epic and depend on their immediate predecessor.
+
+Each Epic has its own Detailed SOT: the
+[cockpit read profile dossier](../todo/TODO-podway-cockpit-read-profile.md) for
+PANEL and the
+[session correlation refs dossier](../todo/TODO-podway-session-correlation-refs.md)
+for XREFS. The normative shared interface text is Aquarium interface set v1 in
+the Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`,
+commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`.
+
+Podway keeps its Output v4 and Error v2 envelopes, its daemon-free model and its
+exact-manifest Store refusal. An observer never mutates Podway state. Refs are
+recorded on `start` only and never enter any identity or digest. ADR-0045 and
+ADR-0046 are reserved for the first Task of each Epic; no later Task of an Epic
+starts before its ADR is Accepted. A worktree listing command, HEAD reading,
+refs on mutations, a writer predecessor and consumer-repository edits are
+outside both Epics. The deferred read-compatibility class remains
+[DF-057](../deferred-feedback/README.md). Release, installation and consumer
+activation remain separately authorized.
+
+## PANEL — Cockpit Read Profile
+
+Dependencies: none; prior Epics are Completed. Status: Planned.
+Detailed SOT: [cockpit read profile dossier](../todo/TODO-podway-cockpit-read-profile.md).
+Execution owner: `aquarium:epic-handler` when explicitly invoked.
+Target release: unassigned.
+
+| id | title | status | goal | references |
+|---|---|---|---|---|
+| `PANEL-001` | Accept ADR-0045 and register read-profile contracts | Planned | Write and obtain acceptance of ADR-0045 for external read-only observers, the declared envelopes and the registered mapping. Add requirement text, register the closed read-profile and paged archive-list schemas with their Output v4 result branches, and add the canonical read-profile declaration with its verifier check. Serve nothing new. Done when the contract verifier passes and every existing result keeps its family, fields and formatting; the identity result changes only in the manifest digest it reports. | [Declared envelopes and mapping](../todo/TODO-podway-cockpit-read-profile.md#41-declared-envelopes-and-registered-mapping) |
+| `PANEL-002` | Serve keyset-paged archive list | Planned | Select the new closed family with `--limit` or `--page-token`, page over the existing newest-first order and keep the flagless result unchanged. Done when page-boundary, equal-timestamp, concurrent archive and purge, token-refusal and flagless byte-identity tests pass. | [Paged archive list](../todo/TODO-podway-cockpit-read-profile.md#43-paged-archive-list) |
+| `PANEL-003` | Serve the read-profile handshake | Planned | Serve `version --json --read-schemas` with the manifest digest, per-generation read families, remote eligibility and the static per-code error table. Done when every catalogued read and error code appears exactly once, `version --json` is byte-identical at a fixed version, and the identity result keeps its schema and formatting with a digest equal to the enrolled manifest. | [Read-profile handshake](../todo/TODO-podway-cockpit-read-profile.md#42-read-profile-handshake) |
+| `PANEL-004` | Publish the observer consumer contract | Planned | Add the read-only observer specification with the polling limits, typed-state presentation, sensitivity table and the carried console views, and update the runtime skill. Done when the documentation and skill verifiers pass. | [Observer consumer contract](../todo/TODO-podway-cockpit-read-profile.md#44-observer-consumer-contract) |
+| `PANEL-005` | Qualify PANEL and prepare closeout | Planned | Pass `make test`, an independent whole-Epic review and the isolated two-process observer check. Promote durable owners and retire the PANEL dossier under owner approval. | [Verification](../todo/TODO-podway-cockpit-read-profile.md#7-verification-and-release-acceptance) |
+
+## XREFS — Session Correlation Refs
+
+Dependencies: completed [PANEL](#panel-cockpit-read-profile). Status: Planned.
+Detailed SOT: [session correlation refs dossier](../todo/TODO-podway-session-correlation-refs.md).
+Execution owner: `aquarium:epic-handler` when explicitly invoked.
+Target release: unassigned.
+
+| id | title | status | goal | references |
+|---|---|---|---|---|
+| `XREFS-001` | Accept ADR-0046 and register ref contracts | Planned | Write and obtain acceptance of ADR-0046 for session context refs and Store generation 17. Bind the ref grammar and bounds to the cited interface revision, add requirement text and register the closed session-context schema with its Output v4 result branch. Serve nothing new. Done when the contract verifier passes. | [Ref grammar, bounds and merge](../todo/TODO-podway-session-correlation-refs.md#41-context-ref-grammar-bounds-and-merge) |
+| `XREFS-002` | Implement ref values, decoding and merge | Planned | Add the pure ref value type, bounded ambient decoding and the explicit-then-ambient merge without persistence. Done when bounds, order, de-duplication, fail-closed explicit refs and dropped ambient refs are tested. | [Ref grammar, bounds and merge](../todo/TODO-podway-session-correlation-refs.md#41-context-ref-grammar-bounds-and-merge) |
+| `XREFS-003` | Introduce Store generation 17 | Planned | Add the generation 17 DDL with session-scoped ref rows outside every digest, refuse generation 16 before SQLite admission and extend legacy guidance and upgrade QA with an authentic generation 16 fixture. Done when refusal is byte-identical with no SHM and ref retention and removal tests pass. | [Store generation 17](../todo/TODO-podway-session-correlation-refs.md#43-store-generation-17) |
+| `XREFS-004` | Record refs on start | Planned | Accept `--context-ref` and the ambient value on `start` only and store the merged refs with the new session. Done when refs change no request identity, replay keeps the first refs, and no journal row, template, recipe, guidance or delegation package contains a ref. | [Recording on start](../todo/TODO-podway-session-correlation-refs.md#42-recording-on-start) |
+| `XREFS-005` | Serve the session context read | Planned | Serve `context show` for current and archived sessions, enroll it in the read-profile declaration and update specifications and the runtime skill. Done when the read is write-free, fenced and bounded in both generations. | [Session context read](../todo/TODO-podway-session-correlation-refs.md#44-session-context-read) |
+| `XREFS-006` | Qualify XREFS and prepare closeout | Planned | Pass `make test`, an independent whole-Epic review and the release upgrade scenario with the generation 16 fixture. Promote durable owners and retire the XREFS dossier under owner approval. | [Verification](../todo/TODO-podway-session-correlation-refs.md#7-verification-and-release-acceptance) |
+
 ## HANDS — Hands-on Usability Corrections
 
 Dependencies: completed [ADOPT](#adopt-product-adoption-and-qualification). Status: Completed.
