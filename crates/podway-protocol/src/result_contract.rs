@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use crate::{
     CommandNameV1, MAX_WORKSPACE_ROOT_SCALARS_V1, OUTPUT_SCHEMA_V4, ProtocolError, RequestIdV1,
     Rfc3339MillisV1,
-    read_profile::{READ_PROFILE_RESULT_SCHEMA_V1, read_profile_keys_are_unique_v1},
+    read_profile::{READ_PROFILE_RESULT_SCHEMA_V1, validate_read_profile_semantics},
     serialized_json_len_v1, validate_json_document_depth, validate_json_map_depth,
 };
 
@@ -1707,7 +1707,7 @@ pub fn result_schema_top_level_fields_v2(
 }
 fn validate_result_correlations_v2(schema: &str, result: &Map<String, Value>) -> bool {
     match schema {
-        READ_PROFILE_RESULT_SCHEMA_V1 => read_profile_keys_are_unique_v1(result),
+        READ_PROFILE_RESULT_SCHEMA_V1 => validate_read_profile_semantics(result),
         "podway.terminal-disposition-result/v2" => result
             .get("session_revision")
             .zip(
@@ -2695,11 +2695,11 @@ pub fn validate_daemon_free_document_v1(schema: &str, value: &Value) -> bool {
         && match schema {
             READ_PROFILE_RESULT_SCHEMA_V1 => value
                 .as_object()
-                .is_some_and(read_profile_keys_are_unique_v1),
+                .is_some_and(validate_read_profile_semantics),
             OUTPUT_SCHEMA_V4 if value["result"]["schema"] == READ_PROFILE_RESULT_SCHEMA_V1 => value
                 ["result"]
                 .as_object()
-                .is_some_and(read_profile_keys_are_unique_v1),
+                .is_some_and(validate_read_profile_semantics),
             _ => true,
         }
 }

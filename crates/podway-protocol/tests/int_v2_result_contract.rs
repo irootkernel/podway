@@ -3892,6 +3892,32 @@ fn panel003_read_profile_rejects_duplicate_keys() {
 }
 
 #[test]
+fn panel003_read_profile_rejects_invalid_generation_variants() {
+    let schema = "podway.read-profile-result/v1";
+    let profile = examples().remove(schema).unwrap();
+    for selectors in [&[Some(1)][..], &[Some(1), Some(1)], &[None, Some(2)]] {
+        let mut invalid = profile.clone();
+        let variants = invalid["read_schemas"][0]["variants"]
+            .as_array_mut()
+            .unwrap();
+        // Keep the original distinct schema families even when selectors repeat.
+        variants.truncate(selectors.len());
+        for (variant, selector) in variants.iter_mut().zip(selectors) {
+            variant["selector_value"] = json!(selector);
+        }
+        assert_invalid("schemas/read-profile-result-v1.schema.json", &invalid);
+        assert!(
+            validate_command_result_v2("version", &invalid).is_err(),
+            "accepted selectors {selectors:?}"
+        );
+        assert!(
+            !validate_daemon_free_document_v1(schema, &invalid),
+            "accepted selectors {selectors:?}"
+        );
+    }
+}
+
+#[test]
 fn cntrt002_writer_mismatch_example_matches_catalog_and_writer_recovery() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/v2/protocol/current-contracts.json"

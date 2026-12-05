@@ -2,6 +2,7 @@
 
 use std::{
     fs::{self, File},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
@@ -201,14 +202,18 @@ fn poll(fixture: &Fixture, cached: &mut Option<Marker>) -> Result<Value, Output>
     Ok(response)
 }
 
+fn wait_for_poll_interval(last_poll_start: Option<Instant>) {
+    if let Some(previous) = last_poll_start {
+        thread::sleep((previous + POLL_INTERVAL).saturating_duration_since(Instant::now()));
+    }
+}
+
 fn scheduled_poll(
     last_poll_start: &mut Option<Instant>,
     fixture: &Fixture,
     cached: &mut Option<Marker>,
 ) -> Result<Value, Output> {
-    if let Some(previous) = *last_poll_start {
-        thread::sleep((previous + POLL_INTERVAL).saturating_duration_since(Instant::now()));
-    }
+    wait_for_poll_interval(*last_poll_start);
     let started = Instant::now();
     assert!(
         last_poll_start.is_none_or(|previous| started.duration_since(previous) >= POLL_INTERVAL)
@@ -369,6 +374,43 @@ fn paths(fixture: &Fixture) -> (PathBuf, [PathBuf; 2]) {
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RuntimeMetadata {
+    paths: Vec<PathBuf>,
+    database_size: u64,
+    database_dev: u64,
+    database_inode: u64,
+    database_mtime: (i64, i64),
+    database_ctime: (i64, i64),
+}
+
+fn runtime_metadata(fixture: &Fixture) -> RuntimeMetadata {
+    // Opening and closing a SQLite file here could release this process's POSIX locks.
+    let runtime = fixture.0.join(".podway/runtime");
+    let database = fs::symlink_metadata(runtime.join("state.sqlite3")).unwrap();
+    let mut pending = vec![runtime];
+    let mut paths = Vec::new();
+    while let Some(path) = pending.pop() {
+        if fs::symlink_metadata(&path).unwrap().is_dir() {
+            pending.extend(
+                fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        }
+        paths.push(path);
+    }
+    paths.sort_unstable();
+    RuntimeMetadata {
+        paths,
+        database_size: database.len(),
+        database_dev: database.dev(),
+        database_inode: database.ino(),
+        database_mtime: (database.mtime(), database.mtime_nsec()),
+        database_ctime: (database.ctime(), database.ctime_nsec()),
+    }
+}
+
 fn assert_quiet(fixture: &Fixture, snapshot: &PodwaySnapshot, label: &str) {
     fixture.assert_podway_snapshot(snapshot);
     let mut hash = Sha256::new();
@@ -462,9 +504,10 @@ fn panel005_observer_preserves_writer_outcomes_and_store_bytes() {
         "1",
     ];
     assert_eq!(state["result"]["cursor"]["session_revision"], revision);
+    let item_id = "implementation-summary";
     let set = [
         "set",
-        "implementation-summary",
+        item_id,
         "The observer and writer share an owned fixture.",
         "--if-workspace-uuid",
         &workspace,
@@ -477,15 +520,18 @@ fn panel005_observer_preserves_writer_outcomes_and_store_bytes() {
         "--idempotency-key",
         "held-set",
     ];
+    wait_for_poll_interval(last_poll_start);
     let lock = hold_fixture_sqlite_writer(&fixture);
     let mut held = launch(&fixture.0, true, &set, None);
     wait_for_scoped_store_lease(&fixture, &mut [&mut held]);
+    let metadata = runtime_metadata(&fixture);
     let status = scheduled_poll(&mut last_poll_start, &fixture, &mut cached).unwrap();
-    assert_eq!(cached, Some(pre_commit));
-    assert_eq!(status["result"]["cursor"], state["result"]["cursor"]);
     let detail = read(&fixture, OBSERVE, &["observe"]);
     let groups = read(&fixture, GROUPS, &["group", "list", "--session", session_a]);
     let history = read(&fixture, HISTORY, &history_args);
+    assert_eq!(runtime_metadata(&fixture), metadata, "held set");
+    assert_eq!(cached, Some(pre_commit));
+    assert_eq!(status["result"]["cursor"], state["result"]["cursor"]);
     for response in [&detail, &groups, &history] {
         assert_eq!(marker(response), pre_commit);
     }
@@ -519,6 +565,29 @@ fn panel005_observer_preserves_writer_outcomes_and_store_bytes() {
         4,
         "refresh",
     );
+    let previous = cached.unwrap();
+    let status = scheduled_poll(&mut last_poll_start, &fixture, &mut cached).unwrap();
+    let refreshed = marker(&status);
+    assert_eq!(cached, Some(refreshed));
+    assert_eq!(refreshed.0, previous.0);
+    assert!(refreshed.1 > previous.1);
+    assert_eq!(refreshed, marker(&committed));
+    let updated = read(&fixture, OBSERVE, &["observe"]);
+    assert_eq!(marker(&updated), refreshed);
+    assert_eq!(updated["result"]["cursor"], committed["result"]["cursor"]);
+    let item = updated["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["item"] == item_id)
+        .unwrap();
+    assert_eq!(item["recorded"], true);
+    assert_eq!(item["revision"], 1);
+    assert_eq!(
+        item["revision"],
+        committed["result"]["items"][0]["revision"]
+    );
+
     let restarted = read(&fixture, HISTORY, &history_args);
     assert_eq!(marker(&restarted), marker(&committed));
     assert_eq!(restarted["result"]["session_revision"], revision + 1);
@@ -634,7 +703,7 @@ fn panel005_observer_preserves_writer_outcomes_and_store_bytes() {
         1,
         "empty",
     );
-    assert_eq!(cached, Some(pre_commit));
+    assert_eq!(cached, Some(refreshed));
     let first_page = read(&fixture, ARCHIVE, &["archive", "list", "--limit", "1"]);
     let token = first_page["result"]["next_page_token"].as_str().unwrap();
     let second_page = read(
@@ -736,7 +805,9 @@ fn panel005_observer_preserves_writer_outcomes_and_store_bytes() {
     let lock = hold_fixture_sqlite_writer(&fixture);
     let mut held = launch(&fixture.0, true, &purge, None);
     wait_for_scoped_store_lease(&fixture, &mut [&mut held]);
+    let metadata = runtime_metadata(&fixture);
     let concurrent = read(&fixture, ARCHIVE, &["archive", "list", "--limit", "1"]);
+    assert_eq!(runtime_metadata(&fixture), metadata, "held archive purge");
     assert_eq!(marker(&concurrent), archived);
     assert_eq!(concurrent["result"], before_purge["result"]);
     assert_live(&mut held);

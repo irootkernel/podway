@@ -36,7 +36,7 @@ pub fn read_profile_result_v1() -> Map<String, Value> {
 
 // JSON Schema's uniqueItems compares whole rows. The contract also requires
 // uniqueness when rows share a key and differ in other fields.
-pub(crate) fn read_profile_keys_are_unique_v1(result: &Map<String, Value>) -> bool {
+pub(crate) fn validate_read_profile_semantics(result: &Map<String, Value>) -> bool {
     let mut reads = HashSet::new();
     let mut errors = HashSet::new();
     result["read_schemas"].as_array().is_some_and(|rows| {
@@ -45,6 +45,16 @@ pub(crate) fn read_profile_keys_are_unique_v1(result: &Map<String, Value>) -> bo
                 .as_str()
                 .zip(row["command"].as_str())
                 .is_some_and(|key| reads.insert(key))
+                && row["variants"]
+                    .as_array()
+                    .is_some_and(|variants| match variants.as_slice() {
+                        [shared] => shared.get("selector_value").is_some_and(Value::is_null),
+                        [first, second] => {
+                            first["selector_value"].as_u64() == Some(1)
+                                && second["selector_value"].as_u64() == Some(2)
+                        }
+                        _ => false,
+                    })
         })
     }) && result["errors"].as_array().is_some_and(|rows| {
         rows.iter()

@@ -46,8 +46,21 @@
         "local_effects": { "type": "array", "maxItems": 1, "items": { "const": "lock" } },
         "selector": { "const": "contract_generation" },
         "variants": {
-          "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
-          "items": { "$ref": "#/$defs/variant" }
+          "type": "array", "uniqueItems": true,
+          "items": { "$ref": "#/$defs/variant" },
+          "oneOf": [
+            {
+              "minItems": 1, "maxItems": 1,
+              "prefixItems": [{ "properties": { "selector_value": { "const": null } } }]
+            },
+            {
+              "minItems": 2, "maxItems": 2,
+              "prefixItems": [
+                { "properties": { "selector_value": { "const": 1 } } },
+                { "properties": { "selector_value": { "const": 2 } } }
+              ]
+            }
+          ]
         }
       }
     },

@@ -1450,7 +1450,7 @@
       {
         "id": "urn:podway:schema:read-profile-result:v1",
         "path": "schemas/read-profile-result-v1.schema.json",
-        "sha256": "sha256:5a8ce9ad26ba5aabb88e408bd98ef2628a422e5c2250f8f149ae9b9146b24c6b"
+        "sha256": "sha256:65f2156a064f8d7fe1b0c102fa160021e5b43536699b2cb6f2a688a423530b4b"
       },
       {
         "id": "urn:podway:schema:recoverable-v2-runtime-error-details:v2",

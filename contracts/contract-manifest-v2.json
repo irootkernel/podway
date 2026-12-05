@@ -48,7 +48,7 @@
     {
       "kind": "catalog",
       "path": "release/dolgorae-adapter-contract-v3.json",
-      "sha256": "sha256:7570fe980d512456c62165e15bb865156e95d25a8ecdd8a37267e40ca13fd9c2"
+      "sha256": "sha256:7119ada611319c40145197025b4b78e1f60cb1ca6c9bda83fe88076027fa818c"
     },
     {
       "kind": "schema",
@@ -373,7 +373,7 @@
     {
       "kind": "schema",
       "path": "schemas/read-profile-result-v1.schema.json",
-      "sha256": "sha256:5a8ce9ad26ba5aabb88e408bd98ef2628a422e5c2250f8f149ae9b9146b24c6b"
+      "sha256": "sha256:65f2156a064f8d7fe1b0c102fa160021e5b43536699b2cb6f2a688a423530b4b"
     },
     {
       "kind": "schema",
@@ -931,7 +931,7 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:2ef31c54a015ae7ceb1d6855be43e286a7837a9c194fee4cb10110bf3f65baac",
+  "digest": "sha256:59ac63a58840bf78726d8c4b5e33318344a06b2ed09bdea00e275e797a8a90af",
   "product": "podway",
   "product_version": "0.2.19",
   "schema_version": "podway.contract-manifest/v2"
