@@ -31,13 +31,15 @@ actual acceptance before starting the next Epic. At most the first unfinished
 Task is In Progress, In Review or Blocked; later Tasks remain Planned. Tasks run
 in numeric order within each Epic and depend on their immediate predecessor.
 
-Each Epic has its own Detailed SOT: the
-[cockpit read profile dossier](../todo/TODO-podway-cockpit-read-profile.md) for
-PANEL and the
-[session correlation refs dossier](../todo/TODO-podway-session-correlation-refs.md)
-for XREFS. The normative shared interface text is Aquarium interface set v1 in
-the Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`,
-commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`.
+[PANEL](#panel-cockpit-read-profile) is Completed and retired its temporary
+dossier to durable specifications and qualification records;
+[XREFS](#xrefs-session-correlation-refs) follows the
+[session correlation refs dossier](../todo/TODO-podway-session-correlation-refs.md).
+The normative shared interface text is Aquarium interface set v1 in the Gul
+repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`: PANEL
+binds Rev 1.5.0 (D51), commit `2f75708eacd933c62acf1fbc62af95309bfbb529`, while
+XREFS cites commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712` until XREFS-001
+reviews it.
 
 Podway keeps its Output v4 and Error v2 envelopes, its daemon-free model and its
 exact-manifest Store refusal. An observer never mutates Podway state. Refs are
@@ -51,19 +53,40 @@ activation remain separately authorized.
 
 ## PANEL — Cockpit Read Profile
 
-Dependencies: none; prior Epics are Completed. Status: In Progress.
-Detailed SOT: [cockpit read profile dossier](../todo/TODO-podway-cockpit-read-profile.md).
+Dependencies: none; prior Epics are Completed. Status: Completed.
 Shared interface (PANEL): Gul (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, Aquarium interface set v1, Rev 1.5.0 (D51), commit `2f75708eacd933c62acf1fbc62af95309bfbb529` ([ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md)).
 Execution owner: `aquarium:epic-squad` when explicitly invoked.
+Canonical outcomes: [ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md),
+[read-profile declaration](../../assets/specifications/read-profile-v1.json),
+[JSON contract](../specs/interfaces/json-contract.md#cockpit-read-results),
+[observer consumer contract](../specs/interfaces/observer-consumer-contract.md),
+[runtime skill](../../skills/use-podway/SKILL.md), and
+[integrated qualification](../implementation-tips/testing.md#panel-integrated-qualification).
 Target release: unassigned.
+
+PANEL delivered Podway's read-only cockpit observation profile for Gul under
+Aquarium interface set v1 Rev 1.5.0 (D51). `version --json --read-schemas`
+serves the enrolled `podway.read-profile-result/v1` handshake with 35 active
+typed reads (14 remote-eligible), closed `variants` generation sets, and 108
+static per-code error actions without mutating the native Error v2 catalog.
+`archive list --limit` and `--page-token` serve keyset-paged
+`podway.session-archive-list-result/v3` across both contract generations while
+preserving byte-identical flagless `archive list` v2 and `version --json`.
+
+The full `make test` suite, contract and documentation verifiers, isolated
+two-process observer qualification, clean release-profile binary checks and
+independent whole-Epic validation establish the integrated result. Owner
+acceptance includes retirement of the temporary execution dossier. Release,
+installation, Store migration and consumer-repository changes remain separately
+authorized.
 
 | id | title | status | goal | references |
 |---|---|---|---|---|
-| `PANEL-001` | Accept ADR-0045 and register read-profile contracts | Completed | Write and obtain acceptance of ADR-0045 for external read-only observers, the declared envelopes and the registered mapping. Add requirement text, register the closed read-profile and paged archive-list schemas with their Output v4 result branches, and add the canonical read-profile declaration with its verifier check. Serve nothing new. Done when the contract verifier passes and every existing result keeps its family, fields and formatting; the identity result changes only in `contract_manifest_digest` and the dependent `build_identity` it reports. | [ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md), [Declared envelopes and mapping](../todo/TODO-podway-cockpit-read-profile.md#41-declared-envelopes-and-registered-mapping) |
-| `PANEL-002` | Serve keyset-paged archive list | Completed | Select the new closed family with `--limit` or `--page-token`, page over the existing newest-first order and keep the flagless result unchanged. Done when page-boundary, equal-timestamp, concurrent archive and purge, token-refusal and flagless byte-identity tests pass. | [Paged archive list](../todo/TODO-podway-cockpit-read-profile.md#43-paged-archive-list) |
-| `PANEL-003` | Serve the read-profile handshake | Completed | Serve `version --json --read-schemas` with the manifest digest, per-generation read families, remote eligibility and the static per-code error table. Done when every catalogued read and error code appears exactly once, `version --json` is byte-identical at a fixed version, and the identity result keeps its schema and formatting with a digest equal to the enrolled manifest. | [Read-profile handshake](../todo/TODO-podway-cockpit-read-profile.md#42-read-profile-handshake) |
-| `PANEL-004` | Publish the observer consumer contract | Completed | Add the read-only observer specification with the polling limits, typed-state presentation, sensitivity table and the carried console views, and update the runtime skill. Done when the documentation and skill verifiers pass. | [Observer consumer contract](../todo/TODO-podway-cockpit-read-profile.md#44-observer-consumer-contract) |
-| `PANEL-005` | Qualify PANEL and prepare closeout | Completed | Pass `make test`, an independent whole-Epic review and the isolated two-process observer check. Promote durable owners and retire the PANEL dossier under owner approval. | [Verification](../todo/TODO-podway-cockpit-read-profile.md#7-verification-and-release-acceptance) |
+| `PANEL-001` | Accept ADR-0045 and register read-profile contracts | Completed | Write and obtain acceptance of ADR-0045 for external read-only observers, the declared envelopes and the registered mapping. Add requirement text, register the closed read-profile and paged archive-list schemas with their Output v4 result branches, and add the canonical read-profile declaration with its verifier check. Serve nothing new. Done when the contract verifier passes and every existing result keeps its family, fields and formatting; the identity result changes only in `contract_manifest_digest` and the dependent `build_identity` it reports. | [ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md), [Cockpit read results](../specs/interfaces/json-contract.md#cockpit-read-results) |
+| `PANEL-002` | Serve keyset-paged archive list | Completed | Select the new closed family with `--limit` or `--page-token`, page over the existing newest-first order and keep the flagless result unchanged. Done when page-boundary, equal-timestamp, concurrent archive and purge, token-refusal and flagless byte-identity tests pass. | [Cockpit read results](../specs/interfaces/json-contract.md#cockpit-read-results) |
+| `PANEL-003` | Serve the read-profile handshake | Completed | Serve `version --json --read-schemas` with the manifest digest, per-generation read families, remote eligibility and the static per-code error table. Done when every catalogued read and error code appears exactly once, `version --json` is byte-identical at a fixed version, and the identity result keeps its schema and formatting with a digest equal to the enrolled manifest. | [Cockpit read results](../specs/interfaces/json-contract.md#cockpit-read-results), [ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md) |
+| `PANEL-004` | Publish the observer consumer contract | Completed | Add the read-only observer specification with the polling limits, typed-state presentation, sensitivity table and the carried console views, and update the runtime skill. Done when the documentation and skill verifiers pass. | [Observer consumer contract](../specs/interfaces/observer-consumer-contract.md) |
+| `PANEL-005` | Qualify PANEL and prepare closeout | Completed | Pass `make test`, an independent whole-Epic review and the isolated two-process observer check. Promote durable owners and prepare owner-approved dossier retirement. | [Integrated qualification](../implementation-tips/testing.md#panel-integrated-qualification) |
 
 ## XREFS — Session Correlation Refs
 

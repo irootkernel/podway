@@ -4,6 +4,15 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ## v0.2.20 - Unreleased
 
+### Added
+
+- Serve `version --json --read-schemas` (`podway.read-profile-result/v1`) declaring active per-generation read schemas, remote eligibility, and static per-code error actions, and serve keyset-paged `archive list --limit` / `--page-token` (`podway.session-archive-list-result/v3`) while keeping flagless `archive list` v2 and `version --json` unchanged.
+- Publish the read-only observer consumer contract and updated `use-podway` runtime skill guidance for external cockpit polling and field-sensitivity boundaries.
+
+### Changed
+
+- Enroll the cockpit read-profile schemas and canonical declaration in `contracts/contract-manifest-v2.json`; Stores written under the prior `v0.2.19` manifest continue to fail closed with `WORKSPACE_CONTRACT_MISMATCH`.
+
 ## v0.2.19 - 2026-11-26
 
 ### Changed

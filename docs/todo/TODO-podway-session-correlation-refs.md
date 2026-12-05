@@ -23,8 +23,9 @@ cockpit direction. The decision record is Appendix A of the cited interface
 set. D10, D11, D13, D17 and D25 shape this plan, and D18 approves the
 recommendations Podway made during that review. Under D38 each cockpit Epic has
 its own dossier: [PANEL](../roadmap/README.md#panel-cockpit-read-profile)
-follows the [cockpit read profile dossier](TODO-podway-cockpit-read-profile.md)
-and completes first.
+completed first, retiring its dossier to
+[ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md)
+and the [observer consumer contract](../specs/interfaces/observer-consumer-contract.md).
 
 This dossier cites the shared interface text and does not copy it. XREFS-001
 reads the cited revision before writing ADR-0046. If that text conflicts with a

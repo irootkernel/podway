@@ -102,10 +102,6 @@ must not use the release-program identifier as a synthetic epic or task prefix.
 
 ## Current adopted dossiers
 
-- The [cockpit read profile dossier](TODO-podway-cockpit-read-profile.md)
-  records the design for
-  [PANEL](../roadmap/README.md#panel-cockpit-read-profile): the read-only
-  observer profile for Gul.
 - The [session correlation refs dossier](TODO-podway-session-correlation-refs.md)
   records the design for
   [XREFS](../roadmap/README.md#xrefs-session-correlation-refs): correlation refs
@@ -138,7 +134,7 @@ does not waive them.
 
 The WEBUI operations-console candidate was retired on 2026-11-29. The owner
 selected Gul as the host of the human operations console, so Podway adds no Web
-host or listener. The [cockpit read profile dossier](TODO-podway-cockpit-read-profile.md#2-verified-context-and-evidence)
+host or listener. The [observer consumer contract](../specs/interfaces/observer-consumer-contract.md#console-and-paging)
 carries its views forward without mutation controls. The candidate owned no
 deferred-feedback entry.
 
