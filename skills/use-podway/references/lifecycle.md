@@ -1,11 +1,40 @@
 # Workspace and Session Lifecycle
 
-Read for an authorized initialization, start/replacement, archive/purge,
-cancel/reset, workspace removal or repair. Preserve the exact target and deletion
-boundary; one operation does not authorize another.
+Read for observation or an authorized initialization, start/replacement,
+archive/purge, cancel/reset, workspace removal or repair. Preserve the exact
+target and deletion boundary. Each operation requires its own authority.
 
 Apply the shared [command execution](../SKILL.md#command-execution) rules to the
 command forms below; fenced templates do not supply semantic decisions.
+
+## Read-only observation
+
+1. In a fixed neutral non-repository directory, run
+   `podway version --json --identity` with the registered absolute binary and no
+   target flag. Require `podway.output/v4` and `podway.version-result/v2`.
+2. Skip `--read-schemas` only for the recognized pre-PANEL `v0.2.19` identity
+   whose `contract_manifest_digest` matches the operator pin and
+   `sha256:5adf1b330eadafaf6f5e72f3741d0289c76a6d1753fb39a88ee0fd3ccae0c5ea`.
+   Use the registered interim reads, flagless archive list v2 and the interim
+   static error table for that identity.
+3. For every other identity, run `podway version --json --read-schemas` in the
+   same neutral directory without a target flag. Require `podway.output/v4`
+   and `podway.read-profile-result/v1`. Verify exact `product`, `version`,
+   `contract_manifest_schema` and `contract_manifest_digest` equality across
+   both probes, and match the digest to the operator pin. Validate the entire
+   handshake and bind registered reads to their exact `(route, command)`,
+   target and accepted generation-2 or shared schema. Refuse inconsistent
+   identity or missing required reads.
+
+Run admitted reads with `--contract-generation 2`, explicit absolute
+`--worktree` and `--json`. Use the static error classes and polling limits in the
+[observer consumer contract](../../../docs/specs/interfaces/observer-consumer-contract.md)
+from the matching source revision. If only the skill is installed, find
+`docs/specs/interfaces/observer-consumer-contract.md` in the validated source
+commit or matching published tag for the verified binary.
+
+Observer work ends at typed reads and presentation. Omit mutation and recovery
+guidance, archive deletion advisories and executor controls from observer views.
 
 ## Inspect and initialize
 
@@ -171,9 +200,17 @@ can reactivate only under authorized rework or goal revision.
 
 Re-read terminal identity/revision before `session.archive`, preserve every fence,
 and confirm the exact session is now inactive.
-Use `archive list` or `archive show --session-id <uuid>` for retained state.
-Show includes disposition and successor identity for superseded work; request
-bounded verbose history only when needed.
+Use flagless `archive list` (`podway.session-archive-list-result/v2`) for the
+exact `count`, newest window of at most 256 summaries, `truncated` and the
+`oldest` summary used by the purge advisory. With an admitted paged profile,
+`archive list --limit <N>` (`1..64`) selects
+`podway.session-archive-list-result/v3` in either generation. Continue the same
+query with `--page-token <TOKEN>` from that result. A token-only call selects v3
+and defaults to 32. V3 has a live `total` and reports `truncated` with a next
+token only while another row remains inside the first page's archive sequence
+ceiling. Use `archive show --session-id <uuid>` for one retained session. Show
+includes disposition and successor identity for superseded work. Request bounded
+verbose history only when needed.
 
 Purge needs explicit permanent-deletion intent, the exact inactive session ID and
 revision from fresh list/show, workspace UUID, `--yes` and a stable explicit key.
@@ -181,14 +218,14 @@ Read `podway help session.archive_purge`. After response loss, reconcile through
 outcome lookup; absence alone does not identify which caller deleted a session.
 Re-list after success before selecting another candidate.
 
-Above the entry advisory threshold of 10, offer exactly these alternatives without
-executing or blocking work:
+Above the entry advisory threshold of 10, offer exactly the two alternatives without
+executing or blocking work. The first reinitializes all workspace runtime state.
+The second purges only the oldest inactive session in the same flagless v2
+archive-list envelope.
 
 ```bash
-# Reinitialize all workspace runtime state.
 podway --contract-generation 2 --worktree <absolute-root> --json reset --all --yes --if-workspace-uuid <workspace-uuid> --idempotency-key <new-key>
 
-# Purge only the oldest inactive session from the same archive-list envelope.
 podway --contract-generation 2 --worktree <absolute-root> --json archive purge --session-id <oldest-session-id> --if-session-revision <revision> --yes --if-workspace-uuid <workspace-uuid> --idempotency-key <new-key>
 ```
 

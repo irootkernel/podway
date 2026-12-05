@@ -14,6 +14,12 @@ Inspection alone gives no authority to record items, advance or delete state.
 Podway records caller assertions and formal progression. It cannot perform work
 or establish the truth of a result. Route source changes to `$create-podway-procedure`.
 
+For read-only observation, follow the [observer entry](references/lifecycle.md#read-only-observation)
+and stay within admitted reads. The authorized session workflow and its archive
+deletion advisory below apply only to explicitly authorized session operations.
+
+## Authorized session workflow
+
 1. Resolve the owning Git worktree and `.podway/config.yaml`. Read `podway
    version --json --identity` and match the exact build and contract manifest to
    the applicable source or release. This edition requires Procedure v3,

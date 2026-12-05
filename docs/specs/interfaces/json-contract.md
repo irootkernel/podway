@@ -145,6 +145,9 @@ result family, contract-generation default or Store predecessor changes.
 
 ## Cockpit read results
 
+The [observer consumer contract](observer-consumer-contract.md) defines how Gul
+admits, polls and projects these native results.
+
 `version --json --read-schemas` returns the closed
 [`podway.read-profile-result/v1`](../../../assets/schemas/read-profile-result-v1.schema.json)
 family in Output v4, without `workspace` or `session`. The result shares

@@ -32,6 +32,12 @@ its in-process Direct Engine as one product and are grouped by concern:
 
 - [Host-neutral supervised delegation](interfaces/supervised-delegation.md): the opt-in contract, including Direct-work compatibility, package/receipt identity, runtime gates, and separate integration/rollout boundaries. Native routes and explicit custom-Procedure admission are implemented in source; this entry does not claim an installed stable-release capability.
 
+## Cockpit observation
+
+- [Observer consumer contract](interfaces/observer-consumer-contract.md):
+  identity and read-profile admission, polling limits, typed states, paging
+  and field sensitivity for Gul's read-only cockpit.
+
 Machine-readable counterparts live under [`assets/`](../../assets/) and
 [`contracts/`](../../contracts/). Task status and implementation-order notes do
 not belong in specifications; use the [roadmap](../roadmap/) or [TODO](../todo/).
