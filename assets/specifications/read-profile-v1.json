@@ -392,6 +392,22 @@
       ]
     },
     {
+      "command": "archive list --limit",
+      "route": "session.archive_list",
+      "target": "worktree",
+      "remote": true,
+      "local_effects": [
+        "lock"
+      ],
+      "selector": "contract_generation",
+      "variants": [
+        {
+          "schema": "podway.session-archive-list-result/v3",
+          "selector_value": null
+        }
+      ]
+    },
+    {
       "command": "archive show",
       "route": "session.archive_show",
       "target": "worktree",
@@ -507,22 +523,6 @@
     }
   ],
   "reserved_read_schemas": [
-    {
-      "command": "archive list --limit",
-      "route": "session.archive_list",
-      "target": "worktree",
-      "remote": true,
-      "local_effects": [
-        "lock"
-      ],
-      "selector": "contract_generation",
-      "variants": [
-        {
-          "schema": "podway.session-archive-list-result/v3",
-          "selector_value": null
-        }
-      ]
-    },
     {
       "command": "version --read-schemas",
       "route": "version",

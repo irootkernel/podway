@@ -42,6 +42,13 @@ pub struct SuccessorArchivePage {
     pub oldest: Option<SuccessorArchiveSummary>,
 }
 
+pub struct SuccessorArchiveKeysetPage {
+    pub total: u64,
+    pub high_water_sequence: i64,
+    pub sessions: Vec<SuccessorArchiveSummary>,
+    pub truncated: bool,
+}
+
 pub(crate) fn create_session_metadata(
     transaction: &Transaction<'_>,
     session: &SessionId,
@@ -435,6 +442,81 @@ pub(crate) fn list_archives(connection: &Connection, limit: usize) -> Result<Suc
     })
 }
 
+pub(crate) fn list_archives_paged(
+    connection: &Connection,
+    limit: u8,
+    after: Option<(i64, i64, &SessionId)>,
+) -> Result<SuccessorArchiveKeysetPage> {
+    if !(1..=64).contains(&limit) {
+        return Err(DirectStoreErrorV1::InvalidInput {
+            reason: "invalid successor archive page limit",
+        }
+        .into());
+    }
+    let (total, metadata_count, high_water_sequence): (u64, u64, i64) = if let Some((
+        ceiling,
+        _,
+        _,
+    )) = after
+    {
+        connection.query_row(
+                "SELECT COUNT(*), COUNT(m.archive_slot)
+                 FROM successor_sessions AS s LEFT JOIN successor_session_metadata AS m USING (session_id)
+                 WHERE s.archived = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, ceiling)),
+            )?
+    } else {
+        connection.query_row(
+                "SELECT COUNT(*), COUNT(m.archive_slot), COALESCE(MAX(m.archived_sequence), 0)
+                 FROM successor_sessions AS s LEFT JOIN successor_session_metadata AS m USING (session_id)
+                 WHERE s.archived = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?
+    };
+    if total != metadata_count {
+        return Err(corrupt(
+            "successor archive headers and metadata have different counts",
+        ));
+    }
+
+    let (archived_at_ms, session_id) = after
+        .map(|(_, at, id)| (Some(at), Some(id.as_str())))
+        .unwrap_or_default();
+    let mut window = connection.prepare(
+        "SELECT m.session_id
+         FROM successor_session_metadata AS m JOIN successor_sessions AS s USING (session_id)
+         WHERE s.archived = 1 AND m.archive_slot IS NOT NULL AND m.archived_sequence <= ?1
+           AND (?2 IS NULL OR (m.archived_at_ms, m.session_id) < (?2, ?3))
+         ORDER BY m.archived_at_ms DESC, m.session_id DESC LIMIT ?4",
+    )?;
+    let mut rows = window.query(params![
+        high_water_sequence,
+        archived_at_ms,
+        session_id,
+        i64::from(limit) + 1
+    ])?;
+    let limit = usize::from(limit);
+    let mut sessions = Vec::with_capacity(limit);
+    while sessions.len() < limit
+        && let Some(row) = rows.next()?
+    {
+        let id = SessionId::new(bounded_text(row, 0, super::UUID_BYTES)?)?;
+        sessions.push(
+            archive_summary(connection, &id)?
+                .ok_or_else(|| corrupt("listed successor archive is absent"))?,
+        );
+    }
+    let truncated = sessions.len() == limit && rows.next()?.is_some();
+    Ok(SuccessorArchiveKeysetPage {
+        total,
+        high_water_sequence,
+        sessions,
+        truncated,
+    })
+}
+
 fn delete_unreferenced_definitions(transaction: &Transaction<'_>) -> Result<()> {
     transaction.execute(
         "DELETE FROM successor_definitions WHERE
@@ -491,4 +573,156 @@ fn require_current(
 fn sqlite_value(value: u64) -> Result<i64> {
     i64::try_from(value)
         .map_err(|_| CandidateStoreError::Corrupt("integer exceeds successor Store range"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::successor_store::{Session, digest};
+
+    fn session_id(id: u64) -> SessionId {
+        SessionId::new(format!("00000000-0000-4000-8000-{id:012x}")).unwrap()
+    }
+
+    fn archive(connection: &mut Connection, id: u64, at: u64, sequence: u64) {
+        let session = session_id(id);
+        let at = UnixMillis::new(at);
+        let revision = Revision::new(1);
+        let base_digest = digest("{}");
+        let transaction = connection.transaction().unwrap();
+        transaction
+            .execute(
+                "INSERT OR IGNORE INTO successor_definitions VALUES (?1, 'base', '{}')",
+                [base_digest.as_str()],
+            )
+            .unwrap();
+        let (record, record_digest) = encode(&Session {
+            id: session.clone(),
+            base_digest: base_digest.clone(),
+            selected: None,
+            initial_goal: None,
+            initial_goal_actor: None,
+            lifecycle: SessionLifecycle::Cancelled,
+            revision,
+            created_at: at,
+            updated_at: at,
+        })
+        .unwrap();
+        transaction.execute(
+            "INSERT INTO successor_sessions (session_id, base_digest, record_json, record_digest)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![session.as_str(), base_digest.as_str(), record, record_digest.as_str()],
+        ).unwrap();
+        create_session_metadata(&transaction, &session, "Archive keyset fixture").unwrap();
+        let disposition = TerminalDispositionV2::not_required(
+            session.clone(),
+            revision,
+            "Fixture needs no handoff",
+            None,
+            at,
+        )
+        .unwrap();
+        record_disposition(&transaction, &disposition, at, None).unwrap();
+        archive_session(&transaction, &session, revision, at, sequence).unwrap();
+        transaction.commit().unwrap();
+    }
+
+    fn assert_page(page: &SuccessorArchiveKeysetPage, total: u64, truncated: bool, ids: &[u64]) {
+        assert_eq!(page.total, total);
+        assert_eq!(page.truncated, truncated);
+        assert_eq!(
+            page.sessions
+                .iter()
+                .map(|row| row.session.clone())
+                .collect::<Vec<_>>(),
+            ids.iter().map(|id| session_id(*id)).collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn panel002_archive_keyset() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(crate::direct_store::DIRECT_STORE_DDL_V1)
+            .unwrap();
+        let empty = list_archives_paged(&connection, 2, None).unwrap();
+        assert_page(&empty, 0, false, &[]);
+        assert_eq!(empty.high_water_sequence, 0);
+        archive(&mut connection, 1, 0, 1);
+        assert_page(
+            &list_archives_paged(&connection, 2, None).unwrap(),
+            1,
+            false,
+            &[1],
+        );
+        archive(&mut connection, 2, 0, 2);
+        assert_page(
+            &list_archives_paged(&connection, 2, None).unwrap(),
+            2,
+            false,
+            &[2, 1],
+        );
+        assert_page(
+            &list_archives_paged(&connection, 1, None).unwrap(),
+            2,
+            true,
+            &[2],
+        );
+        assert_page(
+            &list_archives_paged(&connection, 1, Some((2, 0, &session_id(2)))).unwrap(),
+            2,
+            false,
+            &[1],
+        );
+
+        for id in 3..=257 {
+            archive(&mut connection, id, 100, id);
+        }
+        let first = list_archives_paged(&connection, 2, None).unwrap();
+        assert_page(&first, 257, true, &[257, 256]);
+        assert_eq!(first.high_water_sequence, 257);
+        archive(&mut connection, 0, 100, 258);
+        archive(&mut connection, 258, 0, 259);
+        let purge = connection.transaction().unwrap();
+        for id in [257, 256, 255] {
+            purge_archive(&purge, &session_id(id), Revision::new(1)).unwrap();
+        }
+        purge.commit().unwrap();
+
+        let cursor = session_id(256);
+        let mut after = (first.high_water_sequence, 100, cursor);
+        let expected = (1..=254).rev().collect::<Vec<_>>();
+        for (index, ids) in expected.chunks(64).enumerate() {
+            let page =
+                list_archives_paged(&connection, 64, Some((after.0, after.1, &after.2))).unwrap();
+            assert_page(&page, 256, (index + 1) * 64 < expected.len(), ids);
+            assert_eq!(page.high_water_sequence, first.high_water_sequence);
+            let last = page.sessions.last().unwrap();
+            after = (
+                page.high_water_sequence,
+                last.archive.at.get() as i64,
+                last.session.clone(),
+            );
+        }
+
+        let purge = connection.transaction().unwrap();
+        for id in (0..=254).chain([258]) {
+            purge_archive(&purge, &session_id(id), Revision::new(1)).unwrap();
+        }
+        purge.commit().unwrap();
+        let resume = Some((first.high_water_sequence, 100, &session_id(256)));
+        assert_page(
+            &list_archives_paged(&connection, 64, resume).unwrap(),
+            0,
+            false,
+            &[],
+        );
+        archive(&mut connection, 259, 0, 260);
+        assert_page(
+            &list_archives_paged(&connection, 64, resume).unwrap(),
+            1,
+            false,
+            &[],
+        );
+    }
 }

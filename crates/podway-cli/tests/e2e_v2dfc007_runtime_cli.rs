@@ -1120,6 +1120,233 @@ fn prepared_replacement_preserves_partial_identity_fences_and_rejects_inapplicab
 }
 
 #[test]
+fn panel002_archive_list_paging() {
+    use podway_core::{SessionId, UnixMillis, WorkspaceId};
+    use podway_protocol::ArchivePageTokenV1;
+    use serde_json::json;
+
+    let fixture = scoped_runtime_start(&scoped_runtime_base(json!({}), vec![], false));
+    let preserve = |number| {
+        fixture.run(&[
+            "start",
+            "--preset",
+            "small-change-v3",
+            "--task",
+            "Archive paging fixture",
+            "--on-existing",
+            "preserve",
+            "--supersede-reason",
+            "Retain the paging fixture.",
+            "--idempotency-key",
+            &format!("preserve-{number}"),
+        ])
+    };
+    for number in 1..=256 {
+        preserve(number);
+        fixture.run(&["begin", "--idempotency-key", &format!("begin-{number}")]);
+    }
+    let before = fixture.run(&["archive", "list"]);
+    assert_eq!(before["result"]["count"], 256);
+    assert_eq!(before["result"]["truncated"], false);
+    let mut summaries = before["result"]["sessions"].as_array().unwrap().clone();
+    let final_archive = preserve(257);
+    let id = final_archive["result"]["existing_session"]["session_id"]
+        .as_str()
+        .unwrap();
+    summaries
+        .push(fixture.run(&["archive", "show", "--session-id", id])["result"]["archive"].clone());
+    summaries.sort_by(|left, right| {
+        let time = |value: &Value| value["archived_at_ms"].as_u64().unwrap();
+        time(right).cmp(&time(left)).then_with(|| {
+            right["session_id"]
+                .as_str()
+                .unwrap()
+                .cmp(left["session_id"].as_str().unwrap())
+        })
+    });
+    let legacy = json!({"schema":"podway.session-archive-list-result/v2", "count":257,
+        "truncated":true, "oldest":summaries[256], "sessions":summaries[..256]});
+    let mut expected_page = None;
+    for generation in ["1", "2"] {
+        let flags = ["archive", "list", "--contract-generation", generation];
+        let raw = fixture.output(&flags);
+        assert!(raw.status.success(), "{raw:?}");
+        let mut expected: Value = serde_json::from_slice(&raw.stdout).unwrap();
+        expected["result"] = legacy.clone();
+        assert_eq!(raw.stdout, format!("{expected}\n").into_bytes());
+        let workspace = &expected["workspace"];
+        let human = fixture.raw_output(&flags);
+        assert!(human.status.success(), "{human:?}");
+        assert_eq!(
+            human.stdout,
+            format!(
+                "workspace: {} {} sequence={}\nresult: {}\n",
+                workspace["uuid"].as_str().unwrap(),
+                workspace["root"].as_str().unwrap(),
+                workspace["latest_workspace_sequence"],
+                serde_json::to_string_pretty(&legacy).unwrap()
+            )
+            .into_bytes()
+        );
+
+        let page = fixture.run(&[
+            "archive",
+            "list",
+            "--limit",
+            "1",
+            "--timeout",
+            "250ms",
+            "--contract-generation",
+            generation,
+        ]);
+        let result = &page["result"];
+        assert_eq!(result["schema"], "podway.session-archive-list-result/v3");
+        assert_eq!(result["total"], 257);
+        assert_eq!(result["sessions"], json!(&summaries[..1]));
+        assert_eq!(result["truncated"], true);
+        if let Some(previous) = &expected_page {
+            assert_eq!(result, previous);
+        }
+        expected_page = Some(result.clone());
+    }
+    let first = expected_page.unwrap();
+    let token = first["next_page_token"].as_str().unwrap();
+    let human = fixture.raw_output(&["archive", "list", "--limit", "1"]);
+    assert!(human.status.success(), "{human:?}");
+    assert!(
+        String::from_utf8(human.stdout)
+            .unwrap()
+            .contains(&format!("--page-token {token}"))
+    );
+
+    let default = fixture.run(&["archive", "list", "--page-token", token]);
+    assert_eq!(default["result"]["sessions"], json!(&summaries[1..33]));
+    let mut next = default["result"]["next_page_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut last_request = String::new();
+    for (index, chunk) in summaries[33..].chunks(64).enumerate() {
+        let page = fixture.run(&["archive", "list", "--page-token", &next, "--limit", "64"]);
+        assert_eq!(page["result"]["sessions"], json!(chunk));
+        assert_eq!(page["result"]["total"], 257);
+        assert_eq!(
+            page["result"]["truncated"],
+            33 + (index + 1) * 64 < summaries.len()
+        );
+        last_request = next;
+        next = page["result"]["next_page_token"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+    }
+    assert!(next.is_empty());
+    let last = fixture.raw_output(&[
+        "archive",
+        "list",
+        "--page-token",
+        &last_request,
+        "--limit",
+        "64",
+    ]);
+    assert!(last.status.success(), "{last:?}");
+    assert!(
+        !String::from_utf8(last.stdout)
+            .unwrap()
+            .contains("--page-token")
+    );
+
+    let workspace = &default["workspace"];
+    let current = WorkspaceId::new(workspace["uuid"].as_str().unwrap()).unwrap();
+    let foreign = WorkspaceId::new("00000000-0000-4000-8000-000000000001").unwrap();
+    let ceiling = workspace["latest_workspace_sequence"].as_i64().unwrap() + 1;
+    let session = SessionId::new(id).unwrap();
+    let foreign_token = ArchivePageTokenV1::new(
+        foreign.clone(),
+        ceiling,
+        UnixMillis::new(0),
+        session.clone(),
+    )
+    .unwrap()
+    .encode();
+    let future_token = ArchivePageTokenV1::new(current, ceiling, UnixMillis::new(0), session)
+        .unwrap()
+        .encode();
+    for (flag, value) in [
+        ("--limit", "0"),
+        ("--limit", "65"),
+        ("--page-token", "!"),
+        ("--page-token", &"A".repeat(257)),
+    ] {
+        let error = scoped_runtime_error(
+            fixture.output(&[
+                "archive",
+                "list",
+                flag,
+                value,
+                "--if-workspace-uuid",
+                foreign.as_str(),
+            ]),
+            2,
+            "REQUEST_INVALID",
+        );
+        assert_eq!(error["retryable"], false);
+    }
+    for token in [&foreign_token, &future_token] {
+        let error = scoped_runtime_error(
+            fixture.output(&["archive", "list", "--page-token", token]),
+            2,
+            "REQUEST_INVALID",
+        );
+        assert_eq!(error["retryable"], false);
+    }
+    scoped_runtime_error(
+        fixture.output(&[
+            "archive",
+            "list",
+            "--page-token",
+            &foreign_token,
+            "--if-workspace-uuid",
+            foreign.as_str(),
+        ]),
+        4,
+        "WORKSPACE_UUID_MISMATCH",
+    );
+
+    let help = fixture.raw_output(&["help", "archive", "list"]);
+    assert!(help.status.success(), "{help:?}");
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help.contains("--limit") && help.contains("--page-token"),
+        "{help}"
+    );
+    for shell in ["bash", "zsh", "fish"] {
+        let completion = fixture.run(&["completions", shell]);
+        let script = completion["result"]["script"].as_str().unwrap();
+        for flag in ["limit", "page-token"] {
+            if shell == "fish" {
+                assert!(
+                    script
+                        .lines()
+                        .any(|line| line.contains("__podway_route_is \"archive list\"")
+                            && line.contains(&format!("-l {flag}"))),
+                    "{shell} omits {flag}"
+                );
+            } else {
+                let route = script
+                    .split("\"archive list\")\n")
+                    .nth(1)
+                    .unwrap()
+                    .split(";;")
+                    .next()
+                    .unwrap();
+                assert!(route.contains(&format!("--{flag}")), "{shell} omits {flag}");
+            }
+        }
+    }
+}
+
+#[test]
 fn disposed_terminal_start_archives_atomically_and_purge_honors_the_archived_revision() {
     let fixture = guide008_terminal_fixture();
     let terminal = fixture.run(&["status"]);

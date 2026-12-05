@@ -788,7 +788,7 @@
     {
       "kind": "catalog",
       "path": "spec/command-catalog.yaml",
-      "sha256": "sha256:1fcf7aec5e5cceb5f3714112bfa73a44a26a7fe8297d269ac64612a31a4412e0"
+      "sha256": "sha256:38af18795e886447d1825671ceeba895868705c5aacb3453b25c46587a3bc600"
     },
     {
       "kind": "catalog",
@@ -803,7 +803,7 @@
     {
       "kind": "catalog",
       "path": "spec/read-profile-v1.json",
-      "sha256": "sha256:8203c8b74e7e7cc333c6b5224b144a920fab6539c26752ba01934e47f229b58e"
+      "sha256": "sha256:ed3fd3e16061b0f66d6fc2cbd01d67cb2614c04bfe93d5681025eeac55dc1451"
     },
     {
       "kind": "catalog",
@@ -931,7 +931,7 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:82430c67b9b09a9526776731b34946d2a66b6003fd726024e08737938d3b2c5f",
+  "digest": "sha256:9a99fbd669055ea1a67870c1468fdc42296b59bff9a11be73360724ace22e27c",
   "product": "podway",
   "product_version": "0.2.19",
   "schema_version": "podway.contract-manifest/v2"

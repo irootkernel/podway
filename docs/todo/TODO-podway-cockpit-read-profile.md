@@ -172,7 +172,7 @@ Snapshot reads declare `local_effects: ["lock"]` for the bounded native lease.
 show` are recorded in `legacy_local_reads` because they lack `result.schema`.
 The non-enveloped CLI utilities and mutation dry-run previews are outside the
 profile. ADR-0045 lists the 14 remote-eligible pairs, including the three
-`status` selectors and the reserved `archive list --limit` selector. Full
+`status` selectors and the `archive list --limit` selector. Full
 recorded item values and file-path inputs stay local.
 
 The [canonical declaration](../../assets/specifications/read-profile-v1.json)
@@ -208,14 +208,26 @@ selector.
 - `--limit` accepts 1 through 64 and defaults to 32 when only a token is given.
 - The result carries `total`, `truncated`, a nullable opaque `next_page_token`
   and `sessions` using the existing archive summary shape.
-- Paging is a keyset over the existing order: `archived_at_ms` descending, then
-  `session_id` descending. Each page reads its own committed snapshot. A session
-  archived during paging does not appear on later pages, and a purged session is
-  skipped. `total` may therefore differ between pages.
-- The token binds the workspace UUID and the keyset position. A malformed,
-  oversized or cross-workspace token fails with `REQUEST_INVALID` before any
-  state comparison. No new error code is added.
-- PANEL changes no Store layout. The query uses existing columns.
+- Each page reads one admitted snapshot. The first page captures the maximum
+  retained `archived_sequence`. All pages use that ceiling and the descending
+  `(archived_at_ms, session_id)` keyset. Later archives stay outside the
+  traversal even at a tied timestamp or after a clock step back. Purged rows
+  are skipped even if they supplied the cursor or ceiling. `total` is the live
+  count for that snapshot. A continuation is returned only when another row
+  remains within the ceiling and keyset.
+- The opaque token binds the workspace UUID, archive sequence ceiling, and
+  keyset position. Refusals occur in this order:
+  1. An invalid limit or malformed or oversized token fails before Store admission.
+     Token decoding checks its canonical base64url encoding, payload version and
+     length, both identities, and SQLite integer ranges. The ceiling is positive
+     and an archive timestamp of zero is valid.
+  2. Native workspace admission applies the explicit `--if-workspace-uuid` fence.
+  3. A token for another workspace fails before archive or sequence comparison.
+  4. A token ceiling above the snapshot's committed workspace sequence fails
+     before archive rows are queried.
+  The paging input refusals use `REQUEST_INVALID` with exit code 2 and
+  `retryable: false`.
+- The query uses existing Store columns.
 
 ### 4.4 Observer consumer contract
 
@@ -329,7 +341,7 @@ review's own.
 |---|---|---|---|
 | R5-01 (R1-06, R2-22) | ADR-0045 fixes the published retry bit by class, preserves the native catalog and records the two representations of `HISTORY_PAGE_TOKEN_STALE`. | `PANEL-001` | None |
 | R5-06 (R1-21, R2-21) | ADR-0045 fixes both target-less probe vectors, the handshake field paths, the exact pre-PANEL fallback and the operator pin rules under Rev 1.5.0. | `PANEL-001`, served by `PANEL-003` | None |
-| R5-08 | The keyset of `archived_at_ms` and `session_id` cannot keep a later archive off later pages when it shares a millisecond with a lower-sorting ID, or after a clock step back. PANEL-002 decides whether the token also binds the first page's archive-sequence high-water mark, using the existing `archived_sequence` column, and adds a tied-timestamp later-archive test. Order and purge behavior stay. | `PANEL-002` | None |
+| R5-08 | Section 4.3 binds the first page's archive sequence ceiling using the existing `archived_sequence` column. Tests cover a later archive at the same timestamp and after a clock step back, along with purge during traversal. | `PANEL-002` | None |
 
 ## 7. Verification and release acceptance
 

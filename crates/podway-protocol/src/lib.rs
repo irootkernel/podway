@@ -4,6 +4,7 @@ use podway_core::WorkspaceId;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value};
 use std::fmt;
+mod archive_page;
 mod direct_envelope;
 mod evidence_page;
 mod identity;
@@ -13,6 +14,9 @@ mod release_contract;
 mod result_contract;
 mod slice;
 mod successor_input;
+pub use archive_page::{
+    ArchivePageTokenV1, DEFAULT_ARCHIVE_PAGE_LIMIT_V1, MAX_ARCHIVE_PAGE_LIMIT_V1,
+};
 pub use direct_envelope::{
     DirectSessionOutputV1, ERROR_SCHEMA_V2, ErrorEnvelopeInputV2, ErrorEnvelopeV2,
     OUTPUT_SCHEMA_V4, OutputEnvelopeInputV4, OutputEnvelopeV4, RECOVERY_RECIPE_SCHEMA_V2,
@@ -78,6 +82,7 @@ pub enum ProtocolError {
     InvalidTimestamp,
     InvalidErrorCode,
     InvalidEvidencePageToken,
+    InvalidArchivePageToken,
     InvalidErrorDetails {
         code: String,
     },
@@ -122,6 +127,7 @@ impl fmt::Display for ProtocolError {
             Self::InvalidEvidencePageToken => {
                 f.write_str("the evidence page token is not exactly one canonical bounded payload")
             }
+            Self::InvalidArchivePageToken => f.write_str("invalid archive page token"),
             Self::InvalidErrorDetails { code } => {
                 write!(f, "error {code} details violate their closed schema")
             }

@@ -3563,13 +3563,8 @@ const OFFLINE_V2_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
     ("session.unblock", "podway.stage-transition-result/v3"),
 ];
 
-const RESERVED_PANEL_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
-    ("version", "podway.read-profile-result/v1"),
-    (
-        "session.archive_list",
-        "podway.session-archive-list-result/v3",
-    ),
-];
+const RESERVED_PANEL_RESULT_MEMBERSHIPS: &[(&str, &str)] =
+    &[("version", "podway.read-profile-result/v1")];
 
 fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMemberships, String> {
     let catalog = catalog_memberships(&input.catalog)?;
@@ -3610,6 +3605,13 @@ fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMembersh
 fn cntrt001_catalog_registry_and_output_have_exhaustive_result_memberships() {
     let input = membership_inputs();
     let memberships = compare_result_memberships(&input).unwrap();
+    let catalog = catalog_memberships(&input.catalog).unwrap();
+    for family in [
+        "podway.session-archive-list-result/v2",
+        "podway.session-archive-list-result/v3",
+    ] {
+        assert!(catalog.contains(&("session.archive_list".to_owned(), family.to_owned())));
+    }
     for (command, family) in RESERVED_PANEL_RESULT_MEMBERSHIPS {
         assert!(memberships.contains(&(command.to_string(), family.to_string())));
     }
@@ -3821,8 +3823,8 @@ fn cntrt001_membership_comparison_rejects_drift_and_duplicate_declarations() {
         .retain(|(_, family)| family != "podway.read-profile-result/v1");
     cases.push(("missing PANEL reservation".to_owned(), missing_reservation));
     let mut misplaced_reservation = original.clone();
-    misplaced_reservation.output["$defs"]["sessionArchiveListPaged"]["properties"]["command"]["const"] =
-        json!("session.archive_show");
+    misplaced_reservation.output["$defs"]["versionReadProfile"]["properties"]["command"]["const"] =
+        json!("session.archive_list");
     cases.push((
         "misplaced PANEL reservation".to_owned(),
         misplaced_reservation,

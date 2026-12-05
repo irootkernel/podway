@@ -13,9 +13,9 @@ use crate::{
 use podway_core::{ActorAttributionV2, SessionLifecycle};
 use podway_git::{GitResolverContractV1, WorktreeSelectorV1};
 use podway_protocol::{
-    OutputEnvelopeV4, ProcedureV2MutationCommandV1, SessionIdentityPreconditionsWireV1,
-    SessionTerminalDispositionV1, canonical_direct_slice_mutation_identity_v1,
-    canonical_procedure_v2_command_identity_v1,
+    ArchivePageTokenV1, OutputEnvelopeV4, ProcedureV2MutationCommandV1,
+    SessionIdentityPreconditionsWireV1, SessionTerminalDispositionV1,
+    canonical_direct_slice_mutation_identity_v1, canonical_procedure_v2_command_identity_v1,
 };
 use podway_store::{StoreErrorV1, successor_store::SuccessorSessionMetadata};
 use std::time::Instant;
@@ -371,6 +371,12 @@ pub(crate) fn dispatch_successor_archive_read<R: GitResolverContractV1>(
         request.deadline,
         |resolved, snapshot| {
             resolver.revalidate(resolved, snapshot.binding()).map_err(DirectWorkspaceResolutionErrorV1::from)?;
+            let workspace_uuid = snapshot.binding().identity().workspace_uuid();
+            if let DirectReadCommandV1::ArchiveListPaged { token: Some(token), .. } = &request.command
+                && token.workspace_uuid() != workspace_uuid
+            {
+                return Err(DirectExecutionErrorV1::InvalidRequest);
+            }
             let sequence = snapshot.committed_sequence()?;
             let (body, session) = match &request.command {
                 DirectReadCommandV1::ArchiveList => {
@@ -380,6 +386,23 @@ pub(crate) fn dispatch_successor_archive_read<R: GitResolverContractV1>(
                     let oldest = archived.oldest.as_ref().map(archive_list_summary);
                     (json!({"schema":"podway.session-archive-list-result/v2", "count":archived.count,
                         "truncated":archived.count > limit as u64, "oldest":oldest, "sessions":summaries}), None)
+                }
+                DirectReadCommandV1::ArchiveListPaged { limit, token } => {
+                    if token.as_ref().is_some_and(|token| token.high_water_sequence() as u64 > sequence) {
+                        return Err(DirectExecutionErrorV1::InvalidRequest);
+                    }
+                    let after = token.as_ref().map(|token| {
+                        (token.high_water_sequence(), token.archived_at_ms(), token.session_id())
+                    });
+                    let page = snapshot.successor_archives_paged(*limit, after)?;
+                    let next_page_token = page.sessions.last().filter(|_| page.truncated).map(|last| {
+                        ArchivePageTokenV1::new(
+                            workspace_uuid.clone(), page.high_water_sequence, last.archive.at, last.session.clone(),
+                        ).map(|token| token.encode())
+                    }).transpose()?;
+                    let summaries = page.sessions.iter().map(archive_list_summary).collect::<Vec<_>>();
+                    (json!({"schema":"podway.session-archive-list-result/v3", "total":page.total,
+                        "truncated":page.truncated, "next_page_token":next_page_token, "sessions":summaries}), None)
                 }
                 DirectReadCommandV1::ArchiveShow { session_id, tier, history_before } => {
                     if let Some(expected) = request.expected_session_id

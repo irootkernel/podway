@@ -8,12 +8,13 @@ mod native;
 mod records;
 mod transaction;
 pub use lifecycle::{
-    SuccessorArchiveMetadata, SuccessorArchivePage, SuccessorArchiveSummary,
-    SuccessorSessionMetadata,
+    SuccessorArchiveKeysetPage, SuccessorArchiveMetadata, SuccessorArchivePage,
+    SuccessorArchiveSummary, SuccessorSessionMetadata,
 };
 pub(crate) use lifecycle::{
-    archive_session, create_session_metadata, delete_current_session, list_archives, purge_archive,
-    record_disposition, session_metadata, terminal_disposition, verify_integrity,
+    archive_session, create_session_metadata, delete_current_session, list_archives,
+    list_archives_paged, purge_archive, record_disposition, session_metadata, terminal_disposition,
+    verify_integrity,
 };
 pub use native::{
     NativeSuccessorStore, SuccessorMutationStore, SuccessorProgressVerifier, SuccessorReadStore,

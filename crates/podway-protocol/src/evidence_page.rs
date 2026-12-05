@@ -188,7 +188,7 @@ fn take_array_v1<const N: usize>(
     Ok(value)
 }
 
-fn uuid_bytes_v1(value: &str) -> Result<[u8; UUID_BYTES], ProtocolError> {
+pub(crate) fn uuid_bytes_v1(value: &str) -> Result<[u8; UUID_BYTES], ProtocolError> {
     // Only the canonical 8-4-4-4-12 lowercase form is accepted. Admitting other spellings would
     // make `session_id()` silently re-normalize an identifier the rest of Podway never rewrites.
     const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
@@ -218,7 +218,7 @@ fn uuid_bytes_v1(value: &str) -> Result<[u8; UUID_BYTES], ProtocolError> {
     hex_bytes_v1::<UUID_BYTES>(&hex)
 }
 
-fn uuid_text_v1(bytes: &[u8; UUID_BYTES]) -> String {
+pub(crate) fn uuid_text_v1(bytes: &[u8; UUID_BYTES]) -> String {
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!(
         "{}-{}-{}-{}-{}",
@@ -257,7 +257,7 @@ fn hex_bytes_v1<const N: usize>(hex: &str) -> Result<[u8; N], ProtocolError> {
     Ok(bytes)
 }
 
-fn encode_base64url_v1(payload: &[u8]) -> String {
+pub(crate) fn encode_base64url_v1(payload: &[u8]) -> String {
     let mut encoded = String::with_capacity(payload.len().div_ceil(3) * 4);
     for chunk in payload.chunks(3) {
         let mut buffer = [0u8; 3];
@@ -279,7 +279,7 @@ fn encode_base64url_v1(payload: &[u8]) -> String {
     encoded
 }
 
-fn decode_base64url_v1(token: &str) -> Result<Vec<u8>, ProtocolError> {
+pub(crate) fn decode_base64url_v1(token: &str) -> Result<Vec<u8>, ProtocolError> {
     let mut sextets = Vec::with_capacity(token.len());
     for character in token.bytes() {
         let value = BASE64URL

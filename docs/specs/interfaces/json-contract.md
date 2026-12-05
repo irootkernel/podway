@@ -170,9 +170,21 @@ Prepared-aware routes use `session-start-result/v3`,
 selects status and compact status v4 and prepared next v2. Running next and
 observation use v3 for Direct Procedures and v4 for delegated Procedures. The
 contract adds `evidence-read-result/v1` for the `evidence.read` query. These
-result families are served. `session.archive_list`
-emits `session-archive-list-result/v2` with the exact total, a newest-first
-window, truncation, and the oldest summary; the v1 list family remains decodable.
+result families are served. Flagless `archive list` emits
+`session-archive-list-result/v2` with the exact total, a newest-first window of
+at most 256 summaries, truncation, and the oldest summary. The v1 list family
+remains decodable. In both contract generations, either archive paging flag
+selects `session-archive-list-result/v3` on the same `session.archive_list`
+route. The result has a live `total`, at most 64 archive summaries in `sessions`,
+`truncated`, and a nullable opaque `next_page_token`. `truncated` is true and
+the token is present exactly when another row follows within the first page's
+archive sequence ceiling. Retained rows are ordered by descending archive
+timestamp and session ID. Later archives stay outside the traversal, and
+purged rows are skipped. Malformed paging inputs, a token for another admitted
+workspace, or a token ceiling above the committed workspace sequence yield
+`REQUEST_INVALID` with exit code 2 and `retryable: false`. The explicit
+`--if-workspace-uuid` fence runs during admission before token workspace and
+sequence comparisons.
 Item and graph-transition
 families retain their current versions, and decision, rework, goal, authoring, and
 platform results remain first-version families where their shapes do not change.

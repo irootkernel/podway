@@ -855,9 +855,20 @@ pub(super) fn typed_command(
             }))
         }
         Command::Archive {
-            command: Some(ArchiveCommand::List),
+            command: Some(ArchiveCommand::List { limit, page_token }),
         } => Direct::Read {
-            command: ReadCommand::ArchiveList,
+            command: if limit.is_some() || page_token.is_some() {
+                ReadCommand::ArchiveListPaged {
+                    limit: limit.unwrap_or(protocol::DEFAULT_ARCHIVE_PAGE_LIMIT_V1),
+                    token: page_token
+                        .as_deref()
+                        .map(protocol::ArchivePageTokenV1::decode)
+                        .transpose()
+                        .map_err(invalid_v2_value)?,
+                }
+            } else {
+                ReadCommand::ArchiveList
+            },
             expected_session_id: None,
         },
         Command::Archive {

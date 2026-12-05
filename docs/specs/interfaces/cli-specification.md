@@ -500,7 +500,12 @@ and creates the prepared successor. Recording a disposition during terminal
 start resolution, archiving, and successor creation are also atomic. `archive` explicitly
 retains an eligible terminal session as inactive. `archive list` returns the exact
 total, a newest-first window of at most 256 summaries, truncation, and the oldest
-summary; `archive show --session-id <uuid>` returns one immutable status
+summary when called without paging flags. `archive list --limit <N>` or
+`archive list --page-token <TOKEN>` selects a bounded page in both contract
+generations. The limit accepts 1 through 64 and defaults to 32 when only a
+token is supplied. Use the returned token to continue within the first page's
+archive sequence ceiling. Paged human output includes a continuation hint when
+another page exists. `archive show --session-id <uuid>` returns one immutable status
 projection plus its terminal disposition and accepts the normal verbose history controls. `archive purge`
 requires the inactive session ID, `--if-session-revision`, and `--yes` and deletes
 only that retained session. Purge is a fenced synchronous control-plane deletion with a

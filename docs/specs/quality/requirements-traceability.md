@@ -97,6 +97,7 @@ compatibility qualification; framework coverage cannot establish it today.
 | --- | --- | --- |
 | `AUT-PANEL-001` | Protocol result registry, Output v4 and the two schemas reserved by [ADR-0045](../../architecture-decision-records/0045-declare-the-cockpit-read-profile.md) | Protocol `panel001_reserved_read_envelopes_are_closed`, `cntrt001_` membership tests and `current_families_validate_with_the_direct_contract_registry` |
 | `AUT-PANEL-002` | [Read-profile declaration](../../../assets/specifications/read-profile-v1.json), command and error catalogs, contract manifest | `make contract-manifest`, `tools/verify_contracts.py --check` and `--sentinels`, Protocol native and static error row cases |
+| `PANEL-002` paged archive list | Store snapshot keyset, Protocol token codec, Engine workspace and sequence fences, CLI paging selector and [active read-profile row](../../../assets/specifications/read-profile-v1.json) | `panel002_archive_keyset`, `panel002_token_codec`, `panel002_archive_read_contract`, `panel002_archive_list_paging`, and Protocol `cntrt001_` membership tests |
 | `AUT-PANEL-003` | ADR-0045 probe, pin and cutover rules, Protocol identity build and reserved handshake schema | Existing Protocol identity tests and PANEL-001 closed envelope tests cover producer contract registration. PANEL-003 owns served handshake checks. Gul owns consumer pin enforcement. |
 
 ## Direct Engine ownership and proof

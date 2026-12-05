@@ -1000,6 +1000,8 @@ const ROUTES: &[Route] = &[
             &QUIET,
             &CONTRACT_GENERATION,
             &IF_WORKSPACE_UUID,
+            &LIMIT,
+            &PAGE_TOKEN,
         ],
         values: "",
         dynamic: None,

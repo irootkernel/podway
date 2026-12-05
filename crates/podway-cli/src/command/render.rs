@@ -585,6 +585,14 @@ fn render_human_output_direct(
             .map_err(|_| LocalFailure::response_invalid("cannot render Procedure v2 result"))?;
         write_text_line(stdout, format_args!("result: {rendered}"))?;
     }
+    if result["schema"] == "podway.session-archive-list-result/v3"
+        && let Some(token) = result["next_page_token"].as_str()
+    {
+        write_text_line(
+            stdout,
+            format_args!("hint: continue with podway archive list --page-token {token}"),
+        )?;
+    }
     for warning in value["warnings"].as_array().into_iter().flatten() {
         write_text_line(stdout, format_args!("warning: {warning}"))?;
     }

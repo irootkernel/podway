@@ -32,6 +32,168 @@ const DIFFERENT: &str = "00000000-0000-4000-8000-000000000002";
 
 #[cfg(feature = "test-support")]
 #[test]
+fn panel002_archive_read_contract() {
+    use podway_engine::{
+        direct_api::{DirectCommandV1, DirectRequestV1, DirectResponseV1, execute_direct_v1},
+        direct_execution::{
+            DirectExecutionErrorV1, DirectReadCommandV1, DirectReadRequestV1, execute_read_v1,
+        },
+    };
+    use podway_protocol::{
+        ArchivePageTokenV1,
+        ContractGenerationV1::{Generation1, Generation2},
+        ProtocolError, Rfc3339MillisV1,
+    };
+    use serde_json::json;
+
+    let root = fixture();
+    let resolver = DirectWorkspaceResolverV1::new(NativeGitResolverV1::new(), digest());
+    let clock = Clock(AtomicUsize::new(0));
+    let init = initialize_workspace_v1(
+        &resolver,
+        mutation(root.path(), "panel002-init"),
+        false,
+        &clock,
+        &NativeDirectIdSourceV1,
+    )
+    .unwrap();
+    let workspace =
+        WorkspaceId::new(init.as_value()["workspace"]["uuid"].as_str().unwrap()).unwrap();
+    let other = WorkspaceId::new(DIFFERENT).unwrap();
+    let committed = init.as_value()["workspace"]["latest_workspace_sequence"]
+        .as_i64()
+        .unwrap();
+    let token = |workspace: &WorkspaceId, ceiling| {
+        ArchivePageTokenV1::new(
+            workspace.clone(),
+            ceiling,
+            UnixMillis::new(0),
+            SessionId::new(RESPONSE).unwrap(),
+        )
+        .unwrap()
+    };
+    for invalid in ["not a token".to_owned(), "A".repeat(257)] {
+        assert_eq!(
+            ArchivePageTokenV1::decode(&invalid),
+            Err(ProtocolError::InvalidArchivePageToken)
+        );
+    }
+
+    let submit = |command, expected_workspace_id, generation| {
+        execute_direct_v1(
+            &resolver,
+            DirectRequestV1 {
+                request_id: RequestIdV1::new(RESPONSE).unwrap(),
+                selector: selector(root.path()),
+                expected_workspace_id,
+                command: DirectCommandV1::Read {
+                    command,
+                    expected_session_id: None,
+                },
+                idempotency_key: None,
+                deadline: deadline(),
+                observed_at: Rfc3339MillisV1::new("2026-10-07T00:00:00.000Z").unwrap(),
+                timeout_ms: 250,
+                generation,
+                return_observation: false,
+            },
+            &clock,
+            &NoEffects,
+        )
+        .unwrap()
+    };
+    let mut v2 = Vec::new();
+    for generation in [Generation1, Generation2] {
+        let DirectResponseV1::Success(flagless) =
+            submit(DirectReadCommandV1::ArchiveList, None, generation)
+        else {
+            panic!("flagless archive list must succeed");
+        };
+        assert_eq!(
+            flagless.as_value()["result"],
+            json!({"schema":"podway.session-archive-list-result/v2",
+            "count":0, "truncated":false, "oldest":null, "sessions":[]})
+        );
+        v2.push(serde_json::to_vec(flagless.as_value()).unwrap());
+
+        let DirectResponseV1::Success(paged) = submit(
+            DirectReadCommandV1::ArchiveListPaged {
+                limit: 1,
+                token: Some(token(&workspace, committed)),
+            },
+            Some(workspace.clone()),
+            generation,
+        ) else {
+            panic!("a token at the committed sequence must succeed");
+        };
+        assert_eq!(
+            paged.as_value()["result"],
+            json!({"schema":"podway.session-archive-list-result/v3",
+            "total":0, "truncated":false, "next_page_token":null, "sessions":[]})
+        );
+
+        for (limit, token, fence, code, exit) in [
+            (0, None, Some(other.clone()), "REQUEST_INVALID", 2),
+            (
+                1,
+                Some(token(&other, committed + 1)),
+                Some(other.clone()),
+                "WORKSPACE_UUID_MISMATCH",
+                4,
+            ),
+            (
+                1,
+                Some(token(&other, committed)),
+                None,
+                "REQUEST_INVALID",
+                2,
+            ),
+            (
+                1,
+                Some(token(&workspace, committed + 1)),
+                None,
+                "REQUEST_INVALID",
+                2,
+            ),
+        ] {
+            let DirectResponseV1::Failure(error) = submit(
+                DirectReadCommandV1::ArchiveListPaged { limit, token },
+                fence,
+                generation,
+            ) else {
+                panic!("invalid archive read must fail with {code}");
+            };
+            assert_eq!(error.as_value()["code"], code);
+            assert_eq!(error.as_value()["exit_code"], exit);
+            assert_eq!(error.as_value()["retryable"], false);
+        }
+    }
+    assert_eq!(v2[0], v2[1]);
+
+    let legacy = DirectWorkspaceResolverV1::for_v15_fixture(NativeGitResolverV1::new(), digest());
+    assert!(matches!(
+        execute_read_v1(
+            &legacy,
+            DirectReadRequestV1 {
+                request_id: RequestIdV1::new(RESPONSE).unwrap(),
+                selector: selector(root.path()),
+                expected_workspace_id: None,
+                expected_session_id: None,
+                command: DirectReadCommandV1::ArchiveListPaged {
+                    limit: 1,
+                    token: None
+                },
+                deadline: deadline(),
+                generation: Generation1,
+            },
+            &NoEffects,
+        ),
+        Err(DirectExecutionErrorV1::InvalidRequest)
+    ));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
 fn successor_public_results_bind_both_generations_to_the_native_cursor() {
     use podway_engine::{
         direct_api::{DirectCommandV1, DirectRequestV1, DirectResponseV1, execute_direct_v1},

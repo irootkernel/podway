@@ -895,6 +895,18 @@ impl DirectReadSnapshotV1<'_> {
         crate::successor_store::list_archives(self.connection, limit)
     }
 
+    pub fn successor_archives_paged(
+        &self,
+        limit: u8,
+        after: Option<(i64, i64, &SessionId)>,
+    ) -> Result<
+        crate::successor_store::SuccessorArchiveKeysetPage,
+        crate::successor_store::CandidateStoreError,
+    > {
+        super::require_execution_group_schema(&self.binding)?;
+        crate::successor_store::list_archives_paged(self.connection, limit, after)
+    }
+
     pub fn committed_sequence(&self) -> DirectStoreResultV1<u64> {
         let sequence: i64 = crate::query_accounting::accounted_query_row(
             self.connection,

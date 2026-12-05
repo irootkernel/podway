@@ -9,11 +9,12 @@ use podway_core::{
 };
 use podway_git::{GitResolverContractV1, WorktreeSelectorV1};
 use podway_protocol::{
-    CommandNameV1, ContractGenerationV1, ErrorEnvelopeV2, EvidencePageTokenV1,
-    MAX_DIRECT_OUTPUT_BYTES_V1, MAX_JSON_DEPTH_V1, OutputEnvelopeInputV4, OutputEnvelopeV4,
-    ProcedureV2MutationCommandV1, ProtocolError, RequestIdV1, Rfc3339MillisV1, SessionBeginV1,
-    SessionBlockV1, SessionCancelV1, SessionCompleteV1, SessionMutationPreconditionsWireV1,
-    SessionRetryV1, SessionSkipV1, SessionUnblockV1, SliceCommandV1, WorkspaceOutputV1,
+    ArchivePageTokenV1, CommandNameV1, ContractGenerationV1, ErrorEnvelopeV2, EvidencePageTokenV1,
+    MAX_ARCHIVE_PAGE_LIMIT_V1, MAX_DIRECT_OUTPUT_BYTES_V1, MAX_JSON_DEPTH_V1,
+    OutputEnvelopeInputV4, OutputEnvelopeV4, ProcedureV2MutationCommandV1, ProtocolError,
+    RequestIdV1, Rfc3339MillisV1, SessionBeginV1, SessionBlockV1, SessionCancelV1,
+    SessionCompleteV1, SessionMutationPreconditionsWireV1, SessionRetryV1, SessionSkipV1,
+    SessionUnblockV1, SliceCommandV1, WorkspaceOutputV1,
     canonical_direct_slice_mutation_digest_with_observation_v1,
     canonical_procedure_v2_command_digest_with_observation_v1,
 };
@@ -475,6 +476,10 @@ impl From<EvidenceReadErrorV2> for DirectExecutionErrorV1 {
 #[derive(Clone, Debug)]
 pub enum DirectReadCommandV1 {
     ArchiveList,
+    ArchiveListPaged {
+        limit: u8,
+        token: Option<ArchivePageTokenV1>,
+    },
     ArchiveShow {
         session_id: SessionId,
         tier: GraphStatusTierV2,
@@ -502,7 +507,7 @@ pub enum DirectReadCommandV1 {
 impl DirectReadCommandV1 {
     pub const fn command_name(&self) -> &'static str {
         match self {
-            Self::ArchiveList => "session.archive_list",
+            Self::ArchiveList | Self::ArchiveListPaged { .. } => "session.archive_list",
             Self::ArchiveShow { .. } => "session.archive_show",
             Self::DelegationReceipt { .. } => "delegation.receipt",
             Self::Status { .. } => "session.status",
@@ -531,6 +536,11 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
     request: DirectReadRequestV1,
     clock: &impl ExecutionClockV1,
 ) -> Result<OutputEnvelopeV4, DirectExecutionErrorV1> {
+    if let DirectReadCommandV1::ArchiveListPaged { limit, .. } = &request.command
+        && (!resolver.uses_execution_groups() || !(1..=MAX_ARCHIVE_PAGE_LIMIT_V1).contains(limit))
+    {
+        return Err(DirectExecutionErrorV1::InvalidRequest);
+    }
     if resolver.uses_execution_groups() {
         match &request.command {
             DirectReadCommandV1::Observe
@@ -540,7 +550,9 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
                     resolver, request, clock,
                 );
             }
-            DirectReadCommandV1::ArchiveList | DirectReadCommandV1::ArchiveShow { .. } => {
+            DirectReadCommandV1::ArchiveList
+            | DirectReadCommandV1::ArchiveListPaged { .. }
+            | DirectReadCommandV1::ArchiveShow { .. } => {
                 return crate::successor_execution::dispatch_successor_archive_read(
                     resolver, request, clock,
                 );
@@ -619,6 +631,9 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
                 ));
             }
             let result = match &request.command {
+                DirectReadCommandV1::ArchiveListPaged { .. } => {
+                    return Err(DirectExecutionErrorV1::InvalidRequest);
+                }
                 DirectReadCommandV1::ArchiveList => {
                     use crate::direct_read_service::archive_summary;
                     let page =

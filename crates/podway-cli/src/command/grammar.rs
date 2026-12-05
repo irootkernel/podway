@@ -780,7 +780,14 @@ pub(super) enum WorkspaceCommand {
 
 #[derive(Debug, Subcommand)]
 pub(super) enum ArchiveCommand {
-    List,
+    List {
+        /// Select paged output and return at most this many summaries (1 through 64).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=i64::from(podway_protocol::MAX_ARCHIVE_PAGE_LIMIT_V1)))]
+        limit: Option<u8>,
+        /// Resume a previous page. The limit defaults to 32 when omitted.
+        #[arg(long, value_name = "TOKEN", allow_hyphen_values = true)]
+        page_token: Option<String>,
+    },
     Show {
         #[arg(long, value_name = "UUID")]
         session_id: String,
@@ -896,7 +903,7 @@ impl Command {
             Self::Reset(_) => Some("session.reset"),
             Self::Archive { command: None } => Some("session.archive"),
             Self::Archive {
-                command: Some(ArchiveCommand::List),
+                command: Some(ArchiveCommand::List { .. }),
             } => Some("session.archive_list"),
             Self::Archive {
                 command: Some(ArchiveCommand::Show { .. }),
@@ -2049,7 +2056,7 @@ Example stdin document:
             "Usage:\n  podway archive [--if-workspace-uuid <uuid>] [--if-session-id <uuid>] [--if-session-revision <n>]\n\nArchives the current completed or cancelled session after its terminal disposition is current. The session remains immutable and readable with podway archive show."
         }
         "session.archive_list" => {
-            "Usage:\n  podway archive list [--if-workspace-uuid <uuid>]\n\nLists inactive sessions retained for this worktree."
+            "Usage:\n  podway archive list [--limit <1..=64>] [--page-token <TOKEN>] [--if-workspace-uuid <uuid>]\n\nLists inactive sessions retained for this worktree. Either paging flag selects a bounded page. With only --page-token, the limit defaults to 32."
         }
         "session.archive_show" => {
             "Usage:\n  podway archive show --session-id <uuid> [--verbose [--history-before <n>]] [--if-workspace-uuid <uuid>]\n\nShows the preserved read-only state of one inactive session."
