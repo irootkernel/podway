@@ -93,12 +93,15 @@ compatibility qualification; framework coverage cannot establish it today.
 
 ## Cockpit read-profile ownership and proof
 
+[Automation client requirements](../interfaces/automation-client-contract.md#cockpit-read-profile-requirements)
+define `AUT-PANEL-001`–`003`.
+
 | Requirement | Contract and production owner | Verification |
 | --- | --- | --- |
-| `AUT-PANEL-001` | Protocol result registry, Output v4 and the two schemas reserved by [ADR-0045](../../architecture-decision-records/0045-declare-the-cockpit-read-profile.md) | Protocol `panel001_reserved_read_envelopes_are_closed`, `cntrt001_` membership tests and `current_families_validate_with_the_direct_contract_registry` |
-| `AUT-PANEL-002` | [Read-profile declaration](../../../assets/specifications/read-profile-v1.json), command and error catalogs, contract manifest | `make contract-manifest`, `tools/verify_contracts.py --check` and `--sentinels`, Protocol native and static error row cases |
+| `AUT-PANEL-001` | Protocol result registry, Output v4 and the two [cockpit read families](../interfaces/json-contract.md#cockpit-read-results) declared by [ADR-0045](../../architecture-decision-records/0045-declare-the-cockpit-read-profile.md) | Protocol `panel001_read_envelopes_are_closed`, `cntrt001_` membership tests and `current_families_validate_with_the_direct_contract_registry` |
+| `AUT-PANEL-002` | [Read-profile declaration](../../../assets/specifications/read-profile-v1.json), command and error catalogs, contract manifest | `make contract-manifest`, `tools/verify_contracts.py --all`, Protocol native and static error row cases, CLI `panel003_serves_read_profile` inventory parity |
 | `PANEL-002` paged archive list | Store snapshot keyset, Protocol token codec, Engine workspace and sequence fences, CLI paging selector and [active read-profile row](../../../assets/specifications/read-profile-v1.json) | `panel002_archive_keyset`, `panel002_token_codec`, `panel002_archive_read_contract`, `panel002_archive_list_paging`, and Protocol `cntrt001_` membership tests |
-| `AUT-PANEL-003` | ADR-0045 probe, pin and cutover rules, Protocol identity build and reserved handshake schema | Existing Protocol identity tests and PANEL-001 closed envelope tests cover producer contract registration. PANEL-003 owns served handshake checks. Gul owns consumer pin enforcement. |
+| `AUT-PANEL-003` and `PANEL-003` handshake | ADR-0045 probe, pin and cutover rules, Protocol build identity and enrolled [read profile](../../../crates/podway-protocol/src/read_profile.rs), local `version` routing | CLI `panel003_serves_read_profile` checks probe bytes, digest parity, generation parity, local option refusal and completions. Protocol `panel003_read_profile_rejects_duplicate_keys` checks semantic uniqueness. Gul owns consumer pin enforcement. |
 
 ## Direct Engine ownership and proof
 

@@ -175,6 +175,9 @@ pub(super) enum Command {
         /// Emit the complete build and contract identity.
         #[arg(long, action = ArgAction::SetTrue)]
         identity: bool,
+        /// Emit the read profile with --json. Conflicts with --identity.
+        #[arg(long, action = ArgAction::SetTrue, conflicts_with = "identity")]
+        read_schemas: bool,
     },
     /// Emit an installable completion script.
     Completions {
@@ -1885,7 +1888,7 @@ fn route_topic(topic: &str) -> Option<&'static str> {
         }
         "help" => "Usage:\n  podway help [<topic>...]\n\nExample:\n  podway help session.start",
         "version" => {
-            "Usage:\n  podway version [--json] [--identity]\n\nExamples:\n  podway version\n  podway version --json\n  podway version --json --identity"
+            "Usage:\n  podway version [--json]\n  podway version --json --identity\n  podway version --json --read-schemas\n\n--read-schemas requires --json and conflicts with --identity."
         }
         "completions" => {
             "Usage:\n  podway completions <bash|zsh|fish>\n\nExample:\n  podway completions bash"

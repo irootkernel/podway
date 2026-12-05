@@ -40,8 +40,8 @@ use podway_protocol::CommandNameV1;
 use podway_protocol::{
     MAX_DIRECT_INPUT_BYTES_V1, MAX_SLICE_ITEM_TEXT_SCALARS_V1, RequestIdV1, Rfc3339MillisV1,
     build_identity_v1, decode_criterion_assessment_many_input_v1, decode_item_record_many_input_v1,
-    ensure_procedure_independent_result_schema_v1, validate_command_result_v2,
-    validate_procedure_independent_result_v1,
+    ensure_procedure_independent_result_schema_v1, read_profile_result_v1,
+    validate_command_result_v2, validate_procedure_independent_result_v1,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -545,11 +545,27 @@ fn execute_local(cli: &Cli) -> Result<Option<RunResult>, LocalFailure> {
                 text,
             )))
         }
-        Command::Version { identity } => {
+        Command::Version {
+            identity,
+            read_schemas,
+        } => {
             reject_local_workspace_options(
                 &workspace_options,
                 "version runs locally and opens no workspace",
             )?;
+            if *read_schemas {
+                if !cli.json {
+                    return Err(LocalFailure::request_invalid(
+                        "version --read-schemas requires --json",
+                    ));
+                }
+                return Ok(Some(local_result_v2(
+                    "version",
+                    read_profile_result_v1(),
+                    String::new(),
+                    0,
+                )));
+            }
             if !identity {
                 return Ok(Some(RunResult::VersionSummary {
                     name: "podway",

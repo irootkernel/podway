@@ -143,6 +143,41 @@ identity. Output v4 and Error v2 remain the envelopes. The closed result is:
 this separate family; consumers re-pin the complete manifest identity. No existing
 result family, contract-generation default or Store predecessor changes.
 
+## Cockpit read results
+
+`version --json --read-schemas` returns the closed
+[`podway.read-profile-result/v1`](../../../assets/schemas/read-profile-result-v1.schema.json)
+family in Output v4, without `workspace` or `session`. The result shares
+`product`, `version`, `contract_manifest_schema` and `contract_manifest_digest`
+with `version --json --identity`. Its `envelopes` declares Output v4 and Error v2,
+and `default_contract_generation` comes from the enrolled generation declaration.
+Explicit generation selection leaves the profile unchanged.
+
+`read_schemas` lists active typed reads in `(route, command)` order, with one row
+per pair. Each row declares `target`, `remote` eligibility, `local_effects`, and
+result `variants` for the `contract_generation` selector. A `null`
+`selector_value` applies to both generations. The enrolled
+[read-profile declaration](../../../assets/specifications/read-profile-v1.json)
+also assigns the `action_class` for each row in `errors`, which is sorted and
+unique by code. The [static error table](errors-and-exit-codes.md#cockpit-read-profile-error-table)
+defines `retryable` for this profile.
+
+Flagless `archive list` emits `podway.session-archive-list-result/v2` with the
+exact total, a newest-first window of at most 256 summaries, truncation, and the
+oldest summary. In both contract generations, either archive paging flag selects
+the closed [`podway.session-archive-list-result/v3`](../../../assets/schemas/session-archive-list-result-v3.schema.json)
+family on the same `session.archive_list` route. Its Output v4 envelope includes
+`workspace` and omits `session`. The result has a live `total`, at most 64 archive
+summaries in `sessions`, `truncated`, and a nullable opaque `next_page_token`.
+`truncated` is true and the token is present exactly when another row follows
+within the first page's archive sequence ceiling. Retained rows are ordered by
+descending archive timestamp and session ID. Later archives stay outside the
+traversal, and purged rows are skipped. Malformed paging inputs, a token for
+another admitted workspace, or a token ceiling above the committed workspace
+sequence yield `REQUEST_INVALID` with exit code 2 and `retryable: false`. The
+explicit `--if-workspace-uuid` fence runs during admission before token workspace
+and sequence comparisons.
+
 ## Previous daemon generation
 
 The following describes the previous generation superseded by the direct CLI.
@@ -170,21 +205,8 @@ Prepared-aware routes use `session-start-result/v3`,
 selects status and compact status v4 and prepared next v2. Running next and
 observation use v3 for Direct Procedures and v4 for delegated Procedures. The
 contract adds `evidence-read-result/v1` for the `evidence.read` query. These
-result families are served. Flagless `archive list` emits
-`session-archive-list-result/v2` with the exact total, a newest-first window of
-at most 256 summaries, truncation, and the oldest summary. The v1 list family
-remains decodable. In both contract generations, either archive paging flag
-selects `session-archive-list-result/v3` on the same `session.archive_list`
-route. The result has a live `total`, at most 64 archive summaries in `sessions`,
-`truncated`, and a nullable opaque `next_page_token`. `truncated` is true and
-the token is present exactly when another row follows within the first page's
-archive sequence ceiling. Retained rows are ordered by descending archive
-timestamp and session ID. Later archives stay outside the traversal, and
-purged rows are skipped. Malformed paging inputs, a token for another admitted
-workspace, or a token ceiling above the committed workspace sequence yield
-`REQUEST_INVALID` with exit code 2 and `retryable: false`. The explicit
-`--if-workspace-uuid` fence runs during admission before token workspace and
-sequence comparisons.
+result families are served. The `session-archive-list-result/v1` family remains
+decodable.
 Item and graph-transition
 families retain their current versions, and decision, rework, goal, authoring, and
 platform results remain first-version families where their shapes do not change.

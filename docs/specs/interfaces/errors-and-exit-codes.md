@@ -52,6 +52,20 @@ input fails despite a winning project value. Ordinary Direct routes instead keep
 normal writer admission, including outcome lookup and exact original-request
 replay; a successful retained key cannot suppress `WORKSPACE_CONTRACT_MISMATCH`.
 
+## Cockpit read profile error table
+
+The `version --json --read-schemas` result publishes one `errors` row per runtime
+code, with its catalogued `exit_code` and the `action_class` assigned by the
+[read-profile declaration](../../../assets/specifications/read-profile-v1.json).
+Under [ADR-0045 R5-01](../../architecture-decision-records/0045-declare-the-cockpit-read-profile.md),
+the static row sets `retryable: true` only for `WORKSPACE_BUSY` and
+`WORKSPACE_MAINTENANCE`, the two `retry` actions that permit resubmitting the same
+request. Native Error v2 `retryable` describes recovery from a specific failure
+and can permit safe reassessment with fresh state. For example, the native
+`HISTORY_PAGE_TOKEN_STALE` error carries exit code 4 and `retryable: true`, while
+its static exit-4 row declares `action_class: "refresh"` and `retryable: false`.
+Clients restart paging from the first page with fresh state.
+
 ## Exit codes
 
 | Exit code | Class | Meaning |

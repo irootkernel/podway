@@ -9,6 +9,7 @@ mod direct_envelope;
 mod evidence_page;
 mod identity;
 mod json_len;
+mod read_profile;
 #[cfg(feature = "release-contract-verifier")]
 mod release_contract;
 mod result_contract;
@@ -27,6 +28,7 @@ pub use evidence_page::{
 };
 pub use identity::{BuildIdentityV1, build_identity_v1};
 pub use json_len::serialized_json_len_v1;
+pub use read_profile::read_profile_result_v1;
 #[cfg(feature = "release-contract-verifier")]
 pub use release_contract::{
     ReleaseContractErrorV1, ReleaseContractVerifierConfigV1, VerificationReceiptV1,

@@ -18,6 +18,7 @@ commands:
   destructive_confirmation: false
   result_schemas:
   - podway.version-result/v2
+  - podway.read-profile-result/v1
 - name: completions
   availability: executable
   cli:

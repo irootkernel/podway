@@ -8,7 +8,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use serde_json::Value;
+use podway_protocol::{
+    ERROR_SCHEMA_V2, ErrorEnvelopeV2, MAX_DIRECT_OUTPUT_BYTES_V1, OutputEnvelopeV4,
+};
+use serde_json::{Value, json};
 
 static FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -94,6 +97,228 @@ fn aut_t_path_invokes_cli_symlink_from_sanitized_arbitrary_directory() {
     );
 
     fs::remove_dir_all(root).expect("user-environment fixture must be removed");
+}
+
+#[test]
+fn panel003_serves_read_profile() {
+    let root = fixture_root("panel003-read-profile");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_podway"))
+            .args(args)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap()
+    };
+    let success = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        assert!(output.stdout.len() <= MAX_DIRECT_OUTPUT_BYTES_V1);
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.stdout, format!("{envelope}\n").as_bytes());
+        assert_eq!(envelope["command"], "version");
+        assert!(envelope.get("workspace").is_none());
+        assert!(envelope.get("session").is_none());
+        OutputEnvelopeV4::from_value(envelope).unwrap().into_value()["result"].clone()
+    };
+    let invalid_request = |args: &[&str]| {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(error["schema"], ERROR_SCHEMA_V2);
+        assert_eq!(error["code"], "REQUEST_INVALID");
+        assert_eq!(error["exit_code"], 2);
+        ErrorEnvelopeV2::from_value(error.clone()).unwrap();
+        error
+    };
+
+    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let summary = run(&["version", "--json"]);
+    assert!(summary.status.success());
+    assert!(summary.stderr.is_empty());
+    assert_eq!(
+        summary.stdout,
+        format!("{{\"name\":\"podway\",\"version\":\"{version}\"}}\n").as_bytes()
+    );
+    let identity = success(&["version", "--json", "--identity"]);
+    assert_eq!(identity["schema"], "podway.version-result/v2");
+    assert_eq!(
+        identity,
+        serde_json::to_value(podway_protocol::build_identity_v1()).unwrap()
+    );
+    assert_eq!(identity["version"], version);
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../contracts/contract-manifest-v2.json")).unwrap();
+    assert_eq!(identity["contract_manifest_digest"], manifest["digest"]);
+
+    let profile = success(&["version", "--json", "--read-schemas"]);
+    assert_eq!(profile["schema"], "podway.read-profile-result/v1");
+    for field in [
+        "product",
+        "version",
+        "contract_manifest_schema",
+        "contract_manifest_digest",
+    ] {
+        assert_eq!(profile[field], identity[field], "{field}");
+    }
+    for generation in ["1", "2"] {
+        assert_eq!(
+            success(&[
+                "--contract-generation",
+                generation,
+                "version",
+                "--json",
+                "--read-schemas"
+            ]),
+            profile
+        );
+    }
+
+    let declaration: Value = serde_json::from_str(include_str!(
+        "../../../assets/specifications/read-profile-v1.json"
+    ))
+    .unwrap();
+    let generations: Value = serde_json::from_str(include_str!(
+        "../../../assets/specifications/contract-generations.json"
+    ))
+    .unwrap();
+    let errors: Value = serde_json::from_str(include_str!(
+        "../../../assets/specifications/error-codes.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        profile["default_contract_generation"],
+        generations["default"]
+    );
+    let reads = profile["read_schemas"].as_array().unwrap();
+    assert_eq!(reads.len(), 35);
+    assert_eq!(profile["read_schemas"], declaration["read_schemas"]);
+    assert!(reads.windows(2).all(|rows| {
+        let first = (rows[0]["route"].as_str(), rows[0]["command"].as_str());
+        let second = (rows[1]["route"].as_str(), rows[1]["command"].as_str());
+        first < second
+    }));
+    let native_errors = errors["errors"].as_array().unwrap();
+    let mut expected_errors = native_errors
+        .iter()
+        .map(|row| {
+            let code = row["code"].as_str().unwrap();
+            let action = declaration["error_actions"][code].as_str().unwrap();
+            (
+                code,
+                json!({"code": code, "exit_code": row["exit_code"],
+                "action_class": action, "retryable": action == "retry"}),
+            )
+        })
+        .collect::<Vec<_>>();
+    expected_errors.sort_unstable_by_key(|(code, _)| *code);
+    assert_eq!(expected_errors.len(), 108);
+    let errors = profile["errors"].as_array().unwrap();
+    assert!(errors.iter().eq(expected_errors.iter().map(|(_, row)| row)));
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|row| row["retryable"] == true)
+            .map(|row| row["code"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["WORKSPACE_BUSY", "WORKSPACE_MAINTENANCE"]
+    );
+    let stale = "HISTORY_PAGE_TOKEN_STALE";
+    let native = native_errors
+        .iter()
+        .find(|row| row["code"] == stale)
+        .unwrap();
+    assert_eq!(native["exit_code"], 4);
+    assert_eq!(native["retryable"], true);
+    let published = errors.iter().find(|row| row["code"] == stale).unwrap();
+    assert_eq!(
+        *published,
+        json!({"code": stale, "exit_code": 4, "action_class": "refresh", "retryable": false})
+    );
+
+    for (args, hint) in [
+        (
+            &["version", "--read-schemas"][..],
+            "--read-schemas requires --json",
+        ),
+        (
+            &["version", "--identity", "--read-schemas"][..],
+            "invalid command syntax",
+        ),
+    ] {
+        let refused = run(args);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(refused.stdout.is_empty());
+        let stderr = String::from_utf8(refused.stderr).unwrap();
+        assert!(stderr.contains(hint), "{stderr}");
+    }
+    invalid_request(&["version", "--json", "--identity", "--read-schemas"]);
+    for option in [
+        "--worktree=/no-worktree",
+        "--timeout=1ms",
+        "--idempotency-key=panel003",
+        "--if-workspace-uuid=00000000-0000-4000-8000-000000000001",
+        "--if-session-id=00000000-0000-4000-8000-000000000001",
+        "--if-session-revision=1",
+        "--if-attempt=00000000-0000-4000-8000-000000000001",
+        "--if-item-revision=1",
+        "--if-goal-revision=1",
+        "--if-cursor=panel003",
+        "--yes",
+        "--with-observation",
+    ] {
+        let error = invalid_request(&["version", "--json", "--read-schemas", option]);
+        let flag = option.split('=').next().unwrap();
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("omit {flag}")),
+            "{error}"
+        );
+    }
+
+    let help = run(&["help", "version"]);
+    assert!(help.status.success());
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .contains("--read-schemas requires --json and conflicts with --identity")
+    );
+    for (shell, setup, probe) in [
+        (
+            "bash",
+            "",
+            "COMP_WORDS=(podway version --json --read-); COMP_CWORD=3; COMP_LINE='podway version --json --read-'; COMP_POINT=${#COMP_LINE}; _podway; printf '%s\\n' \"${COMPREPLY[@]}\"",
+        ),
+        (
+            "zsh",
+            "compdef() { :; }",
+            "compadd() { shift; print -rl -- \"$@\"; }; words=(podway version --json --read-); CURRENT=4; _podway",
+        ),
+        ("fish", "", "complete -C 'podway version --json --read-'"),
+    ] {
+        let generated = run(&["completions", shell]);
+        assert!(generated.status.success(), "{shell}: {generated:?}");
+        let script = String::from_utf8(generated.stdout).unwrap();
+        let completed = Command::new(shell)
+            .args(["-c", &format!("{setup}\n{script}\n{probe}")])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(completed.status.success(), "{shell}: {completed:?}");
+        assert!(
+            String::from_utf8(completed.stdout)
+                .unwrap()
+                .lines()
+                .any(|line| line.split('\t').next() == Some("--read-schemas")),
+            "{shell}"
+        );
+    }
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    fs::remove_dir(root).unwrap();
 }
 
 #[test]

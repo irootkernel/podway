@@ -14,7 +14,7 @@ use podway_protocol::{
     NEW_ROUTE_RESULT_SCHEMAS_V1, OUTPUT_SCHEMA_V4, OutputEnvelopeInputV4, OutputEnvelopeV4,
     PROCEDURE_DIAGNOSTICS_RESULT_SCHEMA_V1, ProtocolError, RequestIdV1, Rfc3339MillisV1,
     decode_result_schema_contract_v2, result_schema_top_level_fields_v2,
-    validate_command_result_v2, validate_delegation_document_v1,
+    validate_command_result_v2, validate_daemon_free_document_v1, validate_delegation_document_v1,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -3091,7 +3091,7 @@ fn version_output_v4_preserves_its_exact_closed_identity_boundary() {
 }
 
 #[test]
-fn panel001_reserved_read_envelopes_are_closed() {
+fn panel001_read_envelopes_are_closed() {
     let fixtures = examples();
     let workspace = json!({"uuid":UUID,"root":"/tmp/podway-example","latest_workspace_sequence":1});
     let session = json!({"id":UUID,"title":"Archived task","lifecycle":"completed",
@@ -3563,8 +3563,7 @@ const OFFLINE_V2_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
     ("session.unblock", "podway.stage-transition-result/v3"),
 ];
 
-const RESERVED_PANEL_RESULT_MEMBERSHIPS: &[(&str, &str)] =
-    &[("version", "podway.read-profile-result/v1")];
+const RESERVED_PANEL_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[];
 
 fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMemberships, String> {
     let catalog = catalog_memberships(&input.catalog)?;
@@ -3612,9 +3611,10 @@ fn cntrt001_catalog_registry_and_output_have_exhaustive_result_memberships() {
     ] {
         assert!(catalog.contains(&("session.archive_list".to_owned(), family.to_owned())));
     }
-    for (command, family) in RESERVED_PANEL_RESULT_MEMBERSHIPS {
-        assert!(memberships.contains(&(command.to_string(), family.to_string())));
-    }
+    assert!(catalog.contains(&(
+        "version".to_owned(),
+        "podway.read-profile-result/v1".to_owned()
+    )));
     let mut reordered = input.clone();
     reordered.registry.reverse();
     reordered.catalog["commands"]
@@ -3806,8 +3806,8 @@ fn cntrt001_membership_comparison_rejects_drift_and_duplicate_declarations() {
     let mut unknown_catalog = original.clone();
     unknown_catalog.catalog["commands"][1]["result_schemas"] = json!(["podway.unknown-result/v1"]);
     cases.push(("unknown catalog family".to_owned(), unknown_catalog));
-    let mut served_reservation = original.clone();
-    served_reservation.catalog["commands"]
+    let mut missing_profile_catalog = original.clone();
+    missing_profile_catalog.catalog["commands"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
@@ -3815,25 +3815,79 @@ fn cntrt001_membership_comparison_rejects_drift_and_duplicate_declarations() {
         .unwrap()["result_schemas"]
         .as_array_mut()
         .unwrap()
-        .push(json!("podway.read-profile-result/v1"));
-    cases.push(("served PANEL reservation".to_owned(), served_reservation));
-    let mut missing_reservation = original.clone();
-    missing_reservation
+        .retain(|family| family != "podway.read-profile-result/v1");
+    cases.push((
+        "missing catalog read profile".to_owned(),
+        missing_profile_catalog,
+    ));
+    let mut missing_profile_registry = original.clone();
+    missing_profile_registry
         .registry
         .retain(|(_, family)| family != "podway.read-profile-result/v1");
-    cases.push(("missing PANEL reservation".to_owned(), missing_reservation));
-    let mut misplaced_reservation = original.clone();
-    misplaced_reservation.output["$defs"]["versionReadProfile"]["properties"]["command"]["const"] =
+    cases.push((
+        "missing registry read profile".to_owned(),
+        missing_profile_registry,
+    ));
+    let mut misplaced_profile_output = original.clone();
+    misplaced_profile_output.output["$defs"]["versionReadProfile"]["properties"]["command"]["const"] =
         json!("session.archive_list");
     cases.push((
-        "misplaced PANEL reservation".to_owned(),
-        misplaced_reservation,
+        "misplaced Output v4 read profile".to_owned(),
+        misplaced_profile_output,
     ));
     for (label, input) in cases {
         assert!(
             compare_result_memberships(&input).is_err(),
             "accepted {label}"
         );
+    }
+}
+
+#[test]
+fn panel003_read_profile_rejects_duplicate_keys() {
+    let schema = "podway.read-profile-result/v1";
+    let profile = examples().remove(schema).unwrap();
+    let envelope = |result: &Value| {
+        json!({
+            "schema": OUTPUT_SCHEMA_V4,
+            "request_id": UUID,
+            "command": "version",
+            "generated_at": "2026-08-04T00:00:00.000Z",
+            "warnings": [],
+            "result": result,
+        })
+    };
+    assert!(validate_command_result_v2("version", &profile).is_ok());
+    assert!(validate_daemon_free_document_v1(schema, &profile));
+    assert!(validate_daemon_free_document_v1(
+        OUTPUT_SCHEMA_V4,
+        &envelope(&profile)
+    ));
+    assert!(OutputEnvelopeV4::from_value(envelope(&profile)).is_ok());
+
+    let mut read = profile["read_schemas"][0].clone();
+    read["remote"] = json!(!read["remote"].as_bool().unwrap());
+    let mut error = profile["errors"][0].clone();
+    error["exit_code"] = json!(if error["exit_code"] == 2 { 4 } else { 2 });
+    for (field, duplicate) in [("read_schemas", read), ("errors", error)] {
+        let mut invalid = profile.clone();
+        invalid[field].as_array_mut().unwrap().push(duplicate);
+        let output = envelope(&invalid);
+        assert_valid("schemas/read-profile-result-v1.schema.json", &invalid);
+        assert_valid("schemas/output-v4.schema.json", &output);
+        assert!(
+            validate_command_result_v2("version", &invalid).is_err(),
+            "{field}"
+        );
+        assert!(
+            !validate_daemon_free_document_v1(schema, &invalid),
+            "{field}"
+        );
+        assert!(
+            !validate_daemon_free_document_v1(OUTPUT_SCHEMA_V4, &output),
+            "{field}"
+        );
+        assert!(OutputEnvelopeV4::from_value(output).is_err(), "{field}");
     }
 }
 

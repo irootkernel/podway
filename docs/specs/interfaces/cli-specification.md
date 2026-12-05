@@ -117,7 +117,7 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | Route grammar | Command-specific constraints |
 |---|---|
 | `help [<TOPIC>...]` | One or more topic words: overview, a guide, a dotted route identifier, executable command words, a command-group word, or a retired family; the overview prints the complete topic index and unknown topics return exit-2 `REQUEST_INVALID` naming `podway help`; `-h`/`--help` alias only the top-level overview |
-| `version [--identity]` | `--identity` requires `--json` |
+| `version [--identity\|--read-schemas]` | `--identity` and `--read-schemas` each require `--json` and are mutually exclusive |
 | `completions <bash\|zsh\|fish>` | Emits the selected shell script; dynamic candidates use bounded read-only queries |
 | `preset list`, `preset show <NAME>`, `preset explain <NAME>` | Offline built-in catalog |
 | `procedure validate\|lint\|check <FILE> [--warnings-as-errors]` | Authoring diagnostics and warning policy |
@@ -570,6 +570,11 @@ Successful versioned JSON output uses `podway.output/v4`; failures use `podway.e
 `version --json` retains its compact `name` and `v`-prefixed `version` summary;
 `version --json --identity` uses output v4 and `podway.version-result/v2` with
 `podway.contract-manifest/v2`, no IPC identity, and the same version prefix.
+`version --json --read-schemas` returns the
+[cockpit read profile](json-contract.md#cockpit-read-results). `--read-schemas`
+requires `--json` and conflicts with `--identity`. Both probes run from a neutral
+directory outside a Git worktree and reject worktree, request, fence, observation
+and `--yes` options before opening Git or the Store.
 Machine clients consume schema IDs, command names, stable fields, and error codes,
 never text. Text mode is advisory rendering of the same result. Exit status follows
 the canonical [exit-code table](errors-and-exit-codes.md#exit-codes).

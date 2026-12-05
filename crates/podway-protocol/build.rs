@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
     process::Command,
@@ -87,6 +88,83 @@ fn generate_embedded_schemas(workspace: &Path, output_dir: &Path) {
         .unwrap_or_else(|error| fail(error.to_string()));
 }
 
+fn read_enrolled_spec(workspace: &Path, manifest: &Value, name: &str) -> Value {
+    let path = workspace.join("assets/specifications").join(name);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let bytes =
+        fs::read(&path).unwrap_or_else(|error| fail(format!("could not read {name}: {error}")));
+    let asset_path = format!("spec/{name}");
+    let enrolled = manifest["assets"]
+        .as_array()
+        .and_then(|assets| assets.iter().find(|asset| asset["path"] == asset_path))
+        .unwrap_or_else(|| fail(format!("manifest does not enroll {asset_path}")));
+    if string_field(enrolled, "sha256") != format!("sha256:{:x}", Sha256::digest(&bytes)) {
+        fail(format!("manifest digest mismatch for {asset_path}"));
+    }
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| fail(format!("invalid {name}: {error}")))
+}
+
+fn generate_read_profile(workspace: &Path, output_dir: &Path, manifest: &Value) {
+    let mut profile = read_enrolled_spec(workspace, manifest, "read-profile-v1.json");
+    let catalog = read_enrolled_spec(workspace, manifest, "error-codes.json");
+    let generations = read_enrolled_spec(workspace, manifest, "contract-generations.json");
+    let mut actions = profile["error_actions"].take();
+    let actions = actions
+        .as_object_mut()
+        .unwrap_or_else(|| fail("read profile error_actions must be an object"));
+    let mut reads = BTreeMap::new();
+    for row in profile["read_schemas"]
+        .as_array()
+        .unwrap_or_else(|| fail("read profile read_schemas must be an array"))
+    {
+        let key = (string_field(row, "route"), string_field(row, "command"));
+        if reads.insert(key, row).is_some() {
+            fail(format!("duplicate read profile route and command: {key:?}"));
+        }
+    }
+    let mut errors = BTreeMap::new();
+    for row in catalog["errors"]
+        .as_array()
+        .unwrap_or_else(|| fail("error catalog errors must be an array"))
+    {
+        let code = string_field(row, "code");
+        let action = actions
+            .remove(code)
+            .filter(Value::is_string)
+            .unwrap_or_else(|| {
+                fail(format!(
+                    "missing, invalid or duplicate error action for {code}"
+                ))
+            });
+        let exit_code = row["exit_code"]
+            .as_u64()
+            .unwrap_or_else(|| fail(format!("invalid exit code for {code}")));
+        errors.insert(
+            code,
+            json!({
+                "code": code,
+                "exit_code": exit_code,
+                "action_class": action,
+                "retryable": action == "retry",
+            }),
+        );
+    }
+    if !actions.is_empty() {
+        fail("read profile contains actions for uncatalogued errors");
+    }
+    let default_generation = generations["default"]
+        .as_u64()
+        .unwrap_or_else(|| fail("default contract generation must be an integer"));
+    let generated = json!({
+        "default_contract_generation": default_generation,
+        "read_schemas": reads.into_values().collect::<Vec<_>>(),
+        "errors": errors.into_values().collect::<Vec<_>>(),
+    });
+    let bytes = serde_json::to_vec(&generated).expect("read profile serializes");
+    fs::write(output_dir.join("read_profile.json"), bytes)
+        .unwrap_or_else(|error| fail(error.to_string()));
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=PODWAY_SOURCE_COMMIT");
     let crate_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -165,6 +243,7 @@ fn main() {
     );
     let output_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     generate_embedded_schemas(&workspace, &output_dir);
+    generate_read_profile(&workspace, &output_dir, &manifest);
     let output = output_dir.join("contract_identity.rs");
     fs::write(output, generated).unwrap_or_else(|error| fail(error.to_string()));
 }

@@ -520,9 +520,7 @@
           "selector_value": null
         }
       ]
-    }
-  ],
-  "reserved_read_schemas": [
+    },
     {
       "command": "version --read-schemas",
       "route": "version",
@@ -538,6 +536,7 @@
       ]
     }
   ],
+  "reserved_read_schemas": [],
   "legacy_local_reads": [
     {
       "command": "doctor",

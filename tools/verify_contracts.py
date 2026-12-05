@@ -1650,6 +1650,13 @@ def run_sentinels(root: Path) -> list[str]:
         answers_path.parent.mkdir(parents=True)
         shutil.copy2(root / CURRENT_ANSWERS_PATH, answers_path)
         validate_read_profile(profile_root)
+
+        def reserve_served_handshake(profile: dict[str, Any], _observe: dict[str, Any]) -> None:
+            rows = profile["read_schemas"]
+            handshake = next(row for row in rows if row["command"] == "version --read-schemas")
+            rows.remove(handshake)
+            profile["reserved_read_schemas"].append(handshake)
+
         for label, change in {
             "unknown_key": lambda profile, observe: observe.update(unknown=True),
             "unknown_variant_key": lambda profile, observe: observe["variants"][0].update(unknown=True),
@@ -1662,7 +1669,7 @@ def run_sentinels(root: Path) -> list[str]:
                 row for row in profile["read_schemas"] if row["command"] == "history item"
             ).update(remote=True),
             "missing_read": lambda profile, observe: profile["read_schemas"].remove(observe),
-            "missing_reserved_read": lambda profile, observe: profile["reserved_read_schemas"].pop(),
+            "unexpected_reserved_read": reserve_served_handshake,
             "missing_error": lambda profile, observe: profile["error_actions"].pop("SESSION_NOT_FOUND"),
             "missing_retry": lambda profile, observe: profile["error_actions"].update(WORKSPACE_BUSY="refresh"),
         }.items():

@@ -68,6 +68,10 @@ const IDENTITY: Flag = Flag {
     long: "identity",
     takes_value: false,
 };
+const READ_SCHEMAS: Flag = Flag {
+    long: "read-schemas",
+    takes_value: false,
+};
 const IDEMPOTENCY_KEY: Flag = Flag {
     long: "idempotency-key",
     takes_value: true,
@@ -403,7 +407,14 @@ const ROUTES: &[Route] = &[
     },
     Route {
         words: "version",
-        flags: &[&JSON, &NO_COLOR, &QUIET, &CONTRACT_GENERATION, &IDENTITY],
+        flags: &[
+            &JSON,
+            &NO_COLOR,
+            &QUIET,
+            &CONTRACT_GENERATION,
+            &IDENTITY,
+            &READ_SCHEMAS,
+        ],
         values: "",
         dynamic: None,
     },
