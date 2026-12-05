@@ -1,7 +1,7 @@
 //! Exercise successor authoring and scoped mutations through the production CLI.
 
 use std::{
-    fs::{self, File, TryLockError},
+    fs::{self, File},
     io::Read,
     os::unix::process::ExitStatusExt,
     process::{Command, Output, Stdio},
@@ -9,7 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::cli_fixture::{Fixture, GuardedChild, bounded_output, podway_binary};
+use super::cli_fixture::{
+    Fixture, GuardedChild, PodwaySnapshot, assert_live, bounded_output, hold_fixture_sqlite_writer,
+    podway_binary, wait_for_scoped_store_lease,
+};
 use podway_protocol::{ErrorEnvelopeV2, OutputEnvelopeV4};
 use serde_json::{Value, json};
 
@@ -17,7 +20,7 @@ fn observe(fixture: &Fixture) -> Value {
     fixture.run(&["--contract-generation", "2", "observe"])
 }
 
-fn durable_snapshot(fixture: &Fixture) -> super::cli_fixture::PodwaySnapshot {
+fn durable_snapshot(fixture: &Fixture) -> PodwaySnapshot {
     let mut snapshot = fixture.podway_snapshot();
     // A writer can update SQLite's transient WAL index before rejecting its transaction.
     snapshot.retain(|entry| entry.0 != std::path::Path::new("runtime/state.sqlite3-shm"));
@@ -163,50 +166,6 @@ fn launch_scoped_process(
         .spawn()
         .unwrap();
     GuardedChild::new(child)
-}
-
-fn hold_fixture_sqlite_writer(fixture: &Fixture) -> rusqlite::Connection {
-    let writer =
-        rusqlite::Connection::open(fixture.0.join(".podway/runtime/state.sqlite3")).unwrap();
-    // Match the CLI's no-checkpoint-on-close policy. This connection exists
-    // only to hold SQLite's write lock and must not retire the WAL or SHM.
-    // While BEGIN is active, opening and closing Store files in this process
-    // can release SQLite's process-owned POSIX locks, even on read-only opens.
-    writer
-        .set_db_config(
-            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-            true,
-        )
-        .unwrap();
-    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    writer
-}
-
-fn assert_live(child: &mut GuardedChild) {
-    assert!(
-        child.0.as_mut().unwrap().try_wait().unwrap().is_none(),
-        "the real CLI child exited before its boundary was observed"
-    );
-}
-
-fn wait_for_scoped_store_lease(fixture: &Fixture, children: &mut [&mut GuardedChild]) {
-    // The raw SQLite writer holds no native maintenance lease. An exclusive
-    // probe blocked by a child witnesses real Store admission while SQLite
-    // still prevents every contender from beginning its writer transaction.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let lease = File::open(fixture.0.join(".podway/runtime/maintenance.lock")).unwrap();
-    loop {
-        for child in children.iter_mut() {
-            assert_live(child);
-        }
-        match lease.try_lock() {
-            Ok(()) => lease.unlock().unwrap(),
-            Err(TryLockError::WouldBlock) => return,
-            Err(error) => panic!("unable to inspect the owned Store lease: {error}"),
-        }
-        assert!(Instant::now() < deadline, "no contender reached the Store");
-        thread::sleep(Duration::from_millis(5));
-    }
 }
 
 fn scoped_item_args<'a>(
@@ -2476,7 +2435,7 @@ fn assert_current_decision_guards(
     decision: &Value,
     score: i64,
     verdict: Option<&str>,
-    before: &[(std::path::PathBuf, Option<Vec<u8>>, u64, u64)],
+    before: &PodwaySnapshot,
 ) {
     let current = &decision["result"];
     let guidance = &current["guidance"];
@@ -2584,6 +2543,6 @@ fn assert_current_decision_guards(
     }
     let mut after = fixture.podway_snapshot();
     after.retain(|entry| entry.0 != std::path::Path::new("runtime/state.sqlite3-shm"));
-    assert_eq!(after, before);
+    assert_eq!(&after, before);
     assert_eq!(observe(fixture)["result"], *current);
 }

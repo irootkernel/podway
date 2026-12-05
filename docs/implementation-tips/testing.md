@@ -1744,6 +1744,43 @@ Engine cases exercise internal transaction boundaries. The CLI cases exercise
 public invocation, durable outcomes, response delivery and the selected wire
 contracts. Stable release qualification uses its own selected release gate.
 
+## PANEL integrated qualification
+
+Run the real-CLI observer scenario from the [observer consumer
+contract](../specs/interfaces/observer-consumer-contract.md).
+
+```bash
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_panel005_observer::panel005_observer_preserves_writer_outcomes_and_store_bytes
+```
+
+The test admits the binary with the identity and read-profile probes in a
+neutral temporary directory. It runs one observer process at a time against
+the primary fixture worktree. All four focused polls start at least two seconds
+apart and use a 250 ms read budget, including the poll after the checkpoint
+removes WAL and SHM. The first valid workspace UUID and sequence trigger detail
+reads. A native lease witnesses writer Store entry while the harness
+owns SQLite's write lock. The observer sees the pre-commit state during the
+scoped item write and archive purge. Every writer success advances the workspace
+sequence once and matches its retained outcome.
+
+Typed error checks on the primary worktree cover an uninitialized workspace,
+empty current slots, and stale history continuation. The scenario restarts
+history at page one after a stale token. Separate fault-injection probes in a
+dedicated fixture check `WORKSPACE_BUSY` and `WORKSPACE_MAINTENANCE` and
+calculate their backoff intervals without waiting for retries.
+
+After both writers archive, quiet-window reads preserve every path, byte,
+device, inode, modification time, and change time under `.podway`, including
+directory times. The test records a snapshot digest with both sidecars present
+and repeats the comparison after checkpointing and closing SQLite, verifying
+that WAL and SHM remain absent. Archive v3 continuation skips the purged second
+row and reports the surviving live total.
+
+The isolated release-profile binary check runs in an owned fixture. Its local
+evidence records the binary SHA-256, both neutral-directory probe responses,
+the enrolled manifest pin, and this exact E2E result. Independent whole-Epic
+validation and owner acceptance govern dossier retirement.
+
 ## HANDS integrated qualification
 
 The integrated run used the product source at

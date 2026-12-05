@@ -1,7 +1,7 @@
 //! Owned real-CLI fixtures with bounded output and child cleanup.
 
 use std::{
-    fs,
+    fs::{self, File, TryLockError},
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::MetadataExt,
@@ -48,7 +48,8 @@ pub(super) fn assert_packaged_fixture(path: &Path) {
 }
 
 pub(super) struct Fixture(pub(super) PathBuf);
-pub(super) type PodwaySnapshot = Vec<(PathBuf, Option<Vec<u8>>, u64, u64)>;
+type SnapshotEntry = (PathBuf, Option<Vec<u8>>, (u64, u64), Option<[i64; 4]>);
+pub(super) type PodwaySnapshot = Vec<SnapshotEntry>;
 
 pub(super) struct GuardedChild(pub(super) Option<Child>, Option<nix::unistd::Pid>);
 
@@ -147,6 +148,16 @@ impl Fixture {
     }
 
     pub(super) fn podway_snapshot(&self) -> PodwaySnapshot {
+        self.capture_podway_snapshot(false)
+    }
+
+    // Observer checks cover timestamps too. Existing callers also check
+    // writer refusals, for which SQLite can touch transient metadata.
+    pub(super) fn podway_snapshot_with_timestamps(&self) -> PodwaySnapshot {
+        self.capture_podway_snapshot(true)
+    }
+
+    fn capture_podway_snapshot(&self, timestamps: bool) -> PodwaySnapshot {
         let root = self.0.join(".podway");
         let mut pending = vec![root.clone()];
         let mut entries = Vec::new();
@@ -173,8 +184,15 @@ impl Fixture {
             entries.push((
                 path.strip_prefix(&root).unwrap().to_path_buf(),
                 bytes,
-                metadata.dev(),
-                metadata.ino(),
+                (metadata.dev(), metadata.ino()),
+                timestamps.then(|| {
+                    [
+                        metadata.mtime(),
+                        metadata.mtime_nsec(),
+                        metadata.ctime(),
+                        metadata.ctime_nsec(),
+                    ]
+                }),
             ));
         }
         entries.sort_by(|left, right| left.0.cmp(&right.0));
@@ -182,7 +200,7 @@ impl Fixture {
     }
 
     pub(super) fn assert_podway_snapshot(&self, expected: &PodwaySnapshot) {
-        let actual = self.podway_snapshot();
+        let actual = self.capture_podway_snapshot(expected.iter().any(|entry| entry.3.is_some()));
         assert_eq!(
             actual.iter().map(|entry| &entry.0).collect::<Vec<_>>(),
             expected.iter().map(|entry| &entry.0).collect::<Vec<_>>()
@@ -194,9 +212,15 @@ impl Fixture {
                 actual.0.display()
             );
             assert_eq!(
-                (actual.2, actual.3),
-                (expected.2, expected.3),
+                actual.2,
+                expected.2,
                 "file identity changed: {}",
+                actual.0.display()
+            );
+            assert_eq!(
+                actual.3,
+                expected.3,
+                "file timestamps changed: {}",
                 actual.0.display()
             );
         }
@@ -654,6 +678,50 @@ impl Fixture {
             output.stdout.is_empty(),
             "the interrupted mutation must not have delivered a success"
         );
+    }
+}
+
+pub(super) fn hold_fixture_sqlite_writer(fixture: &Fixture) -> rusqlite::Connection {
+    let writer =
+        rusqlite::Connection::open(fixture.0.join(".podway/runtime/state.sqlite3")).unwrap();
+    // Match the CLI's no-checkpoint-on-close policy. This connection exists
+    // only to hold SQLite's write lock and must not retire the WAL or SHM.
+    // While BEGIN is active, opening and closing Store files in this process
+    // can release SQLite's process-owned POSIX locks, even on read-only opens.
+    writer
+        .set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )
+        .unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    writer
+}
+
+pub(super) fn assert_live(child: &mut GuardedChild) {
+    assert!(
+        child.0.as_mut().unwrap().try_wait().unwrap().is_none(),
+        "the real CLI child exited before its boundary was observed"
+    );
+}
+
+pub(super) fn wait_for_scoped_store_lease(fixture: &Fixture, children: &mut [&mut GuardedChild]) {
+    // The raw SQLite writer holds no native maintenance lease. An exclusive
+    // probe blocked by a child witnesses real Store admission while SQLite
+    // still prevents every contender from beginning its writer transaction.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let lease = File::open(fixture.0.join(".podway/runtime/maintenance.lock")).unwrap();
+    loop {
+        for child in children.iter_mut() {
+            assert_live(child);
+        }
+        match lease.try_lock() {
+            Ok(()) => lease.unlock().unwrap(),
+            Err(TryLockError::WouldBlock) => return,
+            Err(error) => panic!("unable to inspect the owned Store lease: {error}"),
+        }
+        assert!(Instant::now() < deadline, "no contender reached the Store");
+        thread::sleep(Duration::from_millis(5));
     }
 }
 

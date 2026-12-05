@@ -12,6 +12,8 @@ mod e2e_hands_usability;
 mod e2e_integ003_settings;
 #[path = "e2e_integ005_continuity.rs"]
 mod e2e_integ005_continuity;
+#[path = "e2e_panel005_observer.rs"]
+mod e2e_panel005_observer;
 #[path = "e2e_phase5_user_environment.rs"]
 mod e2e_phase5_user_environment;
 #[path = "e2e_v2_native_qualification.rs"]
