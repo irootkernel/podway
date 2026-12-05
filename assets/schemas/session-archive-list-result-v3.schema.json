@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:podway:schema:session-archive-list-result:v3",
+  "title": "Podway Session Archive List Result v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "total", "truncated", "next_page_token", "sessions"],
+  "properties": {
+    "schema": { "const": "podway.session-archive-list-result/v3" },
+    "total": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "truncated": { "type": "boolean" },
+    "next_page_token": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+    "sessions": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "urn:podway:schema:session-archive-list-result:v1#/$defs/archiveSummary" }
+    }
+  },
+  "if": { "properties": { "truncated": { "const": true } } },
+  "then": { "properties": { "next_page_token": { "type": "string" } } },
+  "else": { "properties": { "next_page_token": { "type": "null" } } }
+}

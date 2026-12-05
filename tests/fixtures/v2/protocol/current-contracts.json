@@ -1067,6 +1067,54 @@
       "replacement": "outcome.lookup",
       "guidance": "Use podway outcome lookup --idempotency-key <key>."
     },
+    "podway.read-profile-result/v1": {
+      "schema": "podway.read-profile-result/v1",
+      "product": "podway",
+      "version": "0.2.19",
+      "contract_manifest_schema": "podway.contract-manifest/v2",
+      "contract_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "envelopes": {
+        "success": "podway.output/v4",
+        "error": "podway.error/v2"
+      },
+      "default_contract_generation": 1,
+      "read_schemas": [
+        {
+          "command": "observe",
+          "route": "session.observe",
+          "target": "worktree",
+          "remote": true,
+          "local_effects": [
+            "lock"
+          ],
+          "selector": "contract_generation",
+          "variants": [
+            {
+              "schema": "podway.observation-result/v7",
+              "selector_value": 1
+            },
+            {
+              "schema": "podway.observation-result/v8",
+              "selector_value": 2
+            }
+          ]
+        }
+      ],
+      "errors": [
+        {
+          "code": "HISTORY_PAGE_TOKEN_STALE",
+          "exit_code": 4,
+          "action_class": "refresh",
+          "retryable": false
+        },
+        {
+          "code": "WORKSPACE_BUSY",
+          "exit_code": 4,
+          "action_class": "retry",
+          "retryable": true
+        }
+      ]
+    },
     "podway.version-result/v2": {
       "schema": "podway.version-result/v2",
       "product": "podway",
@@ -1569,6 +1617,23 @@
         "archived_at_ms": 1,
         "archived_workspace_revision": 3
       },
+      "sessions": [
+        {
+          "session_id": "00000000-0000-4000-8000-000000000001",
+          "task_title": "Archived task",
+          "lifecycle": "completed",
+          "session_revision": 2,
+          "archive_slot": 1,
+          "archived_at_ms": 1,
+          "archived_workspace_revision": 3
+        }
+      ]
+    },
+    "podway.session-archive-list-result/v3": {
+      "schema": "podway.session-archive-list-result/v3",
+      "total": 2,
+      "truncated": true,
+      "next_page_token": "opaque-continuation",
       "sessions": [
         {
           "session_id": "00000000-0000-4000-8000-000000000001",

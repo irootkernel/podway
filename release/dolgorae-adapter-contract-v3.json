@@ -1385,7 +1385,7 @@
       {
         "id": "urn:podway:schema:output:v4",
         "path": "schemas/output-v4.schema.json",
-        "sha256": "sha256:362e2739811e4ab9d24da993cf611e0177b0d0e0d5ea00b8746037d1ed0dd38f"
+        "sha256": "sha256:ae731869ed6417fbcb93f7dd4efc6fedf7a0f1ee40d308ea80ee21155c695e3e"
       },
       {
         "id": "urn:podway:schema:prepared-next-result:v3",
@@ -1446,6 +1446,11 @@
         "id": "urn:podway:schema:procedure-validation-result:v2",
         "path": "schemas/procedure-validation-result-v2.schema.json",
         "sha256": "sha256:d2c5462dd720ef24ead7b2c10ea4a7ca21cc638ac18c2d300f52f835eb720230"
+      },
+      {
+        "id": "urn:podway:schema:read-profile-result:v1",
+        "path": "schemas/read-profile-result-v1.schema.json",
+        "sha256": "sha256:5a8ce9ad26ba5aabb88e408bd98ef2628a422e5c2250f8f149ae9b9146b24c6b"
       },
       {
         "id": "urn:podway:schema:recoverable-v2-runtime-error-details:v2",
@@ -1536,6 +1541,11 @@
         "id": "urn:podway:schema:session-archive-list-result:v2",
         "path": "schemas/session-archive-list-result-v2.schema.json",
         "sha256": "sha256:640b636abeb787754b41c4bc9f6f3c6440cdc960db66e90998636281399c8692"
+      },
+      {
+        "id": "urn:podway:schema:session-archive-list-result:v3",
+        "path": "schemas/session-archive-list-result-v3.schema.json",
+        "sha256": "sha256:bdbbcb997f2eded99cf00ced9a5bcf3ce80042ce277fa35ccdf49a4743ab3a33"
       },
       {
         "id": "urn:podway:schema:session-archive-not-eligible-details:v2",
@@ -1863,7 +1873,7 @@
     "authoring_diagnostics": 59,
     "routes": 70,
     "runtime_errors": 108,
-    "schemas": 143
+    "schemas": 145
   },
   "migration_boundary": {
     "adapter_database_access": "forbidden",

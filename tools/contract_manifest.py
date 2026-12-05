@@ -36,6 +36,7 @@ STATIC_ASSETS = {
     "spec/command-catalog.yaml": "catalog",
     "spec/contract-generations.json": "catalog",
     "spec/error-codes.json": "catalog",
+    "spec/read-profile-v1.json": "catalog",
     "spec/retired-commands-v1.json": "catalog",
     "spec/sqlite-v16.sql": "store_schema",
     "spec/state-transition-matrix.csv": "transition_matrix",

@@ -336,6 +336,17 @@ clean full distribution and separately confirmed patch guards. The nonpublishabl
 development chain is independent of those publication claims. No historical
 service retirement or installed runtime mutation is authorized by qualification.
 
+## Cockpit read-profile requirements
+
+[ADR-0045](../../architecture-decision-records/0045-declare-the-cockpit-read-profile.md)
+defines the native mapping and delivery boundaries.
+
+| Requirement | Contract |
+| --- | --- |
+| `AUT-PANEL-001` | PANEL-001 MUST register the closed read-profile and paged archive-list result families and their Output v4 branches. CLI admission stays with PANEL-003 and PANEL-002, respectively. Existing families, fields, formatting and CLI selections remain valid. The manifest digest and its dependent `build_identity` track the enrolled contract. |
+| `AUT-PANEL-002` | The manifest-enrolled declaration MUST cover all catalogued typed reads and every native error code exactly once per `(route, command)` and per code, respectively. Reserved reads MUST remain separate until served. The published static error row MUST retain the native exit code and set `retryable` true only for class `retry`. Observer eligibility MUST follow the ADR allowlist. |
+| `AUT-PANEL-003` | A consumer MUST probe the registered absolute binary with `version --json --identity` before the target-less handshake. It MUST verify the handshake digest against identity and the operator-adopted pin, except for the exact pre-PANEL interim identity defined by ADR-0045. Malformed, incomplete or mismatching handshakes MUST fail closed as `incompatible`. |
+
 ## Retired requirement IDs and clauses
 
 These guarantees applied to the previous daemon generation. They are historical

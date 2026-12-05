@@ -20,6 +20,9 @@ import contract_manifest
 ROOT = Path(__file__).resolve().parent.parent
 ADJACENCY_PATH = Path("contracts/cargo-adjacency.json")
 ROUTES_PATH = Path("contracts/command-routes.json")
+COMMAND_CATALOG_PATH = Path("assets/specifications/command-catalog.yaml")
+READ_PROFILE_PATH = Path("assets/specifications/read-profile-v1.json")
+CURRENT_ANSWERS_PATH = Path("tests/fixtures/v2/protocol/current-contracts.json")
 ADJACENCY_VERSION = "podway.cargo-adjacency/v1"
 ROUTES_VERSION = "podway.command-routes/v2"
 MAKEFILE_PATH = Path("Makefile")
@@ -536,9 +539,7 @@ def read_json(root: Path, relative: Path, label: str) -> dict[str, Any]:
 
 
 def catalog_route_availability(root: Path) -> dict[str, str]:
-    path = repository_assets.checked_path(
-        root, Path("assets/specifications/command-catalog.yaml"), "command catalog"
-    )
+    path = repository_assets.checked_path(root, COMMAND_CATALOG_PATH, "command catalog")
     if not path.is_file():
         fail("command catalog is missing")
     text = path.read_text(encoding="utf-8")
@@ -758,31 +759,181 @@ def family_urn(family: str) -> str:
     return f"urn:podway:schema:{name.removeprefix('podway.')}:v{version}"
 
 
-def catalog_result_schemas(root: Path, command: str) -> list[str]:
-    path = repository_assets.checked_path(
-        root, Path("assets/specifications/command-catalog.yaml"), "command catalog"
-    )
+def command_catalog_blocks(root: Path) -> dict[str, str]:
+    path = repository_assets.checked_path(root, COMMAND_CATALOG_PATH, "command catalog")
     text = path.read_text(encoding="utf-8")
-    starts = [match.start() for match in re.finditer(r"^- name: ", text, flags=re.MULTILINE)]
-    names = re.findall(r"^- name: ([a-z][a-z0-9._-]*)$", text, flags=re.MULTILINE)
-    if command not in names:
-        fail(f"command catalog entry is missing: {command}")
-    index = names.index(command)
-    block = text[starts[index]:starts[index + 1] if index + 1 < len(starts) else len(text)]
-    schemas: list[str] = []
-    collecting = False
-    for line in block.splitlines():
-        if line == "  result_schemas:":
-            collecting = True
-            continue
-        if collecting:
-            if line.startswith("  - "):
-                schemas.append(line[4:].strip())
-            else:
-                break
+    return dict(re.findall(r"^- name: ([a-z][a-z0-9._-]*)\n((?:  [^\n]+(?:\n|$))*)", text, re.MULTILINE))
+
+
+def catalog_list(block: str, field: str) -> list[str]:
+    match = re.search(rf"^  {field}:\n((?:  - [^\n]+(?:\n|$))+)", block, re.MULTILINE)
+    return [line[4:] for line in match[1].splitlines()] if match else []
+
+
+def catalog_result_schemas(root: Path, command: str) -> list[str]:
+    schemas = catalog_list(command_catalog_blocks(root).get(command, ""), "result_schemas")
     if not schemas:
         fail(f"command catalog entry declares no result schemas: {command}")
     return schemas
+
+
+def validate_read_profile(root: Path) -> int:
+    declaration = read_json(root, READ_PROFILE_PATH, "read profile")
+    if set(declaration) != {"schema", "read_schemas", "reserved_read_schemas", "legacy_local_reads", "error_actions"} \
+            or declaration["schema"] != "podway.read-profile-declaration/v1":
+        fail("read profile declaration has unexpected fields or schema")
+
+    # Catalog argv is representative. These families need a flag to select their result.
+    flagged_reads = {
+        ("session.status", "podway.scoped-compact-status-result/v1"): "--compact",
+        ("session.status", "podway.scoped-verbose-status-result/v1"): "--verbose",
+        ("version", "podway.version-result/v2"): "--identity",
+        ("version", "podway.read-profile-result/v1"): "--read-schemas",
+        ("session.archive_list", "podway.session-archive-list-result/v3"): "--limit",
+    }
+    panel_branches = {
+        ("version", "podway.read-profile-result/v1"): "versionReadProfile",
+        ("session.archive_list", "podway.session-archive-list-result/v3"): "sessionArchiveListPaged",
+    }
+    remote_reads = {
+        ("group.list", "group list"),
+        ("group.prior_work", "group prior-work"),
+        ("group.show", "group show"),
+        ("history.attempts", "history attempts"),
+        ("history.blockers", "history blockers"),
+        ("history.dag", "history dag"),
+        ("history.goal_revisions", "history goal-revisions"),
+        ("session.archive_list", "archive list"),
+        ("session.archive_list", "archive list --limit"),
+        ("session.archive_show", "archive show"),
+        ("session.observe", "observe"),
+        ("session.status", "status"),
+        ("session.status", "status --compact"),
+        ("session.status", "status --verbose"),
+    }
+    expected: dict[str, dict[tuple[str, str], Any]] = {
+        "read_schemas": {}, "reserved_read_schemas": {}, "legacy_local_reads": {},
+    }
+    generations = load_contract_generations(root)
+    availability = catalog_route_availability(root)
+    for route, block in command_catalog_blocks(root).items():
+        operation = re.search(r"^  operation: ([a-z_]+)$", block, re.MULTILINE)
+        if operation is None or operation[1] not in {"static", "query"}:
+            continue
+        cli = " ".join(catalog_list(block, "cli"))
+        workspace = re.search(r"^  workspace_required: (true|false)$", block, re.MULTILINE)
+        if not cli or workspace is None:
+            fail(f"read catalog entry is missing CLI or worktree selection: {route}")
+        worktree = workspace[1] == "true"
+        base = {
+            "command": cli, "route": route, "target": "worktree" if worktree else "none",
+            "local_effects": ["lock"] if worktree and route != "integration.show" else [],
+        }
+        catalog_families = set(catalog_list(block, "result_schemas"))
+        if not catalog_families and operation[1] == "query":
+            expected["legacy_local_reads"][route, cli] = base
+        # PANEL families on an existing route are reserved until the catalog serves them.
+        registered_families = {family for name, family in panel_branches if name == route}
+        for family in sorted(catalog_families | registered_families):
+            flag = flagged_reads.get((route, family))
+            command = f"{cli} {flag}" if flag else cli
+            pair = (route, command)
+            section = "reserved_read_schemas"
+            if availability[route] == "executable" and family in catalog_families:
+                section = "read_schemas"
+            row = expected[section].setdefault(pair, {
+                **base, "command": command, "remote": pair in remote_reads,
+                "selector": "contract_generation", "variants": [],
+            })
+            values = [generation["generation"] for generation in generations["generations"]
+                      if generation["selections"].get(route) == family]
+            row["variants"].extend({"schema": family, "selector_value": value} for value in values or [None])
+
+    pairs = set()
+    actual_remote = set()
+    for section, expected_rows in expected.items():
+        rows = declaration[section]
+        if not isinstance(rows, list):
+            fail(f"read profile {section} must be an array")
+        ordered_pairs = []
+        for row in rows:
+            if not isinstance(row, dict) or any(not isinstance(row.get(key), str) for key in ("route", "command")):
+                fail(f"read profile {section} row must name a route and command")
+            pair = (row["route"], row["command"])
+            if pair in pairs:
+                fail(f"duplicate read profile route and command: {pair}")
+            pairs.add(pair)
+            ordered_pairs.append(pair)
+            comparison = row
+            if section != "legacy_local_reads":
+                if not isinstance(row.get("remote"), bool):
+                    fail(f"read profile remote must be boolean: {pair}")
+                if row["remote"]:
+                    actual_remote.add(pair)
+                variants = row.get("variants")
+                if not isinstance(variants, list) or not variants:
+                    fail(f"read profile variants must be a nonempty array: {pair}")
+                values = []
+                for variant in variants:
+                    if not isinstance(variant, dict) or set(variant) != {"schema", "selector_value"} \
+                            or not isinstance(variant["schema"], str):
+                        fail(f"read profile variant must declare a schema and selector_value: {pair}")
+                    value = variant["selector_value"]
+                    if value is not None and not (isinstance(value, int) and not isinstance(value, bool) and value in (1, 2)):
+                        fail(f"invalid read profile selector_value: {pair}")
+                    values.append(value)
+                if values != [None] and (len(values) != 2 or set(values) != {1, 2}):
+                    fail(f"read profile variants must share a family or bind each generation once: {pair}")
+                comparison = {**row, "variants": sorted(variants, key=lambda variant: variant["selector_value"] or 0)}
+            if comparison != expected_rows.get(pair):
+                fail(f"read profile {section} disagrees with the catalog or observer policy: {pair}")
+        if ordered_pairs != sorted(expected_rows):
+            fail(f"read profile {section} must cover its catalogued reads in route and command order")
+    if actual_remote != remote_reads:
+        fail("read profile must declare exactly the remote observer allowlist")
+
+    output = read_json(root, Path("assets/schemas/output-v4.schema.json"), "read profile envelope")
+    for (route, family), name in panel_branches.items():
+        worktree = route == "session.archive_list"
+        expected_branch = {
+            "properties": {"command": {"const": route}, "result": {"$ref": family_urn(family)}},
+            "not": {"anyOf": [{"required": ["session"]}]},
+        }
+        if worktree:
+            expected_branch["required"] = ["workspace"]
+        else:
+            expected_branch["not"]["anyOf"].insert(0, {"required": ["workspace"]})
+        if output["oneOf"].count({"$ref": f"#/$defs/{name}"}) != 1 or output["$defs"].get(name) != expected_branch:
+            fail(f"read profile Output v4 branch drift: {name}")
+
+    catalog = read_json(root, Path("assets/specifications/error-codes.json"), "error catalog")
+    codes = [entry["code"] for entry in catalog["errors"]]
+    actions = declaration["error_actions"]
+    if not isinstance(actions, dict) or list(actions) != sorted(set(codes)) or len(codes) != len(set(codes)):
+        fail("read profile error actions must cover each catalogued code once in code order")
+    profile_schema = read_json(root, Path("assets/schemas/read-profile-result-v1.schema.json"), "read profile result")
+    error_properties = profile_schema["$defs"]["error"]["properties"]
+    if {code for code, action in actions.items() if action == "retry"} != {"WORKSPACE_BUSY", "WORKSPACE_MAINTENANCE"}:
+        fail("only WORKSPACE_BUSY and WORKSPACE_MAINTENANCE may retry the same request")
+    published = {}
+    for entry in catalog["errors"]:
+        code, exit_code = entry["code"], entry["exit_code"]
+        action = actions[code]
+        if action not in error_properties["action_class"]["enum"] or not (
+            isinstance(exit_code, int) and not isinstance(exit_code, bool)
+            and exit_code in error_properties["exit_code"]["enum"]
+        ):
+            fail(f"read profile error action or exit code is invalid: {code}")
+        published[code] = {"code": code, "exit_code": exit_code, "action_class": action, "retryable": action == "retry"}
+
+    answers = read_json(root, CURRENT_ANSWERS_PATH, "direct known answers")
+    profile = answers["fixtures"]["podway.read-profile-result/v1"]
+    for row in profile["errors"]:
+        exit_code = row.get("exit_code")
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool) or not isinstance(row.get("retryable"), bool) \
+                or row != published.get(row.get("code")):
+            fail(f"read profile published error disagrees with the error policy: {row}")
+    return len(pairs) + len(published)
 
 
 def validate_contract_generations(root: Path) -> int:
@@ -1098,7 +1249,7 @@ def validate_direct_contracts(root: Path) -> int:
     }
     if retired != expected:
         fail("retired command table must match the exact active cutover guidance surface")
-    answers = read_json(root, Path("tests/fixtures/v2/protocol/current-contracts.json"), "direct known answers")
+    answers = read_json(root, CURRENT_ANSWERS_PATH, "direct known answers")
     unsupported_answer = answers["fixtures"]["podway.workspace-schema-unsupported-details/v2"]
     if unsupported_answer["supported_store_schema_version"] != generation \
             or unsupported_answer["store_schema_version"] <= generation:
@@ -1324,10 +1475,14 @@ def build_adjacency_fixture(source_root: Path, destination_root: Path) -> None:
         manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def require_known_failure(label: str, operation: Callable[[], object]) -> None:
+def require_known_failure(
+    label: str, operation: Callable[[], object], *, expected_message: str | None = None
+) -> None:
     try:
         operation()
-    except (VerificationError, repository_assets.AssetError):
+    except (VerificationError, repository_assets.AssetError) as error:
+        if expected_message is not None and str(error) != expected_message:
+            fail(f"known-fail sentinel {label} expected {expected_message!r}, got {str(error)!r}")
         return
     fail(f"known-fail sentinel did not fail: {label}")
 
@@ -1488,6 +1643,56 @@ def run_sentinels(root: Path) -> list[str]:
         error_path.write_text(json.dumps(error_catalog) + "\n", encoding="utf-8")
         require_known_failure("silent error growth", lambda: validate_catalog_inventory(error_growth_fixture))
         completed.append("silent_error_growth")
+
+        profile_root = temporary / "read-profile"
+        shutil.copytree(root / "assets", profile_root / "assets")
+        answers_path = profile_root / CURRENT_ANSWERS_PATH
+        answers_path.parent.mkdir(parents=True)
+        shutil.copy2(root / CURRENT_ANSWERS_PATH, answers_path)
+        validate_read_profile(profile_root)
+        for label, change in {
+            "unknown_key": lambda profile, observe: observe.update(unknown=True),
+            "unknown_variant_key": lambda profile, observe: observe["variants"][0].update(unknown=True),
+            "empty_variants": lambda profile, observe: observe.update(variants=[]),
+            "duplicate_read": lambda profile, observe: profile["read_schemas"].append(observe),
+            "mixed_selectors": lambda profile, observe: observe["variants"][0].update(selector_value=None),
+            "boolean_selector": lambda profile, observe: observe["variants"][0].update(selector_value=True),
+            "missing_generation": lambda profile, observe: observe["variants"].pop(),
+            "unapproved_remote": lambda profile, observe: next(
+                row for row in profile["read_schemas"] if row["command"] == "history item"
+            ).update(remote=True),
+            "missing_read": lambda profile, observe: profile["read_schemas"].remove(observe),
+            "missing_reserved_read": lambda profile, observe: profile["reserved_read_schemas"].pop(),
+            "missing_error": lambda profile, observe: profile["error_actions"].pop("SESSION_NOT_FOUND"),
+            "missing_retry": lambda profile, observe: profile["error_actions"].update(WORKSPACE_BUSY="refresh"),
+        }.items():
+            profile = read_json(root, READ_PROFILE_PATH, "read profile sentinel source")
+            observe = next(row for row in profile["read_schemas"] if row["route"] == "session.observe")
+            change(profile, observe)
+            (profile_root / READ_PROFILE_PATH).write_text(json.dumps(profile) + "\n", encoding="utf-8")
+            expected_message = (
+                "only WORKSPACE_BUSY and WORKSPACE_MAINTENANCE may retry the same request"
+                if label == "missing_retry" else None
+            )
+            require_known_failure(label, lambda: validate_read_profile(profile_root), expected_message=expected_message)
+            completed.append(f"read_profile_{label}")
+        shutil.copy2(root / READ_PROFILE_PATH, profile_root / READ_PROFILE_PATH)
+
+        answers = read_json(profile_root, CURRENT_ANSWERS_PATH, "read profile known answer sentinel source")
+        stale = next(row for row in answers["fixtures"]["podway.read-profile-result/v1"]["errors"]
+                     if row["code"] == "HISTORY_PAGE_TOKEN_STALE")
+        stale["retryable"] = True
+        answers_path.write_text(json.dumps(answers) + "\n", encoding="utf-8")
+        require_known_failure("published stale token retry", lambda: validate_read_profile(profile_root))
+        completed.append("read_profile_stale_token_retry")
+        shutil.copy2(root / CURRENT_ANSWERS_PATH, answers_path)
+
+        profile_error_path = Path("assets/specifications/error-codes.json")
+        profile_errors = read_json(profile_root, profile_error_path, "read profile error catalog sentinel source")
+        next(row for row in profile_errors["errors"] if row["exit_code"] == 1)["exit_code"] = True
+        (profile_root / profile_error_path).write_text(json.dumps(profile_errors) + "\n", encoding="utf-8")
+        require_known_failure("boolean exit code", lambda: validate_read_profile(profile_root))
+        completed.append("read_profile_boolean_exit_code")
 
         diagnostic_overlap_fixture = temporary / "diagnostic-overlap"
         diagnostic_overlap_fixture.mkdir()
@@ -1666,6 +1871,7 @@ def production_checks(root: Path) -> dict[str, int]:
         "v2_only_surface": validate_v2_only_surface(root),
         "catalog_inventory": validate_catalog_inventory(root),
         "contract_generations": validate_contract_generations(root),
+        "read_profile": validate_read_profile(root),
         "cargo_adjacency": validate_adjacency(root),
         "command_routes": validate_routes(root),
         "direct_contracts": validate_direct_contracts(root),

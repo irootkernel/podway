@@ -3091,6 +3091,128 @@ fn version_output_v4_preserves_its_exact_closed_identity_boundary() {
 }
 
 #[test]
+fn panel001_reserved_read_envelopes_are_closed() {
+    let fixtures = examples();
+    let workspace = json!({"uuid":UUID,"root":"/tmp/podway-example","latest_workspace_sequence":1});
+    let session = json!({"id":UUID,"title":"Archived task","lifecycle":"completed",
+        "revision_before":2,"revision_after":2});
+    let envelope = |command: &str, family: &str| {
+        let mut value = json!({
+            "schema":"podway.output/v4", "request_id":UUID, "command":command,
+            "generated_at":"2026-08-04T00:00:00.000Z", "warnings":[], "result":fixtures[family]
+        });
+        if command == "session.archive_list" {
+            value["workspace"] = workspace.clone();
+        }
+        value
+    };
+    let profile = envelope("version", "podway.read-profile-result/v1");
+    let archive = envelope(
+        "session.archive_list",
+        "podway.session-archive-list-result/v3",
+    );
+    let mut final_page = archive.clone();
+    final_page["result"]["truncated"] = json!(false);
+    final_page["result"]["next_page_token"] = Value::Null;
+    for value in [
+        profile.clone(),
+        archive.clone(),
+        final_page,
+        envelope("version", "podway.version-result/v2"),
+        envelope(
+            "session.archive_list",
+            "podway.session-archive-list-result/v2",
+        ),
+    ] {
+        assert_valid("schemas/output-v4.schema.json", &value);
+        assert_eq!(
+            OutputEnvelopeV4::from_value(value.clone())
+                .unwrap()
+                .into_value(),
+            value
+        );
+    }
+
+    let mut missing_workspace = archive.clone();
+    missing_workspace
+        .as_object_mut()
+        .unwrap()
+        .remove("workspace");
+    let mut invalid = vec![
+        missing_workspace,
+        envelope("session.archive_list", "podway.read-profile-result/v1"),
+        envelope("version", "podway.session-archive-list-result/v3"),
+    ];
+    for (base, field, value) in [
+        (&profile, "workspace", workspace),
+        (&profile, "session", session.clone()),
+        (&archive, "session", session),
+    ] {
+        let mut candidate = base.clone();
+        candidate[field] = value;
+        invalid.push(candidate);
+    }
+    for (pointer, key, value) in [
+        ("/result/read_schemas/0", "unknown", json!(true)),
+        ("/result/read_schemas/0", "variants", json!([])),
+        ("/result/read_schemas/0/variants/0", "unknown", json!(true)),
+        (
+            "/result/read_schemas/0/variants/0",
+            "selector_value",
+            json!(true),
+        ),
+        (
+            "/result/read_schemas/0/variants/0",
+            "selector_value",
+            json!(1.5),
+        ),
+        (
+            "/result/read_schemas/0/variants/0",
+            "selector_value",
+            json!("1"),
+        ),
+        ("/result/errors/0", "retryable", json!(true)),
+        ("/result/errors/1", "retryable", json!(false)),
+    ] {
+        let mut candidate = profile.clone();
+        candidate.pointer_mut(pointer).unwrap()[key] = value;
+        invalid.push(candidate);
+    }
+    for (field, value) in [
+        (
+            "sessions",
+            json!(vec![archive["result"]["sessions"][0].clone(); 65]),
+        ),
+        ("next_page_token", json!("")),
+        ("next_page_token", Value::Null),
+        ("truncated", json!(false)),
+        ("unknown", json!(true)),
+    ] {
+        let mut candidate = archive.clone();
+        candidate["result"][field] = value;
+        invalid.push(candidate);
+    }
+    for value in invalid {
+        assert_invalid("schemas/output-v4.schema.json", &value);
+        assert!(OutputEnvelopeV4::from_value(value).is_err());
+    }
+
+    let code = "HISTORY_PAGE_TOKEN_STALE";
+    let mut native = current_error_envelope(code, json!({}));
+    native["command"] = json!("history.dag");
+    assert_eq!(native["exit_code"], 4);
+    assert_eq!(native["retryable"], true);
+    assert_valid("schemas/error-v2.schema.json", &native);
+    assert!(serde_json::from_value::<ErrorEnvelopeV2>(native).is_ok());
+    assert_eq!(
+        profile["result"]["errors"][0],
+        json!({
+            "code":code, "exit_code":4, "action_class":"refresh", "retryable":false
+        })
+    );
+}
+
+#[test]
 fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory() {
     // This explicit inventory comes from the adopted daemon-free known answers,
     // independently of the production registry and the current merged fixture.
@@ -3126,12 +3248,14 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.output/v4",
         "podway.prepared-next-result/v3",
         "podway.procedure-digest-mismatch-details/v3",
+        "podway.read-profile-result/v1",
         "podway.recoverable-v2-runtime-error-details/v2",
         "podway.recovery-recipe/v2",
         "podway.revision-conflict-details/v3",
         "podway.rework-result/v2",
         "podway.session-archive-limit-details/v2",
         "podway.session-archive-list-result/v2",
+        "podway.session-archive-list-result/v3",
         "podway.session-archive-not-eligible-details/v2",
         "podway.session-archive-not-found-details/v2",
         "podway.session-archive-purge-result/v1",
@@ -3439,8 +3563,25 @@ const OFFLINE_V2_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
     ("session.unblock", "podway.stage-transition-result/v3"),
 ];
 
+const RESERVED_PANEL_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
+    ("version", "podway.read-profile-result/v1"),
+    (
+        "session.archive_list",
+        "podway.session-archive-list-result/v3",
+    ),
+];
+
 fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMemberships, String> {
     let catalog = catalog_memberships(&input.catalog)?;
+    let reserved = unique_memberships(
+        "PANEL reservations",
+        RESERVED_PANEL_RESULT_MEMBERSHIPS
+            .iter()
+            .map(|(command, schema)| (command.to_string(), schema.to_string())),
+    )?;
+    if !catalog.is_disjoint(&reserved) {
+        return Err("a reserved PANEL result is in the executable catalog".to_owned());
+    }
     let expected = catalog
         .union(
             &OFFLINE_V2_RESULT_MEMBERSHIPS
@@ -3448,6 +3589,7 @@ fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMembersh
                 .map(|(command, schema)| (command.to_string(), schema.to_string()))
                 .collect(),
         )
+        .chain(&reserved)
         .cloned()
         .collect::<ResultMemberships>();
     let registry = unique_memberships("registry", input.registry.clone())?;
@@ -3468,6 +3610,9 @@ fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMembersh
 fn cntrt001_catalog_registry_and_output_have_exhaustive_result_memberships() {
     let input = membership_inputs();
     let memberships = compare_result_memberships(&input).unwrap();
+    for (command, family) in RESERVED_PANEL_RESULT_MEMBERSHIPS {
+        assert!(memberships.contains(&(command.to_string(), family.to_string())));
+    }
     let mut reordered = input.clone();
     reordered.registry.reverse();
     reordered.catalog["commands"]
@@ -3659,6 +3804,29 @@ fn cntrt001_membership_comparison_rejects_drift_and_duplicate_declarations() {
     let mut unknown_catalog = original.clone();
     unknown_catalog.catalog["commands"][1]["result_schemas"] = json!(["podway.unknown-result/v1"]);
     cases.push(("unknown catalog family".to_owned(), unknown_catalog));
+    let mut served_reservation = original.clone();
+    served_reservation.catalog["commands"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|command| command["name"] == "version")
+        .unwrap()["result_schemas"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("podway.read-profile-result/v1"));
+    cases.push(("served PANEL reservation".to_owned(), served_reservation));
+    let mut missing_reservation = original.clone();
+    missing_reservation
+        .registry
+        .retain(|(_, family)| family != "podway.read-profile-result/v1");
+    cases.push(("missing PANEL reservation".to_owned(), missing_reservation));
+    let mut misplaced_reservation = original.clone();
+    misplaced_reservation.output["$defs"]["sessionArchiveListPaged"]["properties"]["command"]["const"] =
+        json!("session.archive_show");
+    cases.push((
+        "misplaced PANEL reservation".to_owned(),
+        misplaced_reservation,
+    ));
     for (label, input) in cases {
         assert!(
             compare_result_memberships(&input).is_err(),

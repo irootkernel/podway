@@ -227,6 +227,12 @@
     },
     {
       "$ref": "#/$defs/scopedEvidenceRead"
+    },
+    {
+      "$ref": "#/$defs/versionReadProfile"
+    },
+    {
+      "$ref": "#/$defs/sessionArchiveListPaged"
     }
   ],
   "$defs": {
@@ -1328,6 +1334,52 @@
             }
           ]
         }
+      }
+    },
+    "versionReadProfile": {
+      "properties": {
+        "command": {
+          "const": "version"
+        },
+        "result": {
+          "$ref": "urn:podway:schema:read-profile-result:v1"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "workspace"
+            ]
+          },
+          {
+            "required": [
+              "session"
+            ]
+          }
+        ]
+      }
+    },
+    "sessionArchiveListPaged": {
+      "required": [
+        "workspace"
+      ],
+      "properties": {
+        "command": {
+          "const": "session.archive_list"
+        },
+        "result": {
+          "$ref": "urn:podway:schema:session-archive-list-result:v3"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "session"
+            ]
+          }
+        ]
       }
     }
   },

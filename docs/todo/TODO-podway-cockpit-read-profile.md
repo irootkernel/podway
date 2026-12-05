@@ -8,8 +8,8 @@
 - Planning release target: none assigned
 - Repository scope: Podway only
 - Delivery boundary: adopted design; product execution requires its separately approved workflow
-- Architectural prerequisite: ADR-0045, reserved and unwritten. PANEL-001 authors it. No later PANEL Task starts before it is Accepted.
-- Shared interface authority: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`
+- Architectural prerequisite: [ADR-0045](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md) records the delegated acceptance under the PANEL Execution Envelope.
+- Shared interface authority: Gul (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, Aquarium Interface Set v1, Rev 1.5.0 (D51), commit `2f75708eacd933c62acf1fbc62af95309bfbb529`
 
 The [roadmap](../roadmap/README.md) alone owns task identity, ordering,
 dependencies and status. This dossier owns the decision-complete plan for
@@ -21,16 +21,14 @@ change them.
 The scope comes from the owner's decisions of 2026-11-29 on the Aquarium
 cockpit direction. The decision record is Appendix A of the cited interface
 set. D7, D8, D16, D17 and D23 shape this plan, and D18 approves the
-recommendations Podway made during that review. Under D23 Gul may observe
-Podway before PANEL ships, pinned to the exact contract manifest digest and a
-registered read set; PANEL's handshake replaces both. Under D38 each cockpit
+recommendations Podway made during that review. D23 and D51 permit an exact-pin
+interim registered read set and retain the operator-adopted digest pin with
+PANEL's handshake. Under D38 each cockpit
 Epic has its own dossier:
 [XREFS](../roadmap/README.md#xrefs-session-correlation-refs) follows the
 [session correlation refs dossier](TODO-podway-session-correlation-refs.md).
 
-This dossier cites the shared interface text and does not copy it. PANEL-001
-reads the cited revision before writing ADR-0045. If that text conflicts with a
-decision below, the Task updates this dossier before any implementation starts.
+ADR-0045 records the Podway mapping and cutover rules for the cited revision.
 
 ## 2. Verified context and evidence
 
@@ -124,7 +122,7 @@ them onto the shared read profile as follows.
 | Change marker | the pair `workspace.uuid` and `workspace.latest_workspace_sequence` |
 | Data | `result` |
 | Paging | `result.next_page_token`, with `total` and `truncated` where the family has them |
-| Error code and retry | `code`, `retryable`, `exit_code` |
+| Error code and retry | Native `code` and `exit_code` with the published static `retryable` and `action_class` |
 
 An observer never forwards `message`, recovery recipes or `workspace.root`
 across its remote boundary. From `details` it reads only the typed fields that
@@ -139,8 +137,10 @@ A new target-less local read serves the handshake:
 `podway version --json --read-schemas`. It emits Output v4 with the new closed
 family `podway.read-profile-result/v1`. `--read-schemas` requires `--json` and
 conflicts with `--identity`. `version --json` keeps its bytes.
-`version --json --identity` keeps its family, fields and formatting and reports
-the current manifest digest.
+`version --json --identity` keeps its family, fields and formatting. Its
+`build_identity` tracks the new `contract_manifest_digest` through the existing
+hash preimage, which includes `product`, `source_commit`, `version`, `target`
+and `profile`.
 
 The result carries:
 
@@ -148,12 +148,11 @@ The result carries:
   `contract_manifest_digest`, with the same values as the identity result;
 - `envelopes`: the success and error envelope identifiers;
 - `default_contract_generation`;
-- `read_schemas`: one entry per read route, using the interface set's field
-  names. `command` holds the CLI words and `remote` the eligibility. `schemas`
-  lists the closed result families, and the `contract_generation` selector
-  names the generation each family applies to, or null when both generations
-  share it. Podway adds the dotted route name and the target kind (`worktree`
-  or `none`);
+- `read_schemas`: one entry per `(route, command)` pair. `command` holds the CLI
+  words, `target` is `worktree` or `none`, and `remote` reports eligibility.
+  Each `variants` entry has `schema` and `selector_value`, with the latter set
+  to integer `1` or `2` for the `contract_generation` selector, or `null` when
+  both generations share the same result. `local_effects` declares lock use.
 - `errors`: one entry per catalogued code with `exit_code`, `retryable` and an
   `action_class` from the interface set's vocabulary.
 
@@ -161,40 +160,50 @@ Only `WORKSPACE_BUSY` and `WORKSPACE_MAINTENANCE` take class `retry`. Revision,
 attempt, selection and stale-token conflicts take class `refresh` and are never
 resent unchanged. `MUTATION_OUTCOME_UNKNOWN` takes class `reconcile`.
 
-The error catalog marks 17 codes `retryable`. Only the two `retry` codes match
-the interface set's meaning, which is that the identical request may succeed
-after backoff. For the other fifteen the catalog means that reassessment with
-fresh state is safe. Those values are released under Error v2 and cannot
-change. The cited interface revision registers this native meaning: for Podway
-the table alone decides, and an observer resends an unchanged request only for
-class `retry`. ADR-0045 records how the published table represents the fifteen
-(review R5-01 in section 6).
+Under R5-01 the published table sets `retryable: true` for the two `retry`
+codes. The other 106 rows have `retryable: false`, including the fifteen with
+native `retryable: true`. Gul uses the static table for same-request backoff.
+`HISTORY_PAGE_TOKEN_STALE` keeps native exit code `4` and `retryable: true`.
+Its published row uses exit code `4`, class `refresh` and `retryable: false`.
 
-Worktree reads declare the `lock` local effect, because a read can take a
-bounded native lease. No read declares a network flag or a cache effect.
+Snapshot reads declare `local_effects: ["lock"]` for the bounded native lease.
+`integration show dolgorae` is a worktree-targeted Git/config read with
+`local_effects: []`. Target-less reads also use `[]`. `doctor` and `workspace
+show` are recorded in `legacy_local_reads` because they lack `result.schema`.
+The non-enveloped CLI utilities and mutation dry-run previews are outside the
+profile. ADR-0045 lists the 14 remote-eligible pairs, including the three
+`status` selectors and the reserved `archive list --limit` selector. Full
+recorded item values and file-path inputs stay local.
 
-Remote-eligible reads in the first profile are `status`, `observe`,
-`group list`, `group show`, `group prior-work`, `history dag`,
-`history attempts`, `history blockers`, `history goal-revisions`,
-`archive list` and `archive show`. Every other read is listed with
-`remote: false`, including `next`, `evidence read`, `history item`,
-`delegation package`, `delegation receipt`, `outcome lookup`, `doctor`,
-`workspace show`, `integration show` and the authoring reads. Full recorded item
-values and file-path inputs stay local. `history item` is local from the first
-cockpit delivery: the interface set's interim registered read set keeps it off
-the remote boundary, and the published profile does the same.
-
-A new canonical declaration under `assets/specifications/` owns remote
-eligibility and each code's `action_class`. The contract manifest enrolls it.
+The [canonical declaration](../../assets/specifications/read-profile-v1.json)
+owns the read rows and each code's `action_class`. The contract manifest enrolls it.
 `tools/verify_contracts.py` checks it against the command catalog, the
 contract-generation declaration and the error catalog, so the handshake cannot
 drift from the served contract.
+
+Under R5-06 Gul runs `["version", "--json", "--identity"]` before
+`["version", "--json", "--read-schemas"]`, using the registered absolute
+binary path, `target: "none"` and a fixed neutral non-repository working
+directory. The handshake uses `result.schema: "podway.read-profile-result/v1"`.
+Both probes agree on `result.product`, `result.version`,
+`result.contract_manifest_schema` and `result.contract_manifest_digest`, and
+the digest also matches the operator-adopted pin. The handshake declares
+`result.envelopes`, `result.default_contract_generation`, `result.read_schemas`
+and `result.errors`. The interim read set applies only to the recognized
+pre-PANEL `v0.2.19` digest matching the pin
+(`sha256:5adf1b330eadafaf6f5e72f3741d0289c76a6d1753fb39a88ee0fd3ccae0c5ea`).
+An unrecognized identity requires a complete, valid handshake and digest
+parity. Development builds carrying Cargo version `0.2.19` with a new digest
+fail closed as `incompatible` against the interim pin. Missing required reads
+or a malformed handshake also fail closed as `incompatible`.
 
 ### 4.3 Paged archive list
 
 `archive list --limit <N>` and `archive list --page-token <TOKEN>` select the new
 closed family `podway.session-archive-list-result/v3`. A call with neither flag
-keeps `podway.session-archive-list-result/v2` and its bytes.
+keeps `podway.session-archive-list-result/v2` and its bytes. The declaration
+uses `archive list --limit` as one row with `--page-token` as its continuation
+selector.
 
 - `--limit` accepts 1 through 64 and defaults to 32 when only a token is given.
 - The result carries `total`, `truncated`, a nullable opaque `next_page_token`
@@ -225,7 +234,8 @@ resident process; they are the terms on which polling is supported.
   to 60 s.
 - Select the worktree with an explicit absolute `--worktree` path and run with a
   sanitized environment.
-- Pin the exact contract manifest digest from the handshake.
+- Keep the operator-adopted manifest digest pin and verify parity across both
+  probes under section 4.2.
 
 The specification also fixes how an observer presents typed states:
 
@@ -274,8 +284,8 @@ views listed in section 2.
   enrolled schema.
 - Flagless `archive list` and `version --json` keep their current bytes for the
   same inputs. `version --json --identity` keeps its family, fields and
-  formatting. Its `contract_manifest_digest` reports the new manifest, so its
-  bytes differ from the previous release's.
+  formatting. Its `contract_manifest_digest` and dependent `build_identity`
+  report the new contract identity as described in section 4.2.
 - Reads stay write-free. No Task adds a read side effect, a background process, a
   network call or a user-global file.
 - The handshake is bounded by the existing 1,048,576-byte output ceiling and
@@ -317,8 +327,8 @@ review's own.
 
 | Review ID | Item | Owning Task | Open Master question |
 |---|---|---|---|
-| R5-01 (R1-06, R2-22) | Fifteen released codes are `retryable: true` but are not class `retry`, for example `HISTORY_PAGE_TOKEN_STALE`. The cited interface revision lets the table alone decide for Podway's native bit. ADR-0045 fixes how the published table represents the fifteen, changes no released value and proves the stale-token `refresh` row against a native body with `retryable: true`. | `PANEL-001` | None |
-| R5-06 (R1-21, R2-21) | The interface set's Podway registration names only `version --json --identity`. PANEL-001 gives the interface set owner both target-less argv vectors, the `podway.read-profile-result/v1` family, the field paths under `result` and the cutover rule: fall back to the identity pin only for a recognized pre-PANEL identity, and treat a malformed new handshake as incompatible. | `PANEL-001`, served by `PANEL-003` | None |
+| R5-01 (R1-06, R2-22) | ADR-0045 fixes the published retry bit by class, preserves the native catalog and records the two representations of `HISTORY_PAGE_TOKEN_STALE`. | `PANEL-001` | None |
+| R5-06 (R1-21, R2-21) | ADR-0045 fixes both target-less probe vectors, the handshake field paths, the exact pre-PANEL fallback and the operator pin rules under Rev 1.5.0. | `PANEL-001`, served by `PANEL-003` | None |
 | R5-08 | The keyset of `archived_at_ms` and `session_id` cannot keep a later archive off later pages when it shares a millisecond with a lower-sorting ID, or after a clock step back. PANEL-002 decides whether the token also binds the first page's archive-sequence high-water mark, using the existing `archived_sequence` column, and adds a tied-timestamp later-archive test. Order and purge behavior stay. | `PANEL-002` | None |
 
 ## 7. Verification and release acceptance
@@ -333,7 +343,7 @@ Each Task defines its focused regression tests before implementation and passes
 - PANEL-003 proves that every catalogued read and error code appears exactly
   once, that `version --json` is byte-identical at a fixed version, and that
   the identity result keeps its schema and formatting while its digest equals
-  the enrolled manifest.
+  the enrolled manifest and its `build_identity` binds that digest.
 - PANEL-005 runs an isolated two-process check: an observer polling at the
   section 4.4 limits beside an active writer leaves writer outcomes and Store
   bytes unaffected and sees only the documented typed states.
@@ -354,4 +364,4 @@ activation and any target release need separate owner authorization.
 - [Transactions, Concurrency, and Idempotency](../specs/storage/transactions-concurrency-and-idempotency.md)
 - [Security and Trust](../specs/operations/security-and-trust.md)
 - [Goals and Non-Goals](../specs/product/goals-and-non-goals.md)
-- Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`
+- [ADR-0045: Declare the Cockpit Read Profile](../architecture-decision-records/0045-declare-the-cockpit-read-profile.md)

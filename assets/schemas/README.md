@@ -28,6 +28,12 @@ The manifest has no IPC IDs. Output v3/version v1/manifest v1, managed-runtime a
 Aquarium development-service schemas are retired by V2DFC-009; no managed service
 replacement is adopted.
 
+`read-profile-result-v1.schema.json` reserves the closed target-less cockpit
+handshake, and `session-archive-list-result-v3.schema.json` reserves the
+worktree-targeted paged archive list. Output v4 and Protocol register both
+families ahead of their CLI delivery under
+[ADR-0045](../../docs/architecture-decision-records/0045-declare-the-cockpit-read-profile.md).
+
 Delegation documents, receipts, current projections and authoring views retain
 their semantic and byte bounds. `x-podway-max-utf8-bytes` records byte caps that
 JSON Schema `maxLength`, which counts Unicode characters, cannot enforce alone.

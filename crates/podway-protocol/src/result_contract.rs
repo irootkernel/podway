@@ -507,6 +507,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
         &[],
     ),
     result_schema_v2(
+        "podway.read-profile-result/v1",
+        "schemas/read-profile-result-v1.schema.json",
+        &["version"],
+    ),
+    result_schema_v2(
         "podway.recoverable-v2-runtime-error-details/v2",
         "schemas/recoverable-v2-runtime-error-details-v2.schema.json",
         &[],
@@ -529,6 +534,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
     result_schema_v2(
         "podway.session-archive-list-result/v2",
         "schemas/session-archive-list-result-v2.schema.json",
+        &["session.archive_list"],
+    ),
+    result_schema_v2(
+        "podway.session-archive-list-result/v3",
+        "schemas/session-archive-list-result-v3.schema.json",
         &["session.archive_list"],
     ),
     result_schema_v2(
