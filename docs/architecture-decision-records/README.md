@@ -64,5 +64,7 @@ narrative architecture and specifications when sources conflict.
 - [ADR-0045](0045-declare-the-cockpit-read-profile.md): Accepted cockpit read
   profile, native envelope mapping, reserved result families and digest pinning.
 - ADR-0046 remains reserved for XREFS-001 of the
-  [cockpit consumer Epics](../roadmap/README.md#cockpit-consumer-epics). Use
-  ADR-0047 for any other new decision.
+  [cockpit consumer Epics](../roadmap/README.md#cockpit-consumer-epics).
+- ADR-0047 remains reserved for DIRWS-001 of
+  [DIRWS](../roadmap/README.md#dirws-standalone-directory-workspaces). Use
+  ADR-0048 for any other new decision.

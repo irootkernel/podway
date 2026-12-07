@@ -38,6 +38,10 @@ retain the delivered read-only observer profile and verification.
 [XREFS](roadmap/README.md#xrefs-session-correlation-refs) remains Planned; it
 records correlation refs on a session at `start` and follows the
 [session correlation refs dossier](todo/TODO-podway-session-correlation-refs.md).
+[DIRWS](roadmap/README.md#dirws-standalone-directory-workspaces) is Planned
+after completed XREFS; it introduces explicitly opted-in standalone non-Git
+directory workspaces (`ADR-0047`, Store generation 18) and follows the
+[standalone directory workspaces dossier](todo/TODO-podway-standalone-directory-workspaces.md).
 No target release is assigned.
 [HANDS](roadmap/README.md#hands-hands-on-usability-corrections) completed the
 ten usability corrections from the `v0.2.18` hands-on evaluation. The
