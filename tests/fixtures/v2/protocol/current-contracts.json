@@ -1646,6 +1646,19 @@
         }
       ]
     },
+    "podway.session-context-result/v1": {
+      "schema": "podway.session-context-result/v1",
+      "workspace": "00000000-0000-4000-8000-000000000001",
+      "session": "00000000-0000-4000-8000-000000000002",
+      "session_location": "current",
+      "session_ref": "aq:podway:session:00000000-0000-4000-8000-000000000002",
+      "context_refs": [
+        "aq:aquarium:epic:XREFS",
+        "aq:aquarium:task:XREFS-001",
+        "aq:dolgorae:session:sess-01930000-0000-7000-8000-000000000001",
+        "aq:git:commit:2f75708eacd933c62acf1fbc62af95309bfbb529"
+      ]
+    },
     "podway.session-archive-purge-result/v1": {
       "schema": "podway.session-archive-purge-result/v1",
       "purged": true,

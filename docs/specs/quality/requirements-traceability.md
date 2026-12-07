@@ -105,6 +105,19 @@ define `AUT-PANEL-001`–`003`.
 | `PANEL-004` observer obligations | [Observer consumer contract](../interfaces/observer-consumer-contract.md), checked-in [runtime skill](../../../skills/use-podway/SKILL.md) and [lifecycle reference](../../../skills/use-podway/references/lifecycle.md#read-only-observation) | `tools/python -B tools/verify_docs.py` and its `self-test`, `tools/python -B tools/verify_contracts.py --check`, `make contract-manifest`, diff and new-file whitespace checks, and readback against the enrolled rows, schemas and static error table |
 | `PANEL-005` integrated qualification | Isolated observer and writer processes sharing a fixture worktree | `make test`, CLI `panel005_observer_preserves_writer_outcomes_and_store_bytes`, and the [PANEL integrated qualification](../../implementation-tips/testing.md#panel-integrated-qualification) for polling, typed states, writer outcomes, Store identity, and isolated release-profile binary check |
 
+## Session correlation ref ownership and proof
+
+[Automation client requirements](../interfaces/automation-client-contract.md#session-correlation-ref-requirements)
+define `AUT-XREFS-001`–`004` under
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md).
+
+| Requirement | Contract and production owner | Verification |
+| --- | --- | --- |
+| `AUT-XREFS-001` | Protocol result registry, Output v4 `sessionContext` branch, [session context schema](../../../assets/schemas/session-context-result-v1.schema.json) and [JSON contract](../interfaces/json-contract.md#session-correlation-refs) | Protocol `xrefs001_session_context_envelopes_are_closed`, `cntrt001_` membership tests, `current_families_validate_with_the_direct_contract_registry`, `make contract-manifest`, `tools/verify_contracts.py --check` and `--sentinels` |
+| `AUT-XREFS-002` | Core ref value type, Protocol bounded `AQUARIUM_CONTEXT` decoder, CLI explicit-then-ambient merge and `stderr` diagnostics (`XREFS-002` and `XREFS-004`) | Planned in `XREFS-002` (grammar, bounds, merge and fail-open ambient tests) and `XREFS-004` (start-only rejection, dry-run explicit validation without an ambient read, both retry directions and `stderr` diagnostic proof) |
+| `AUT-XREFS-003` | Store generation 17 DDL (`XREFS-003`) and Engine/CLI `start` recording across plain start, auto-archive, explicit replacement and interactive replacement resolutions (`XREFS-004`) | Planned in `XREFS-003` (generation 16 refusal and retention/removal) and `XREFS-004` (atomic new-session-only recording on every session-creating branch with archived predecessor refs intact, identity exclusion, replay byte-identity and journal/template/delegation exclusion) |
+| `AUT-XREFS-004` | `session.context` (`context show`) read route, `read-profile-v1.json` capability signal, observer sensitivity and runtime-skill model-forwarding boundary (`XREFS-005`) | Planned in `XREFS-005` (write-free fenced reads in both generations, handshake enrollment, mixed-ref sensitivity proof and runtime-skill no-model-forwarding check) and `XREFS-006` (integrated qualification) |
+
 ## Direct Engine ownership and proof
 
 The typed API executes against native Git worktrees and generation-16 Stores.

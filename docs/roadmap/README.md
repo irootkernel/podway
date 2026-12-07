@@ -36,16 +36,14 @@ dossier to durable specifications and qualification records;
 [XREFS](#xrefs-session-correlation-refs) follows the
 [session correlation refs dossier](../todo/TODO-podway-session-correlation-refs.md).
 The normative shared interface text is Aquarium interface set v1 in the Gul
-repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`: PANEL
-binds Rev 1.5.0 (D51), commit `2f75708eacd933c62acf1fbc62af95309bfbb529`, while
-XREFS cites commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712` until XREFS-001
-reviews it.
+repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`: both
+PANEL and XREFS bind Rev 1.5.0 (D51, R1-26), commit
+`2f75708eacd933c62acf1fbc62af95309bfbb529`.
 
 Podway keeps its Output v4 and Error v2 envelopes, its daemon-free model and its
 exact-manifest Store refusal. An observer never mutates Podway state. Refs are
 recorded on `start` only and never enter any identity or digest. ADR-0045 and
-ADR-0046 are reserved for the first Task of each Epic; no later Task of an Epic
-starts before its ADR is Accepted. A worktree listing command, HEAD reading,
+ADR-0046 are Accepted for PANEL and XREFS, respectively. A worktree listing command, HEAD reading,
 refs on mutations, a writer predecessor and consumer-repository edits are
 outside both Epics. The deferred read-compatibility class remains
 [DF-057](../deferred-feedback/README.md). Release, installation and consumer
@@ -90,15 +88,16 @@ authorized.
 
 ## XREFS — Session Correlation Refs
 
-Dependencies: completed [PANEL](#panel-cockpit-read-profile). Status: Planned.
+Dependencies: completed [PANEL](#panel-cockpit-read-profile). Status: In Progress.
+Shared interface (XREFS): Gul (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, Aquarium interface set v1, Rev 1.5.0 (D51, R1-26), commit `2f75708eacd933c62acf1fbc62af95309bfbb529` ([ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md)).
 Detailed SOT: [session correlation refs dossier](../todo/TODO-podway-session-correlation-refs.md).
 Execution owner: `aquarium:epic-handler` when explicitly invoked.
 Target release: unassigned.
 
 | id | title | status | goal | references |
 |---|---|---|---|---|
-| `XREFS-001` | Accept ADR-0046 and register ref contracts | Planned | Write and obtain acceptance of ADR-0046 for session context refs and Store generation 17. Bind the ref grammar and bounds to the cited interface revision, add requirement text and register the closed session-context schema with its Output v4 result branch. Serve nothing new. Done when the contract verifier passes. | [Ref grammar, bounds and merge](../todo/TODO-podway-session-correlation-refs.md#41-context-ref-grammar-bounds-and-merge) |
-| `XREFS-002` | Implement ref values, decoding and merge | Planned | Add the pure ref value type, bounded ambient decoding and the explicit-then-ambient merge without persistence. Done when bounds, order, de-duplication, fail-closed explicit refs and dropped ambient refs are tested. | [Ref grammar, bounds and merge](../todo/TODO-podway-session-correlation-refs.md#41-context-ref-grammar-bounds-and-merge) |
+| `XREFS-001` | Accept ADR-0046 and register ref contracts | Completed | Write and obtain acceptance of ADR-0046 for session context refs and Store generation 17. Bind the ref grammar and bounds to the cited interface revision, add requirement text and register the closed session-context schema with its Output v4 result branch. Serve nothing new. Done when the contract verifier passes. | [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md), [Session correlation refs](../specs/interfaces/json-contract.md#session-correlation-refs) |
+| `XREFS-002` | Implement ref values, decoding and merge | Planned | Add the pure ref value type, bounded ambient decoding and the explicit-then-ambient merge without persistence. Done when bounds, order, de-duplication, fail-closed explicit refs and dropped ambient refs are tested. | [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md), [Ref grammar, bounds and merge](../todo/TODO-podway-session-correlation-refs.md#41-context-ref-grammar-bounds-and-merge) |
 | `XREFS-003` | Introduce Store generation 17 | Planned | Add the generation 17 DDL with session-scoped ref rows outside every digest, refuse generation 16 before SQLite admission and extend legacy guidance and upgrade QA with an authentic generation 16 fixture. Done when refusal is byte-identical with no SHM and ref retention and removal tests pass. | [Store generation 17](../todo/TODO-podway-session-correlation-refs.md#43-store-generation-17) |
 | `XREFS-004` | Record refs on start | Planned | Accept `--context-ref` and the ambient value on `start` only and store the merged refs with the new session. Done when refs change no request identity, replay keeps the first refs, and no journal row, template, recipe, guidance or delegation package contains a ref. | [Recording on start](../todo/TODO-podway-session-correlation-refs.md#42-recording-on-start) |
 | `XREFS-005` | Serve the session context read | Planned | Serve `context show` for current and archived sessions, enroll it in the read-profile declaration and update specifications and the runtime skill. Done when the read is write-free, fenced and bounded in both generations. | [Session context read](../todo/TODO-podway-session-correlation-refs.md#44-session-context-read) |

@@ -233,6 +233,9 @@
     },
     {
       "$ref": "#/$defs/sessionArchiveListPaged"
+    },
+    {
+      "$ref": "#/$defs/sessionContext"
     }
   ],
   "$defs": {
@@ -1370,6 +1373,28 @@
         },
         "result": {
           "$ref": "urn:podway:schema:session-archive-list-result:v3"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "session"
+            ]
+          }
+        ]
+      }
+    },
+    "sessionContext": {
+      "required": [
+        "workspace"
+      ],
+      "properties": {
+        "command": {
+          "const": "session.context"
+        },
+        "result": {
+          "$ref": "urn:podway:schema:session-context-result:v1"
         }
       },
       "not": {

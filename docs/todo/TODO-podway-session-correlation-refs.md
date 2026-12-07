@@ -8,8 +8,8 @@
 - Planning release target: none assigned
 - Repository scope: Podway only
 - Delivery boundary: adopted design; product execution requires its separately approved workflow
-- Architectural prerequisite: ADR-0046, reserved and unwritten. XREFS-001 authors it. No later XREFS Task starts before it is Accepted.
-- Shared interface authority: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`
+- Architectural prerequisite: [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md), Accepted in XREFS-001.
+- Shared interface authority: Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", Rev 1.5.0 (D51, R1-26), commit `2f75708eacd933c62acf1fbc62af95309bfbb529`
 
 The [roadmap](../roadmap/README.md) alone owns task identity, ordering,
 dependencies and status. This dossier owns the decision-complete plan for
@@ -28,8 +28,8 @@ completed first, retiring its dossier to
 and the [observer consumer contract](../specs/interfaces/observer-consumer-contract.md).
 
 This dossier cites the shared interface text and does not copy it. XREFS-001
-reads the cited revision before writing ADR-0046. If that text conflicts with a
-decision below, the Task updates this dossier before any implementation starts.
+verified the cited revision before accepting ADR-0046 and reconciled the
+details below.
 
 ## 2. Verified context and evidence
 
@@ -98,12 +98,17 @@ ref.
   order. Duplicates are removed, keeping the first occurrence.
 - A malformed explicit ref, or more than 16 explicit refs, fails closed with
   exit-2 `REQUEST_INVALID` before workspace access.
-- An `AQUARIUM_CONTEXT` value that does not parse, or whose `v` is not `1`, is
-  ignored as a whole. Each ambient ref that fails the grammar or a bound is
-  dropped individually, and so are ambient refs beyond the sixteenth slot.
+- An `AQUARIUM_CONTEXT` value that exceeds 4,096 raw bytes, fails UTF-8 or JSON
+  parsing, is not a top-level JSON object, does not set `v` to the exact integer
+  `1`, or omits `refs` or sets `refs` to `null` or a non-array value is ignored
+  as a whole. Unknown top-level keys are ignored. Within a valid `refs` array,
+  non-string entries, entries failing the grammar or 256-byte bound and unique
+  ambient entries beyond the sixteenth slot are dropped individually.
 - In every ambient case the command proceeds and reports exactly one
-  diagnostic. ADR-0046 chooses the channel for each output mode from the two
-  the interface set permits: stderr or a structured `warnings[]` entry.
+  fixed Podway-owned diagnostic line on `stderr`, never in `warnings[]`, in
+  both human and JSON modes (including under `--quiet`) without echoing ref
+  values, ambient bytes or raw parser text, as settled by
+  [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md).
 - Refs never enter canonical request identity, an idempotency key, a Procedure,
   session, receipt or record digest, the operational journal, a mutation
   template, a recovery recipe, guidance text or a delegation package. This
@@ -124,8 +129,12 @@ Engine and Store stay environment-independent.
 
 `start` is the only recording route. It accepts a repeatable
 `--context-ref <REF>`. Every other route rejects the option with
-`REQUEST_INVALID`. The CLI reads `AQUARIUM_CONTEXT` only on a `start` that can
-create a session; a dry run reads and records nothing.
+`REQUEST_INVALID`. `podway-cli` reads `AQUARIUM_CONTEXT` once per non-dry-run
+`start` after explicit `--context-ref` validation succeeds and before workspace
+dispatch (including on exact replay, refused starts and interactive
+continuations); `start --dry-run` validates explicit `--context-ref` values
+fail-closed before workspace access and neither reads `AQUARIUM_CONTEXT` nor
+records refs.
 
 The refs are stored with the session in the same transaction that creates it and
 are immutable afterwards. Because refs are outside request identity, an exact
@@ -137,7 +146,8 @@ recorded refs in place. The start result family is unchanged.
 Recording refs changes the enrolled Store DDL, so XREFS-003 introduces Store
 generation 17 with its own canonical DDL asset. Refs live in session-scoped rows
 outside every record digest. They survive archival and are removed with their
-session by session reset, archive purge, runtime reset and workspace removal.
+session by replacement deletion (`start --on-existing delete`), session reset,
+archive purge, runtime reset and workspace removal.
 
 Generation 17 declares no predecessor. A generation 16 Store is refused before
 SQLite admission, recovery or shared-memory creation, as generations 1 through
@@ -220,10 +230,10 @@ review's own.
 
 | Review ID | Item | Owning Task | Open Master question |
 |---|---|---|---|
-| R5-05 (R4-03) | Stored `context_refs` can hold a foreign ref that contains a host-only handle, for example `aq:haepari:lock-request:<request-id>`. The "identifiers: safe to display" class of the observer sensitivity table must not cover them. The native result keeps exact refs; ADR-0046 and the observer specification classify `context_refs` as foreign refs whose handle-bearing forms an observer withholds from its remote projection, proven with a mixed-ref fixture. | `XREFS-001`, served by `XREFS-005` | None |
-| R5-09 | If the ambient diagnostic on `start` used `warnings[]`, exact replay would return the first envelope and drop or repeat the warning. ADR-0046 chooses the channel for `start` with this in view; stderr avoids the conflict. XREFS-004 tests both retry directions, unchanged replay bytes and exactly one diagnostic. | `XREFS-001`, tested by `XREFS-004` | None |
-| R5-10 | The CLI `start` verb reaches both `session.start` and `session.start_replace`, so "start is the only route" does not say whether a replacement records refs. ADR-0046 states the rule for every successful session-creating branch: plain start, replacement with preserve or delete, and auto-archive. Refs go only on the new session, and an archived predecessor keeps its own. | `XREFS-001`, served by `XREFS-004` | None |
-| R5-11 (R2-17) | No registered delivery owns the Aquarium skills that pass explicit `--context-ref`: the capability check against the handshake, bounded refs and old-binary behavior. That caller work is outside Podway and gates only that path. XREFS-005 owns the capability signal and Podway's runtime skill guidance. | External; `XREFS-005` for the producer side | Who owns skill-side explicit refs: the Aquarium plugin, or a Gul deferred entry until Gul's correlation Epics. Gul E30-T1 settles it. |
+| R5-05 (R4-03) | Settled in [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md): native `podway.session-context-result/v1` returns exact stored refs, and observers classify `context_refs` outside safe display identifiers and withhold handle-bearing foreign refs (for example `aq:haepari:lock-request:<request-id>`) from remote projections, proven with a mixed-ref fixture in XREFS-005. | Settled in `XREFS-001`; served by `XREFS-005` | None |
+| R5-09 | Settled in [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md): the ambient diagnostic channel on `start` is `stderr` (never `warnings[]`) in both human and JSON modes, preserving byte-identical exact replay in both retry directions. XREFS-004 tests both retry directions, unchanged replay bytes and exactly one diagnostic. | Settled in `XREFS-001`; tested by `XREFS-004` | None |
+| R5-10 | Settled in [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md): every successful session-creating `start` branch (plain `session.start`, disposed-terminal auto-archive, `session.start_replace` with `--on-existing preserve\|delete` and interactive replacement resolutions including interactive dispose-and-archive of an undisposed terminal session) records merged refs on the new session only, leaving any archived predecessor's refs intact. `start --dry-run` validates explicit refs fail-closed and reads or records no ambient value. | Settled in `XREFS-001`; served by `XREFS-004` | None |
+| R5-11 (R2-17) | Producer capability signal settled in [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md): `(route: "session.context", command: "context show")` in `version --json --read-schemas` (enrolled by `XREFS-005`). Caller-side skill updates remain outside Podway. | External; `XREFS-005` for the producer side | Who owns skill-side explicit refs: the Aquarium plugin, or a Gul deferred entry until Gul's correlation Epics. Gul E30-T1 settles it. |
 
 ## 7. Verification and release acceptance
 
@@ -235,10 +245,13 @@ Each Task defines its focused regression tests before implementation and passes
 - XREFS-002 proves the bounds, merge order, de-duplication, fail-closed explicit
   refs and dropped ambient refs.
 - XREFS-003 proves byte-identical refusal of a generation 16 Store with no SHM,
-  and retention and removal of refs across archive, purge, reset and removal.
-- XREFS-004 proves that refs change no request identity, that replay keeps the
-  first refs, and that no journal row, template, recipe, guidance or delegation
-  package contains a ref.
+  and retention and removal of refs across archive, replacement deletion, purge,
+  reset and removal.
+- XREFS-004 proves start-only rejection, dry-run explicit validation without an
+  ambient read, atomic new-session-only recording on every session-creating
+  branch with archived predecessor refs intact, that refs change no request
+  identity, that replay keeps the first refs, and that no journal row, template,
+  recipe, guidance or delegation package contains a ref.
 - XREFS-006 repeats the release upgrade scenario with the generation 16 fixture.
 
 Development completion establishes no release. Release, installation, consumer
@@ -256,4 +269,4 @@ activation and any target release need separate owner authorization.
 - [Transactions, Concurrency, and Idempotency](../specs/storage/transactions-concurrency-and-idempotency.md)
 - [Security and Trust](../specs/operations/security-and-trust.md)
 - [Release Upgrade QA](../implementation-tips/release-upgrade-qa.md)
-- Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`
+- Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, "Aquarium interface set v1", Rev 1.5.0 (D51, R1-26), commit `2f75708eacd933c62acf1fbc62af95309bfbb529`

@@ -3213,6 +3213,173 @@ fn panel001_read_envelopes_are_closed() {
 }
 
 #[test]
+fn xrefs001_session_context_envelopes_are_closed() {
+    let fixtures = examples();
+    let workspace = json!({"uuid":UUID,"root":"/tmp/podway-example","latest_workspace_sequence":1});
+    let session = json!({"id":UUID,"title":"Current task","lifecycle":"running",
+        "revision_before":1,"revision_after":1});
+    let envelope = |command: &str, result: Value| {
+        json!({
+            "schema": OUTPUT_SCHEMA_V4,
+            "request_id": UUID,
+            "command": command,
+            "generated_at": "2026-08-04T00:00:00.000Z",
+            "workspace": workspace,
+            "warnings": [],
+            "result": result,
+        })
+    };
+
+    let base_result = fixtures["podway.session-context-result/v1"].clone();
+    let mut archived_empty = base_result.clone();
+    archived_empty["session_location"] = json!("archived");
+    archived_empty["context_refs"] = json!([]);
+
+    let max_ref = format!(
+        "aq:{}:{}:{}",
+        "a".repeat(32),
+        "b".repeat(32),
+        "c".repeat(187)
+    );
+    assert_eq!(max_ref.len(), 256);
+    let mut maxed_refs = base_result.clone();
+    maxed_refs["context_refs"] = json!(
+        (0..16)
+            .map(|index| {
+                if index == 0 {
+                    max_ref.clone()
+                } else {
+                    format!("aq:tool{index}:kind-name:id.{index}_a-b")
+                }
+            })
+            .collect::<Vec<_>>()
+    );
+
+    for result in [base_result.clone(), archived_empty, maxed_refs] {
+        assert_valid("schemas/session-context-result-v1.schema.json", &result);
+        assert!(validate_command_result_v2("session.context", &result).is_ok());
+        assert!(validate_daemon_free_document_v1(
+            "podway.session-context-result/v1",
+            &result
+        ));
+        let wrapped = envelope("session.context", result);
+        assert_valid("schemas/output-v4.schema.json", &wrapped);
+        assert!(validate_daemon_free_document_v1(OUTPUT_SCHEMA_V4, &wrapped));
+        assert_eq!(
+            OutputEnvelopeV4::from_value(wrapped.clone())
+                .unwrap()
+                .into_value(),
+            wrapped
+        );
+    }
+
+    // Envelope boundary negatives: missing workspace, forbidden session, wrong command.
+    let valid_wrapped = envelope("session.context", base_result.clone());
+    let mut missing_workspace = valid_wrapped.clone();
+    missing_workspace
+        .as_object_mut()
+        .unwrap()
+        .remove("workspace");
+    let mut with_session = valid_wrapped.clone();
+    with_session["session"] = session;
+    for invalid_envelope in [
+        missing_workspace,
+        with_session,
+        envelope("session.status", base_result.clone()),
+        envelope("session.archive_list", base_result.clone()),
+    ] {
+        assert_invalid("schemas/output-v4.schema.json", &invalid_envelope);
+        assert!(!validate_daemon_free_document_v1(
+            OUTPUT_SCHEMA_V4,
+            &invalid_envelope
+        ));
+        assert!(OutputEnvelopeV4::from_value(invalid_envelope).is_err());
+    }
+
+    // Schema negatives: extra field, invalid location, >16 refs, duplicate refs, malformed refs, >256 bytes.
+    let too_long_ref = format!(
+        "aq:{}:{}:{}",
+        "a".repeat(32),
+        "b".repeat(32),
+        "c".repeat(188)
+    );
+    assert_eq!(too_long_ref.len(), 257);
+    let schema_negatives: Vec<(&str, Value)> = vec![
+        ("unknown", json!(true)),
+        ("session_location", json!("purged")),
+        (
+            "context_refs",
+            json!((0..17).map(|i| format!("aq:t:k:id{i}")).collect::<Vec<_>>()),
+        ),
+        (
+            "context_refs",
+            json!(["aq:aquarium:epic:XREFS", "aq:aquarium:epic:XREFS"]),
+        ),
+        ("context_refs", json!([too_long_ref])),
+        ("context_refs", json!(["aq:Upper:kind:id"])),
+        ("context_refs", json!(["aq:tool:kind:id:extra"])),
+        ("context_refs", json!(["aq:tool:kind:"])),
+        ("context_refs", json!(["aq:tool:kind:-leading"])),
+        ("context_refs", json!(["other:tool:kind:id"])),
+        ("context_refs", json!(["aq:tool:kind:bad/slash"])),
+    ];
+    for (field, value) in schema_negatives {
+        let mut candidate = base_result.clone();
+        candidate[field] = value;
+        assert_invalid("schemas/session-context-result-v1.schema.json", &candidate);
+        assert!(
+            validate_command_result_v2("session.context", &candidate).is_err(),
+            "accepted {field}"
+        );
+        assert!(
+            !validate_daemon_free_document_v1("podway.session-context-result/v1", &candidate),
+            "accepted {field}"
+        );
+        let wrapped = envelope("session.context", candidate);
+        assert_invalid("schemas/output-v4.schema.json", &wrapped);
+        assert!(OutputEnvelopeV4::from_value(wrapped).is_err());
+    }
+
+    // Semantic correlation negative: syntactically valid session_ref whose UUID disagrees with session.
+    let mut mismatched_ref = base_result.clone();
+    mismatched_ref["session_ref"] = json!("aq:podway:session:00000000-0000-4000-8000-000000000099");
+    assert_valid(
+        "schemas/session-context-result-v1.schema.json",
+        &mismatched_ref,
+    );
+    assert!(validate_command_result_v2("session.context", &mismatched_ref).is_err());
+    assert!(!validate_daemon_free_document_v1(
+        "podway.session-context-result/v1",
+        &mismatched_ref
+    ));
+    let mismatched_envelope = envelope("session.context", mismatched_ref);
+    assert_valid("schemas/output-v4.schema.json", &mismatched_envelope);
+    assert!(!validate_daemon_free_document_v1(
+        OUTPUT_SCHEMA_V4,
+        &mismatched_envelope
+    ));
+    assert!(OutputEnvelopeV4::from_value(mismatched_envelope).is_err());
+
+    // Envelope workspace correlation negative: valid schema whose result.workspace disagrees with envelope.workspace.uuid.
+    let mut mismatched_workspace = base_result;
+    mismatched_workspace["workspace"] = json!("00000000-0000-4000-8000-000000000098");
+    assert_valid(
+        "schemas/session-context-result-v1.schema.json",
+        &mismatched_workspace,
+    );
+    let mismatched_workspace_envelope = envelope("session.context", mismatched_workspace);
+    assert_valid(
+        "schemas/output-v4.schema.json",
+        &mismatched_workspace_envelope,
+    );
+    assert!(!validate_daemon_free_document_v1(
+        OUTPUT_SCHEMA_V4,
+        &mismatched_workspace_envelope
+    ));
+    assert!(OutputEnvelopeV4::from_value(mismatched_workspace_envelope).is_err());
+}
+
+#[test]
 fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory() {
     // This explicit inventory comes from the adopted daemon-free known answers,
     // independently of the production registry and the current merged fixture.
@@ -3262,6 +3429,7 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.session-archive-result/v2",
         "podway.session-archive-show-result/v3",
         "podway.session-begin-result/v2",
+        "podway.session-context-result/v1",
         "podway.session-id-mismatch-details/v3",
         "podway.session-reset-not-eligible-details/v2",
         "podway.session-reset-result/v2",
@@ -3563,18 +3731,19 @@ const OFFLINE_V2_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
     ("session.unblock", "podway.stage-transition-result/v3"),
 ];
 
-const RESERVED_PANEL_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[];
+const RESERVED_RESULT_MEMBERSHIPS: &[(&str, &str)] =
+    &[("session.context", "podway.session-context-result/v1")];
 
 fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMemberships, String> {
     let catalog = catalog_memberships(&input.catalog)?;
     let reserved = unique_memberships(
-        "PANEL reservations",
-        RESERVED_PANEL_RESULT_MEMBERSHIPS
+        "reserved result memberships",
+        RESERVED_RESULT_MEMBERSHIPS
             .iter()
             .map(|(command, schema)| (command.to_string(), schema.to_string())),
     )?;
     if !catalog.is_disjoint(&reserved) {
-        return Err("a reserved PANEL result is in the executable catalog".to_owned());
+        return Err("a reserved result is in the executable catalog".to_owned());
     }
     let expected = catalog
         .union(
@@ -3615,6 +3784,10 @@ fn cntrt001_catalog_registry_and_output_have_exhaustive_result_memberships() {
         "version".to_owned(),
         "podway.read-profile-result/v1".to_owned()
     )));
+    for (command, family) in RESERVED_RESULT_MEMBERSHIPS {
+        assert!(memberships.contains(&(command.to_string(), family.to_string())));
+        assert!(!catalog.contains(&(command.to_string(), family.to_string())));
+    }
     let mut reordered = input.clone();
     reordered.registry.reverse();
     reordered.catalog["commands"]
@@ -3834,6 +4007,21 @@ fn cntrt001_membership_comparison_rejects_drift_and_duplicate_declarations() {
     cases.push((
         "misplaced Output v4 read profile".to_owned(),
         misplaced_profile_output,
+    ));
+    let mut missing_context_registry = original.clone();
+    missing_context_registry
+        .registry
+        .retain(|(_, family)| family != "podway.session-context-result/v1");
+    cases.push((
+        "missing registry session context".to_owned(),
+        missing_context_registry,
+    ));
+    let mut misplaced_context_output = original.clone();
+    misplaced_context_output.output["$defs"]["sessionContext"]["properties"]["command"]["const"] =
+        json!("session.status");
+    cases.push((
+        "misplaced Output v4 session context".to_owned(),
+        misplaced_context_output,
     ));
     for (label, input) in cases {
         assert!(

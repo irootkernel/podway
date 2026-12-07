@@ -63,8 +63,9 @@ narrative architecture and specifications when sources conflict.
   product and preset supersession at ADOPT-001.
 - [ADR-0045](0045-declare-the-cockpit-read-profile.md): Accepted cockpit read
   profile, native envelope mapping, reserved result families and digest pinning.
-- ADR-0046 remains reserved for XREFS-001 of the
-  [cockpit consumer Epics](../roadmap/README.md#cockpit-consumer-epics).
+- [ADR-0046](0046-record-session-correlation-refs.md): Accepted session
+  correlation refs, grammar and bounds, stderr ambient diagnostics, Store
+  generation 17 and closed session-context read contract.
 - ADR-0047 remains reserved for DIRWS-001 of
   [DIRWS](../roadmap/README.md#dirws-standalone-directory-workspaces). Use
   ADR-0048 for any other new decision.

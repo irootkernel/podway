@@ -3,6 +3,7 @@
 - Status: Accepted
 - Acceptance authority: Master delegated ADR-0045 acceptance in the PANEL Execution Envelope at `2026-12-05T18:16:58+09:00`.
 - Delivery owners: [PANEL](../roadmap/README.md#panel-cockpit-read-profile)
+- Extended by: [ADR-0046](0046-record-session-correlation-refs.md) (adds `session.context` to the remote-eligible read allowlist once served by `XREFS-005`)
 - Shared interface: Gul (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, Aquarium Interface Set v1, Rev 1.5.0 (D51), commit `2f75708eacd933c62acf1fbc62af95309bfbb529`
 
 ## Native envelopes and observer boundary

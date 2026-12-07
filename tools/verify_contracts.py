@@ -936,6 +936,92 @@ def validate_read_profile(root: Path) -> int:
     return len(pairs) + len(published)
 
 
+SESSION_CONTEXT_REF_PATTERN = (
+    r"^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"
+)
+SESSION_CONTEXT_UUID_PATTERN = (
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+SESSION_CONTEXT_SESSION_REF_PATTERN = (
+    r"^aq:podway:session:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+
+
+def validate_session_context_contract(root: Path) -> int:
+    schema_path = Path("assets/schemas/session-context-result-v1.schema.json")
+    schema = read_json(root, schema_path, "session context result schema")
+    expected_schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "urn:podway:schema:session-context-result:v1",
+        "title": "Podway Session Context Result v1",
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "schema",
+            "workspace",
+            "session",
+            "session_location",
+            "session_ref",
+            "context_refs",
+        ],
+        "properties": {
+            "schema": {"const": "podway.session-context-result/v1"},
+            "workspace": {"type": "string", "pattern": SESSION_CONTEXT_UUID_PATTERN},
+            "session": {"type": "string", "pattern": SESSION_CONTEXT_UUID_PATTERN},
+            "session_location": {"enum": ["current", "archived"]},
+            "session_ref": {"type": "string", "pattern": SESSION_CONTEXT_SESSION_REF_PATTERN},
+            "context_refs": {
+                "type": "array",
+                "maxItems": 16,
+                "uniqueItems": True,
+                "items": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 256,
+                    "pattern": SESSION_CONTEXT_REF_PATTERN,
+                },
+            },
+        },
+    }
+    if schema != expected_schema:
+        fail("session-context-result-v1.schema.json disagrees with ADR-0046 ref grammar or bounds")
+
+    output = read_json(root, Path("assets/schemas/output-v4.schema.json"), "session context envelope")
+    expected_branch = {
+        "required": ["workspace"],
+        "properties": {
+            "command": {"const": "session.context"},
+            "result": {"$ref": "urn:podway:schema:session-context-result:v1"},
+        },
+        "not": {"anyOf": [{"required": ["session"]}]},
+    }
+    if output["oneOf"].count({"$ref": "#/$defs/sessionContext"}) != 1 \
+            or output["$defs"].get("sessionContext") != expected_branch:
+        fail("sessionContext Output v4 branch drift")
+
+    answers = read_json(root, CURRENT_ANSWERS_PATH, "direct known answers")
+    fixture = answers["fixtures"].get("podway.session-context-result/v1")
+    if not isinstance(fixture, dict):
+        fail("current-contracts.json omits podway.session-context-result/v1 fixture")
+    session = fixture.get("session")
+    session_ref = fixture.get("session_ref")
+    if not isinstance(session, str) or session_ref != f"aq:podway:session:{session}":
+        fail("session context known answer session_ref disagrees with session UUID")
+    refs = fixture.get("context_refs")
+    if not isinstance(refs, list) or len(refs) > 16 or not all(isinstance(ref, str) for ref in refs) or len(refs) != len(set(refs)):
+        fail("session context known answer context_refs violates count or uniqueness bounds")
+    ref_re = re.compile(SESSION_CONTEXT_REF_PATTERN)
+    for ref in refs:
+        if not isinstance(ref, str) or len(ref.encode("utf-8")) > 256 or not ref_re.fullmatch(ref):
+            fail(f"session context known answer contains invalid ref: {ref!r}")
+
+    if "session.context" not in command_catalog_blocks(root):
+        profile = read_json(root, READ_PROFILE_PATH, "read profile")
+        if any(row.get("route") == "session.context" for row in profile["read_schemas"]):
+            fail("read-profile-v1.json exposes unserved session.context in active read_schemas")
+    return len(refs) + 2
+
+
 def validate_contract_generations(root: Path) -> int:
     declaration = load_contract_generations(root)
     generations = declaration["generations"]
@@ -1701,6 +1787,76 @@ def run_sentinels(root: Path) -> list[str]:
         require_known_failure("boolean exit code", lambda: validate_read_profile(profile_root))
         completed.append("read_profile_boolean_exit_code")
 
+        xrefs_root = temporary / "session-context"
+        shutil.copytree(root / "assets", xrefs_root / "assets")
+        xrefs_answers_path = xrefs_root / CURRENT_ANSWERS_PATH
+        xrefs_answers_path.parent.mkdir(parents=True)
+        shutil.copy2(root / CURRENT_ANSWERS_PATH, xrefs_answers_path)
+        validate_session_context_contract(xrefs_root)
+
+        xrefs_output_path = xrefs_root / "assets/schemas/output-v4.schema.json"
+        xrefs_output = json.loads(xrefs_output_path.read_text(encoding="utf-8"))
+        xrefs_output["$defs"]["sessionContext"]["properties"]["command"]["const"] = "session.status"
+        xrefs_output_path.write_text(json.dumps(xrefs_output) + "\n", encoding="utf-8")
+        require_known_failure(
+            "sessionContext Output v4 branch drift",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / "assets/schemas/output-v4.schema.json", xrefs_output_path)
+        completed.append("session_context_branch_drift")
+
+        xrefs_schema_path = xrefs_root / "assets/schemas/session-context-result-v1.schema.json"
+        xrefs_schema = json.loads(xrefs_schema_path.read_text(encoding="utf-8"))
+        xrefs_schema["properties"]["context_refs"]["items"]["pattern"] = "^aq:[a-z]+:[a-z]+:.+$"
+        xrefs_schema_path.write_text(json.dumps(xrefs_schema) + "\n", encoding="utf-8")
+        require_known_failure(
+            "session context schema grammar drift",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / "assets/schemas/session-context-result-v1.schema.json", xrefs_schema_path)
+        completed.append("session_context_grammar_drift")
+
+        xrefs_schema = json.loads(xrefs_schema_path.read_text(encoding="utf-8"))
+        xrefs_schema["properties"]["context_refs"]["maxItems"] = 17
+        xrefs_schema_path.write_text(json.dumps(xrefs_schema) + "\n", encoding="utf-8")
+        require_known_failure(
+            "session context schema bounds drift",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / "assets/schemas/session-context-result-v1.schema.json", xrefs_schema_path)
+        completed.append("session_context_bounds_drift")
+
+        xrefs_answers = json.loads(xrefs_answers_path.read_text(encoding="utf-8"))
+        xrefs_answers["fixtures"]["podway.session-context-result/v1"]["session_ref"] = (
+            "aq:podway:session:00000000-0000-4000-8000-000000000099"
+        )
+        xrefs_answers_path.write_text(json.dumps(xrefs_answers) + "\n", encoding="utf-8")
+        require_known_failure(
+            "session context fixture session_ref mismatch",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / CURRENT_ANSWERS_PATH, xrefs_answers_path)
+        completed.append("session_context_fixture_mismatch")
+
+        xrefs_profile_path = xrefs_root / READ_PROFILE_PATH
+        xrefs_profile = json.loads(xrefs_profile_path.read_text(encoding="utf-8"))
+        xrefs_profile["read_schemas"].append({
+            "command": "context show",
+            "route": "session.context",
+            "target": "worktree",
+            "remote": True,
+            "local_effects": ["lock"],
+            "selector": "contract_generation",
+            "variants": [{"schema": "podway.session-context-result/v1", "selector_value": None}],
+        })
+        xrefs_profile_path.write_text(json.dumps(xrefs_profile) + "\n", encoding="utf-8")
+        require_known_failure(
+            "premature session.context in active read_schemas",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / READ_PROFILE_PATH, xrefs_profile_path)
+        completed.append("session_context_premature_read_profile")
+
         diagnostic_overlap_fixture = temporary / "diagnostic-overlap"
         diagnostic_overlap_fixture.mkdir()
         shutil.copytree(root / "assets", diagnostic_overlap_fixture / "assets")
@@ -1879,6 +2035,7 @@ def production_checks(root: Path) -> dict[str, int]:
         "catalog_inventory": validate_catalog_inventory(root),
         "contract_generations": validate_contract_generations(root),
         "read_profile": validate_read_profile(root),
+        "session_context": validate_session_context_contract(root),
         "cargo_adjacency": validate_adjacency(root),
         "command_routes": validate_routes(root),
         "direct_contracts": validate_direct_contracts(root),

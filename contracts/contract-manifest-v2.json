@@ -48,7 +48,7 @@
     {
       "kind": "catalog",
       "path": "release/dolgorae-adapter-contract-v3.json",
-      "sha256": "sha256:7119ada611319c40145197025b4b78e1f60cb1ca6c9bda83fe88076027fa818c"
+      "sha256": "sha256:8e0ae43fa9789b11ae7b2bcdc13a1b391aac5f9ced3bf641564fad7f585240d8"
     },
     {
       "kind": "schema",
@@ -308,7 +308,7 @@
     {
       "kind": "schema",
       "path": "schemas/output-v4.schema.json",
-      "sha256": "sha256:ae731869ed6417fbcb93f7dd4efc6fedf7a0f1ee40d308ea80ee21155c695e3e"
+      "sha256": "sha256:2ad645dcfc99271503d1bc10d63c9839b6d8b2d419e3b37a877ae870c3ad569f"
     },
     {
       "kind": "schema",
@@ -499,6 +499,11 @@
       "kind": "schema",
       "path": "schemas/session-begin-result-v2.schema.json",
       "sha256": "sha256:250b68e800554f03d0d4adc9da67d9f41b81be29a836e2f1b2ce6fa38788db62"
+    },
+    {
+      "kind": "schema",
+      "path": "schemas/session-context-result-v1.schema.json",
+      "sha256": "sha256:db8cfbf4fa494858e7159cd1e97ca9ae088cfcc94b2bf537427392a52448ef4e"
     },
     {
       "kind": "schema",
@@ -923,7 +928,7 @@
     {
       "kind": "known_answer_fixture",
       "path": "tests/fixtures/v2/protocol/current-contracts.json",
-      "sha256": "sha256:2148dc24aa2682801d0b0c8801c9f9d1618eaca58589deef9e29e01e8ea9adf4"
+      "sha256": "sha256:d1eaa28d8993784869555ce00e2ff5e61419a90bfb1d0511562bb02a8c49f3fb"
     },
     {
       "kind": "known_answer_fixture",
@@ -931,7 +936,7 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:59ac63a58840bf78726d8c4b5e33318344a06b2ed09bdea00e275e797a8a90af",
+  "digest": "sha256:a1909da738a6dc5fce04e441c47c4b074b4ca0117f280db2b6cad64edbd93825",
   "product": "podway",
   "product_version": "0.2.19",
   "schema_version": "podway.contract-manifest/v2"

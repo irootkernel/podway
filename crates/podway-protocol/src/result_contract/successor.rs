@@ -336,6 +336,9 @@ pub(super) fn envelope_correlations(envelope: &Value, result: &Value) -> Option<
                 && envelope["workspace"]["uuid"] == result["workspace"]
                 && result["truncated"] == result["next_page_token"].is_string(),
         ),
+        "podway.session-context-result/v1" => {
+            Some(session.is_null() && envelope["workspace"]["uuid"] == result["workspace"])
+        }
         WRAPPER => {
             let mutation = &result["mutation_result"];
             let observation = &result["observation"];

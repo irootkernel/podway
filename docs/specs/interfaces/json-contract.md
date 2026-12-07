@@ -181,6 +181,27 @@ sequence yield `REQUEST_INVALID` with exit code 2 and `retryable: false`. The
 explicit `--if-workspace-uuid` fence runs during admission before token workspace
 and sequence comparisons.
 
+## Session correlation refs
+
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
+binds session correlation ref grammar, bounds and contract registration to
+Aquarium Interface Set v1 Rev 1.5.0 (`2f75708`). `XREFS-001` registers the
+closed [`podway.session-context-result/v1`](../../../assets/schemas/session-context-result-v1.schema.json)
+family and its additive Output v4 `sessionContext` branch ahead of CLI delivery;
+`XREFS-005` serves the `session.context` route (`context show`) and enrolls it
+in the read-profile declaration.
+
+In Output v4, the `sessionContext` branch binds `command: "session.context"` to
+`podway.session-context-result/v1`, requires `workspace` and omits `session`.
+The closed result carries `schema`, lowercase UUID `workspace` and `session`
+identifiers, `session_location` (`current` or `archived`), `session_ref`
+(semantically bound to `aq:podway:session:<session>`) and `context_refs` (at
+most 16 unique strings, each at most 256 bytes and matching
+`^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`).
+Native responses return exact stored refs; observers classify `context_refs`
+outside safe display identifiers and withhold handle-bearing foreign refs from
+remote projections.
+
 ## Previous daemon generation
 
 The following describes the previous generation superseded by the direct CLI.

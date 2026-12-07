@@ -1385,7 +1385,7 @@
       {
         "id": "urn:podway:schema:output:v4",
         "path": "schemas/output-v4.schema.json",
-        "sha256": "sha256:ae731869ed6417fbcb93f7dd4efc6fedf7a0f1ee40d308ea80ee21155c695e3e"
+        "sha256": "sha256:2ad645dcfc99271503d1bc10d63c9839b6d8b2d419e3b37a877ae870c3ad569f"
       },
       {
         "id": "urn:podway:schema:prepared-next-result:v3",
@@ -1576,6 +1576,11 @@
         "id": "urn:podway:schema:session-begin-result:v2",
         "path": "schemas/session-begin-result-v2.schema.json",
         "sha256": "sha256:250b68e800554f03d0d4adc9da67d9f41b81be29a836e2f1b2ce6fa38788db62"
+      },
+      {
+        "id": "urn:podway:schema:session-context-result:v1",
+        "path": "schemas/session-context-result-v1.schema.json",
+        "sha256": "sha256:db8cfbf4fa494858e7159cd1e97ca9ae088cfcc94b2bf537427392a52448ef4e"
       },
       {
         "id": "urn:podway:schema:session-id-mismatch-details:v3",
@@ -1873,7 +1878,7 @@
     "authoring_diagnostics": 59,
     "routes": 70,
     "runtime_errors": 108,
-    "schemas": 145
+    "schemas": 146
   },
   "migration_boundary": {
     "adapter_database_access": "forbidden",

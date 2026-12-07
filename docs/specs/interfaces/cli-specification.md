@@ -604,4 +604,8 @@ this diagnostic. Route attribution, retirement
 precedence, JSON selection and `REQUEST_INVALID` code, details, exit and
 retryability remain unchanged.
 Diagnostics go to the structured envelope in JSON mode and stderr only where the
-command contract explicitly has no JSON response.
+command contract explicitly has no JSON response, except for the single bounded
+ambient `AQUARIUM_CONTEXT` diagnostic line on `start` under
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
+(effective when `XREFS-004` serves ambient refs), which writes to stderr in both
+human and JSON modes so exact replay stdout stays byte-identical.

@@ -35,7 +35,7 @@ Among the two [cockpit consumer Epics](roadmap/README.md#cockpit-consumer-epics)
 the [observer consumer contract](specs/interfaces/observer-consumer-contract.md)
 and [PANEL integrated qualification](implementation-tips/testing.md#panel-integrated-qualification)
 retain the delivered read-only observer profile and verification.
-[XREFS](roadmap/README.md#xrefs-session-correlation-refs) remains Planned; it
+[XREFS](roadmap/README.md#xrefs-session-correlation-refs) is In Progress; it
 records correlation refs on a session at `start` and follows the
 [session correlation refs dossier](todo/TODO-podway-session-correlation-refs.md).
 [DIRWS](roadmap/README.md#dirws-standalone-directory-workspaces) is Planned
