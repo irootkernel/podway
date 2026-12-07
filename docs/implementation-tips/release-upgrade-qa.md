@@ -136,6 +136,7 @@ Run the focused generation-16 refusal, explicit reset, and ref-removal E2E regre
 make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs003_store_v17::xrefs003_cli_refuses_frozen_generation_16_fixture_byte_identically_without_shm
 make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs003_store_v17::xrefs003_cli_explicit_reset_replaces_frozen_generation_16_with_working_generation_17
 make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs003_store_v17::xrefs003_cli_runtime_reset_and_workspace_remove_destroy_context_refs
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs006_qualification::xrefs006_frozen_generation_16_upgrade_qualification_end_to_end
 ```
 
 ## Direct-to-direct boundary for Store 16

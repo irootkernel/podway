@@ -36,3 +36,5 @@ mod e2e_xrefs003_store_v17;
 mod e2e_xrefs004_start_refs;
 #[path = "e2e_xrefs005_context_read.rs"]
 mod e2e_xrefs005_context_read;
+#[path = "e2e_xrefs006_qualification.rs"]
+mod e2e_xrefs006_qualification;

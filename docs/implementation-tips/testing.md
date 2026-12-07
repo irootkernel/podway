@@ -2131,3 +2131,70 @@ shared-memory creation.
   `version --json --read-schemas`, 36 active / 15 remote-eligible), human and
   `--quiet` output, `help context` / `help context show` / `help
   session.context`, and `bash`/`zsh`/`fish` completions.
+
+## XREFS integrated qualification
+
+Run the real-CLI session correlation ref and frozen generation-16 upgrade
+qualification scenarios under
+[ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md)
+and the [observer consumer contract](../specs/interfaces/observer-consumer-contract.md).
+
+```bash
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs006_qualification::xrefs006_integrated_writer_observer_lifecycle_and_sensitivity_qualification
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs006_qualification::xrefs006_frozen_generation_16_upgrade_qualification_end_to_end
+```
+
+`xrefs006_integrated_writer_observer_lifecycle_and_sensitivity_qualification`
+admits the binary in a neutral non-Git directory with both
+`version --json --identity` and `version --json --read-schemas`, confirming
+manifest identity parity, 36 active / 15 remote-eligible rows, and the
+`ADR-0046` R5-11 capability signal `(route: "session.context", command: "context show")`
+(whose enrolled row declares `remote: true` and `local_effects: ["lock"]`).
+It verifies pre-workspace fail-closed `--context-ref` rejection before `init`,
+records mixed explicit and ambient `AQUARIUM_CONTEXT` refs on `start`
+(example consumer-owned **T** allowlisted refs, a handle-bearing
+`aq:haepari:lock-request:...` ref, an unrecognized `(tool, kind)` ref, silent
+duplicate deduplication, and one invalid ambient drop emitting a single fixed
+ref-free `stderr` line), proves bidirectional exact replay invariance (`R5-09`,
+both invalid-initial to valid-replay on S1 and valid-initial to invalid-replay
+on S4) with swapped refs and ambient inputs, and runs fenced observer
+`context show` reads in both Contract Generation 1 and Generation 2 with
+corrupt `AQUARIUM_CONTEXT` set in the observer environment. Snapshot
+comparisons around those reads — both before checkpointing with active WAL/SHM
+sidecars and after checkpointing with WAL/SHM absent — confirm unchanged
+Store bytes, timestamps, sidecar state, `next_workspace_sequence`, and
+`operational_journal` row count, while a test-local default-**H** reference
+projection verifies that both `aq:haepari:lock-request:*` (`ADR-0046` R5-05)
+and unrecognized `(tool, kind)` entries are withheld host-only under the
+observer consumer contract. It audits `observe` (Generation 1 and Generation 2),
+`status --verbose`, `next`, `delegation package` (after `begin`), and SQLite
+`operational_journal` / `mutation_outcomes` (both after S1 and after S2–S4
+replacement, auto-archive, and purge) for zero canary ref leakage, and
+exercises multi-session retention and cascade removal across `--on-existing preserve`,
+`--on-existing delete --yes`, cancel + dispose auto-archive + `archive purge`,
+`reset --all --yes`, and live-ref `workspace remove --force --yes` (session
+reset cascade removal is separately covered at Store level by
+`int_xrefs003_store_v17`).
+
+`xrefs006_frozen_generation_16_upgrade_qualification_end_to_end` replays the
+frozen [generation-16 fixture](../../tests/fixtures/storage/direct-v16/README.md)
+in both checkpointed main-header and WAL-only layouts inside standalone Git
+worktrees containing tracked and untracked sentinel files. It confirms exit 5
+`LEGACY_RUNTIME_STATE_UNSUPPORTED` with `v3` details
+(`store_schema_version: 16`), generation-16 human hints, unchanged `.podway`
+bytes, zero `-shm` creation, and untouched sentinel files across human
+`status`, `--contract-generation 2 --json observe`, `--json context show`, and
+`--json start ... --context-ref ...`, followed by explicit `reset --all --yes`
+(verifying a fresh workspace UUID distinct from the generation-16 fixture,
+byte-identical exact replay, preserved `.podway/config.yaml` and
+`.podway/.gitignore`, and `SESSION_NOT_FOUND` before any new start) to a
+generation-17 Store (`PRAGMA user_version = 17`) and fresh ref recording
+verified through `context show` in both Contract Generation 1 and Generation 2.
+
+The isolated release-profile binary qualification check runs in an owned
+fixture (setting `PODWAY_TEST_CLI_BINARY`, `PODWAY_TEST_FIXTURE_ROOT`, and a
+matching `TMPDIR` when executing `e2e_xrefs006_qualification` against the
+release binary). Its local evidence records the binary SHA-256, both
+neutral-directory handshake responses, the enrolled manifest digest pin, and
+both `e2e_xrefs006_qualification` results. Independent whole-Epic validation
+and owner acceptance govern Epic closeout and retirement of the XREFS dossier.
