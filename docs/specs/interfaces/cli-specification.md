@@ -131,7 +131,7 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | `procedure scaffold [--template minimal]` | `minimal` emits the canonical Procedure v3 base `custom-procedure-v3` with its own admitted digest. |
 | `init [--repair]`, `doctor [--deep]`, `workspace show\|repair` | Local initialization, diagnosis, or explicit repair. New configuration omits `default_preset`, which remains accepted, ignored and reserved in existing files. Doctor uses the retained generic result object. |
 | `workspace remove [--force] [--yes]` | Confirmed complete `.podway` removal and workspace fencing below |
-| `start (--preset <NAME>\|--procedure <FILE>) --task <TITLE>` | A contained absolute Procedure path is normalized to a worktree-relative path before request identity is computed. Optional file-only digest, policy, reason/actor/summary, paired session fences, and dry-run controls below. |
+| `start (--preset <NAME>\|--procedure <FILE>) --task <TITLE>` | A contained absolute Procedure path is normalized to a worktree-relative path before request identity is computed. Optional file-only digest, policy, reason/actor/summary, paired session fences, repeatable `--context-ref <REF>` correlation refs, and dry-run controls below. |
 | `begin [--goal <TEXT> --criterion <ID=STATEMENT>...] [--actor <TEXT>]` | Goal and criteria require each other; actor requires goal |
 | `status [--compact\|--verbose [--history-before <N>]]` | Compact conflicts with verbose/history; history requires verbose and a positive trace sequence |
 | `next`, `observe` | `--verbose` is rejected; no read barrier or job wait |
@@ -523,6 +523,27 @@ Store and returns the observed session identity, revision, lifecycle, and
 proposed action without mutation; a fenced dry run verifies the fences read-only
 and reports the same refusals.
 
+`start` is the only route that accepts repeatable `--context-ref <REF>` (under
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md));
+every other route rejects `--context-ref` with exit-2 `REQUEST_INVALID`.
+Explicit `--context-ref` values are validated fail-closed before workspace
+access or reading `AQUARIUM_CONTEXT`, including on plain, fenced, and policy
+`start --dry-run` (at most 16 explicit flags counted before deduplication, each
+matching `aq:<tool>:<kind>:<native-id>` within 256 bytes, never echoing raw
+values on failure). `start --dry-run` never reads `AQUARIUM_CONTEXT` and records
+nothing. Non-dry-run `start` reads `AQUARIUM_CONTEXT` once after explicit-ref
+validation succeeds and before workspace dispatch, merges valid ambient refs
+fail-open after explicit refs with first-occurrence deduplication up to 16
+entries, and atomically records the merged refs on the newly created session
+only across plain `session.start`, disposed-terminal auto-archive, explicit
+`--on-existing preserve|delete`, and interactive replacement resolutions
+(including interactive dispose-and-archive of an undisposed terminal session),
+leaving any archived predecessor's refs intact. Refs never enter canonical
+request identity, idempotency, digests, the operational journal, templates,
+recovery recipes, guidance text, or delegation packages; exact replay with
+different explicit or ambient refs returns the original committed response
+byte-identically and leaves the first recorded refs unchanged.
+
 `record --stdin` is the only multi-item mutation grammar. It reads at most 1 MiB
 of closed `podway.scoped-item-record-many-input/v1` JSON. The document supplies
 `context` with `workspace_uuid`, `idempotency_key` and the exact scoped
@@ -608,7 +629,11 @@ precedence, JSON selection and `REQUEST_INVALID` code, details, exit and
 retryability remain unchanged.
 Diagnostics go to the structured envelope in JSON mode and stderr only where the
 command contract explicitly has no JSON response, except for the single bounded
-ambient `AQUARIUM_CONTEXT` diagnostic line on `start` under
-[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
-(effective when `XREFS-004` serves ambient refs), which writes to stderr in both
-human and JSON modes so exact replay stdout stays byte-identical.
+fixed Podway-owned ambient `AQUARIUM_CONTEXT` diagnostic line on non-dry-run
+`start` under
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md),
+which writes to stderr in both human and JSON modes (including under `--quiet`,
+never in `warnings[]` and never echoing ref values, ambient bytes, or raw parser
+text) so exact replay stdout stays byte-identical in both retry directions. The
+write is best-effort: a failed `stderr` write changes neither the result, the
+exit status, nor the recorded refs.

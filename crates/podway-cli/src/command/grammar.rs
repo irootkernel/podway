@@ -19,6 +19,7 @@ pub(super) const REVISION_GUIDANCE: &str = "Supply --if-workspace-uuid and the c
 const LIFECYCLE_FENCE_GUIDANCE: &str = "The CLI can fill omitted fences from a fresh status preflight. Automation should retain the observed template fences to preserve its intended workspace, session and revision; do not silently substitute a newer target. Begin and terminal disposition accept no attempt fence. Fence flags remain optional CLI syntax; a caller-owned automation key is still required.";
 const DISPOSITION_GUIDANCE: &str = "handed-off records an actual external result with its summary and reference. The reference identifies that result; it is not an instruction for Podway to run. not-required records why no external handoff is owed. Podway records these caller assertions and does not execute or attest the external result.";
 const REPLACEMENT_GUIDANCE: &str = "Replacement templates named session.start_replace have two variants: --preset selects an embedded preset, while --procedure with --expect-procedure-digest selects a pinned file. Both are variants of the same session.start_replace action, not two different actions. The digest flag remains optional in CLI grammar; the file template supplies it. Keep the observed command identity, policy, authorization requirements and fences; disposed-terminal auto-archive templates named session.start remain that distinct action.";
+const CONTEXT_REF_GUIDANCE: &str = "Repeatable --context-ref <REF> records up to 16 bounded correlation refs (aq:<tool>:<kind>:<native-id>, <= 256 bytes each) on the newly created session only. Explicit refs fail closed before workspace access, including on --dry-run; non-dry-run starts also merge valid ambient AQUARIUM_CONTEXT refs fail-open after explicit refs, writing exactly one fixed stderr diagnostic line when ambient input is ignored or entries are dropped. Refs never enter request identity, idempotency, digests, journal rows, templates, recovery recipes, guidance or delegation packages.";
 const CITATION_GUIDANCE: &str = "--evidence and --item are optional and repeatable, with at most four citations in total across both flags and no duplicate within either kind. Cite only resolved, valid sources declared in the current decision attempt's guidance.evidence with --evidence, or a recorded decision-local item with --item; unrecorded items and undeclared, skipped or stale sources are ineligible. not_applicable carries no citations. The current session, attempt and goal fences still apply; citations are caller assertions, not attestation.";
 const OUTCOME_RECOVERY_GUIDANCE: &str = "After lost output, retain the original key and complete canonical request, including original resolved identities, revision/attempt/item/goal fences, values and options. Use outcome lookup with that same --idempotency-key in the owning worktree before exact replay where supported, after classifying the current workspace and writer. Lookup is read-only and never submits a mutation. A retained success contains the original response; exact replay preserves its request ID, timestamp and fences without a second effect. Changed input under that key fails IDEMPOTENCY_KEY_REUSED; a fresh key or refreshed fence is a new mutation. A found=false miss is retention-bounded and does not prove that an external effect never happened or authorize repeating external work. Session outcomes survive archival and archive purge until session/runtime reset or workspace removal; workspace outcomes retain at most 100 entries or 30 days, pruned on successful writes. Completed workspace removal destroys its Store and converges on absence rather than replaying the original response.";
 
@@ -485,6 +486,10 @@ pub(super) struct StartArgs {
     pub(super) progress_summary: Option<String>,
     #[arg(long, action = ArgAction::SetTrue)]
     pub(super) dry_run: bool,
+    #[arg(long = "context-ref", value_name = "REF", action = ArgAction::Append)]
+    pub(super) context_refs: Vec<String>,
+    #[arg(skip)]
+    pub(super) resolved_context_refs: podway_core::ContextRefListV1,
     #[arg(skip)]
     pub(super) auto_archive_terminal: bool,
     #[arg(skip)]
@@ -1319,7 +1324,12 @@ fn parse_failure_command_context_from_matches(
             } else {
                 "session.start"
             },
-            !matches.get_flag("dry_run"),
+            !matches
+                .try_get_one::<bool>("dry_run")
+                .ok()
+                .flatten()
+                .copied()
+                .unwrap_or(false),
         ),
         "begin" => ParseFailureCommandContext::new("session.begin", true),
         "status" => ParseFailureCommandContext::new("session.status", false),
@@ -1396,12 +1406,23 @@ fn parse_failure_command_context_from_matches(
             _ => return None,
         },
         "reset" => ParseFailureCommandContext::new(
-            if matches.get_flag("all") {
+            if matches
+                .try_get_one::<bool>("all")
+                .ok()
+                .flatten()
+                .copied()
+                .unwrap_or(false)
+            {
                 "workspace.reset_all"
             } else {
                 "session.reset"
             },
-            !matches.get_flag("dry_run"),
+            !matches
+                .try_get_one::<bool>("dry_run")
+                .ok()
+                .flatten()
+                .copied()
+                .unwrap_or(false),
         ),
         "check" => ParseFailureCommandContext::new("item.check", true),
         "uncheck" => ParseFailureCommandContext::new("item.uncheck", true),
@@ -1826,7 +1847,7 @@ fn route_help(topic: &str) -> Option<String> {
         "session.status" | "session.next" => &[OBSERVATION_READ_GUIDANCE],
         "session.begin" => &[LIFECYCLE_FENCE_GUIDANCE],
         "session.terminal_disposition" => &[LIFECYCLE_FENCE_GUIDANCE, DISPOSITION_GUIDANCE],
-        "session.start" | "session.start_replace" => &[REPLACEMENT_GUIDANCE],
+        "session.start" | "session.start_replace" => &[REPLACEMENT_GUIDANCE, CONTEXT_REF_GUIDANCE],
         "goal.assess_criterion" | "goal.assess_criteria" => &[CITATION_GUIDANCE],
         "outcome.lookup" => &[OUTCOME_RECOVERY_GUIDANCE],
         "item.record_many" => &[RECORD_CHECK_GUIDANCE, REVISION_GUIDANCE],
@@ -1974,7 +1995,7 @@ fn route_topic(topic: &str) -> Option<&'static str> {
             "Usage:\n  podway history item --session <uuid> --attempt <scoped-attempt-json> --item <item-id> [--archived] [--page-token <token>]\n\nRead a bounded retained value page. Use evidence read to inspect evidence for the current attempt."
         }
         "session.start" => {
-            "Usage:\n  podway start (--preset <name> | --procedure <file> [--expect-procedure-digest <sha256:hex>]) --task <title> [--on-existing <preserve|delete>] [--supersede-reason <text>] [--actor <text>] [--progress-summary <text>] [--dry-run] [--with-observation] [--if-session-id <uuid> --if-session-revision <n>]\n\nExamples:\n  podway start --preset sw-dev-v3 --task 'implement feature'\n  podway start --preset sw-dev-v3 --task 'start successor' --on-existing preserve --supersede-reason 'The successor has priority.'\n  podway start --preset sw-dev-v3 --task 'replace running work' --on-existing delete --progress-summary 'The current progress was reviewed.' --yes\n  podway start --preset bug-fix-v3 --task 'preview deletion' --dry-run --on-existing delete\n\nThe paired optional --if-session-id and --if-session-revision fences are verified against the observed current session inside the start transaction and never prompt; supply both or neither, and --if-attempt does not apply. Plain start does not auto-fill omitted fences; the replacement path keeps its preflight-derived fences. Unfenced human TTY mode interviews when a nonterminal session already exists; Enter continues it and creates nothing. Noninteractive callers must choose preserve or delete. Disposed terminal sessions archive automatically. A successful start creates a prepared session at revision 0 without a cursor, attempt, or goal. Plain non-dry-run start also accepts --with-observation to return podway.mutation-observation-result/v2 with an embedded v8 observation."
+            "Usage:\n  podway start (--preset <name> | --procedure <file> [--expect-procedure-digest <sha256:hex>]) --task <title> [--context-ref <ref>]... [--on-existing <preserve|delete>] [--supersede-reason <text>] [--actor <text>] [--progress-summary <text>] [--dry-run] [--with-observation] [--if-session-id <uuid> --if-session-revision <n>]\n\nExamples:\n  podway start --preset sw-dev-v3 --task 'implement feature'\n  podway start --preset sw-dev-v3 --task 'start successor' --on-existing preserve --supersede-reason 'The successor has priority.'\n  podway start --preset sw-dev-v3 --task 'replace running work' --on-existing delete --progress-summary 'The current progress was reviewed.' --yes\n  podway start --preset bug-fix-v3 --task 'preview deletion' --dry-run --on-existing delete\n\nThe paired optional --if-session-id and --if-session-revision fences are verified against the observed current session inside the start transaction and never prompt; supply both or neither, and --if-attempt does not apply. Plain start does not auto-fill omitted fences; the replacement path keeps its preflight-derived fences. Unfenced human TTY mode interviews when a nonterminal session already exists; Enter continues it and creates nothing. Noninteractive callers must choose preserve or delete. Disposed terminal sessions archive automatically. A successful start creates a prepared session at revision 0 without a cursor, attempt, or goal. Plain non-dry-run start also accepts --with-observation to return podway.mutation-observation-result/v2 with an embedded v8 observation."
         }
         "session.begin" => {
             "Usage:\n  podway begin [--goal <text> --criterion <id>=<statement>...] [--actor <text>] [--with-observation] [--if-workspace-uuid <uuid>] [--if-session-id <uuid>] [--if-session-revision 0]\n\nExamples:\n  podway begin\n  podway begin --goal 'Ship safely.' --criterion tested='Tests pass.' --actor developer --if-workspace-uuid <uuid> --if-session-id <uuid> --if-session-revision 0\n\nBegin atomically creates attempt 1 at the entry node, optionally creates goal revision 1, and changes the prepared session to running. Omitted fences are filled from a fresh status preflight. Add --with-observation to return podway.mutation-observation-result/v2 with an embedded v8 observation."

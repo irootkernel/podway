@@ -90,7 +90,13 @@ and writes retained execution rows inside a caller-owned SQLite transaction.
 Session correlation refs are inserted immutably in the session-creation
 transaction outside every record digest, survive session archival, and cascade
 with their owning session on replacement deletion, session reset, archive purge,
-runtime reset, and workspace removal.
+runtime reset, and workspace removal. Under
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
+(D11), explicit and ambient correlation refs are strictly outside canonical
+`start` request identity and idempotency keys: exact replay of `session.start`
+or `session.start_replace` with different refs returns the original committed
+success envelope byte-identically without `IDEMPOTENCY_KEY_REUSED` and leaves
+the first recorded session refs unchanged.
 Definitions and goal-revision records accept exact duplicates. A conflict in an
 existing immutable identity, retained closure, or revision fails the state write.
 A committed session revision cannot be replaced by a shorter stale trace.

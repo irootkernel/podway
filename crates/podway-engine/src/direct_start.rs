@@ -3,8 +3,8 @@
 use std::{cell::RefCell, time::Instant};
 
 use podway_core::{
-    ActorAttributionV2, ReasonV2, Revision, SessionLifecycle, Sha256Digest, TerminalDispositionV2,
-    UnixMillis, WorkspaceId,
+    ActorAttributionV2, ContextRefListV1, ReasonV2, Revision, SessionLifecycle, Sha256Digest,
+    TerminalDispositionV2, UnixMillis, WorkspaceId,
 };
 use podway_git::{GitResolverContractV1, WorktreeSelectorV1};
 use podway_protocol::{
@@ -57,6 +57,10 @@ pub struct DirectStartRequestV1 {
     pub request_id: RequestIdV1,
     pub key: Option<IdempotencyKeyV1>,
     pub command: DirectStartCommandV1,
+    /// Session correlation refs recorded atomically with a newly created session (ADR-0046).
+    /// Strictly outside [`DirectStartCommandV1`] and excluded from canonical request identity,
+    /// idempotency keys, digests, journal rows, templates, recipes, guidance and delegation.
+    pub context_refs: ContextRefListV1,
     pub deadline: Instant,
 }
 

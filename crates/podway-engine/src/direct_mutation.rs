@@ -613,17 +613,20 @@ mod tests {
         let start_out = assert_faults_roll_back_and_key_reusable(
             &fixture,
             &db_path,
-            DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                preconditions: None,
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Procedure {
-                        procedure: "procedure.json".to_owned(),
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                    preconditions: None,
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Procedure {
+                            procedure: "procedure.json".to_owned(),
+                        },
+                        expected_procedure_digest: Some(fixture.procedure_digest.clone()),
+                        task_title: "Initial task".to_owned(),
+                        dry_run: false,
                     },
-                    expected_procedure_digest: Some(fixture.procedure_digest.clone()),
-                    task_title: "Initial task".to_owned(),
-                    dry_run: false,
-                },
-            })),
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             "start-key-1",
         );
         let session_id = SessionId::new(
@@ -832,20 +835,23 @@ mod tests {
         let restart_out = assert_faults_roll_back_and_key_reusable(
             &fixture,
             &db_path,
-            DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                preconditions: Some(SessionIdentityPreconditionsWireV1 {
-                    expected_session_id: session_id,
-                    expected_session_revision: Revision::new(7),
-                }),
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Procedure {
-                        procedure: "procedure.json".to_owned(),
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                    preconditions: Some(SessionIdentityPreconditionsWireV1 {
+                        expected_session_id: session_id,
+                        expected_session_revision: Revision::new(7),
+                    }),
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Procedure {
+                            procedure: "procedure.json".to_owned(),
+                        },
+                        expected_procedure_digest: Some(fixture.procedure_digest.clone()),
+                        task_title: "Second task after disposed terminal".to_owned(),
+                        dry_run: false,
                     },
-                    expected_procedure_digest: Some(fixture.procedure_digest.clone()),
-                    task_title: "Second task after disposed terminal".to_owned(),
-                    dry_run: false,
-                },
-            })),
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             "start-disposed-terminal-key-1",
         );
         assert_eq!(

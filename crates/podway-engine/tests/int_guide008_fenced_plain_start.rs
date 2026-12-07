@@ -76,17 +76,20 @@ impl Guide008Engine {
         fences: Option<SessionIdentityPreconditionsWireV1>,
         dry_run: bool,
     ) -> DirectCommandV1 {
-        DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-            start: SessionStartV1 {
-                source: SessionStartSourceV1::Procedure {
-                    procedure: "work.json".into(),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                start: SessionStartV1 {
+                    source: SessionStartSourceV1::Procedure {
+                        procedure: "work.json".into(),
+                    },
+                    expected_procedure_digest: Some(Self::admitted().digest().clone()),
+                    task_title: "Guide008 fenced successor".into(),
+                    dry_run,
                 },
-                expected_procedure_digest: Some(Self::admitted().digest().clone()),
-                task_title: "Guide008 fenced successor".into(),
-                dry_run,
-            },
-            preconditions: fences,
-        }))
+                preconditions: fences,
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        }
     }
 
     fn request(&self, command: DirectCommandV1, key: Option<&str>) -> DirectRequestV1 {

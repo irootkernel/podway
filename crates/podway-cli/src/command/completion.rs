@@ -200,6 +200,10 @@ const DRY_RUN: Flag = Flag {
     long: "dry-run",
     takes_value: false,
 };
+const CONTEXT_REF: Flag = Flag {
+    long: "context-ref",
+    takes_value: true,
+};
 const VERBOSE: Flag = Flag {
     long: "verbose",
     takes_value: false,
@@ -375,6 +379,7 @@ const START_FLAGS: &[&Flag] = &[
     &ACTOR,
     &PROGRESS_SUMMARY,
     &DRY_RUN,
+    &CONTEXT_REF,
     &YES,
     &WITH_OBSERVATION,
 ];
@@ -1994,5 +1999,23 @@ mod tests {
                 "record"
             ]
         );
+    }
+
+    #[test]
+    fn xrefs004_context_ref_completes_on_start_only() {
+        let offered: Vec<&str> = ROUTES
+            .iter()
+            .filter(|route| route.flags.iter().any(|flag| flag.long == "context-ref"))
+            .map(|route| route.words)
+            .collect();
+        assert_eq!(offered, ["start"]);
+        for shell in [Shell::Bash, Shell::Zsh, Shell::Fish] {
+            let script = shell.script();
+            let flag = match shell {
+                Shell::Bash | Shell::Zsh => "--context-ref",
+                Shell::Fish => "-l context-ref",
+            };
+            assert!(script.contains(flag), "{shell:?} omits {flag}");
+        }
     }
 }

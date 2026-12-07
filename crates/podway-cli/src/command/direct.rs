@@ -272,6 +272,19 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
     }
     prepare_stdin_payload(&mut cli.command)?;
     apply_record_input(&mut cli)?;
+    // Validate explicit --context-ref flags fail-closed before any workspace
+    // access, preflight, or reading AQUARIUM_CONTEXT (ADR-0046), including on
+    // --dry-run (plain, fenced, or policy).
+    let explicit_start_refs = match &cli.command {
+        Command::Start(args) => Some(
+            podway_core::ContextRefListV1::from_explicit(&args.context_refs).map_err(|error| {
+                LocalFailure::request_invalid(format!(
+                    "invalid value for --context-ref <REF>: {error}"
+                ))
+            })?,
+        ),
+        _ => None,
+    };
     let normalized_start = validate_direct_flags(&cli)?;
     let procedure_worktree = normalized_start.map(|(procedure, target)| {
         let Command::Start(args) = &mut cli.command else {
@@ -295,6 +308,21 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
         && cli.if_session_id.is_none()
     {
         return start::preview(&cli, procedure_worktree);
+    }
+    // Read ambient AQUARIUM_CONTEXT once per non-dry-run start after explicit
+    // validation succeeds and before workspace dispatch/preflight (ADR-0046).
+    // Dry runs never read AQUARIUM_CONTEXT or emit an ambient diagnostic.
+    if let (Command::Start(args), Some(explicit_refs)) = (&mut cli.command, explicit_start_refs)
+        && !args.dry_run
+    {
+        let ambient = env::var_os("AQUARIUM_CONTEXT");
+        let ambient_bytes = ambient.as_deref().map(OsStrExt::as_bytes);
+        let resolved = protocol::resolve_start_context_refs_v1(explicit_refs, ambient_bytes);
+        if let Some(diagnostic) = resolved.diagnostic() {
+            let line = format!("{}\n", diagnostic.fixed_stderr_line());
+            let _ = io::stderr().lock().write_all(line.as_bytes());
+        }
+        args.resolved_context_refs = resolved.into_refs();
     }
     let mut target = match procedure_worktree {
         Some(target) => target,
@@ -755,20 +783,23 @@ pub(super) fn typed_command(
                     None => None,
                 }
             };
-            Direct::Start(match mode {
-                Some(mode) => StartCommand::Replace(protocol::SessionStartReplaceV1 {
-                    start,
-                    mode,
-                    preconditions: identity(fences)?,
-                }),
-                None => StartCommand::Start(protocol::SessionStartCommandV1 {
-                    start,
-                    preconditions: match fences.session_id {
-                        Some(_) => Some(identity(fences)?),
-                        None => None,
-                    },
-                }),
-            })
+            Direct::Start {
+                command: match mode {
+                    Some(mode) => StartCommand::Replace(protocol::SessionStartReplaceV1 {
+                        start,
+                        mode,
+                        preconditions: identity(fences)?,
+                    }),
+                    None => StartCommand::Start(protocol::SessionStartCommandV1 {
+                        start,
+                        preconditions: match fences.session_id {
+                            Some(_) => Some(identity(fences)?),
+                            None => None,
+                        },
+                    }),
+                },
+                context_refs: args.resolved_context_refs.clone(),
+            }
         }
         Command::Status(args) => read(ReadCommand::Status {
             tier: tier(args.read.verbose, args.compact),

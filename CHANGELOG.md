@@ -9,6 +9,7 @@ This file records concise shipped outcomes and the planned next stable release.
 - Serve `version --json --read-schemas` (`podway.read-profile-result/v1`) declaring active per-generation read schemas, remote eligibility, and static per-code error actions, and serve keyset-paged `archive list --limit` / `--page-token` (`podway.session-archive-list-result/v3`) while keeping flagless `archive list` v2 and `version --json` unchanged.
 - Publish the read-only observer consumer contract and updated `use-podway` runtime skill guidance for external cockpit polling and field-sensitivity boundaries.
 - Introduce Store generation 17 (`assets/specifications/sqlite-v17.sql`) with session-scoped `successor_session_context_refs` storage outside record digests and closed `v3` Store-generation refusal detail schemas (`podway.legacy-runtime-state-unsupported-details/v3`, `podway.workspace-schema-unsupported-details/v3`).
+- Record session correlation refs on `start` via repeatable `--context-ref <REF>` (fail-closed before workspace access, including on `--dry-run`) and ambient `AQUARIUM_CONTEXT` (fail-open on non-dry-run starts with one fixed, ref-free `stderr` diagnostic line when ignored or entries are dropped), strictly excluded from request identity, digests, journals, templates, recipes, guidance, and delegation packages.
 
 ### Changed
 

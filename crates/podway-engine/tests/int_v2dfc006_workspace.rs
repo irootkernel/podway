@@ -254,17 +254,20 @@ fn successor_public_results_bind_both_generations_to_the_native_cursor() {
         }
     };
     let start = submit(
-        DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-            start: SessionStartV1 {
-                source: SessionStartSourceV1::Procedure {
-                    procedure: "successor.yaml".to_owned(),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                start: SessionStartV1 {
+                    source: SessionStartSourceV1::Procedure {
+                        procedure: "successor.yaml".to_owned(),
+                    },
+                    expected_procedure_digest: Some(Sha256Digest::new(preset.base_digest).unwrap()),
+                    task_title: "Verify native scoped output".into(),
+                    dry_run: false,
                 },
-                expected_procedure_digest: Some(Sha256Digest::new(preset.base_digest).unwrap()),
-                task_title: "Verify native scoped output".into(),
-                dry_run: false,
-            },
-            preconditions: None,
-        })),
+                preconditions: None,
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         Some("public-start"),
         Generation1,
         true,
@@ -455,6 +458,7 @@ fn successor_native_delegation_keeps_one_receipt_for_the_scoped_attempt() {
                 },
                 preconditions: None,
             }),
+            context_refs: podway_core::ContextRefListV1::empty(),
         },
         &clock,
         &ids,
@@ -741,6 +745,7 @@ fn successor_start_keeps_original_outcome_after_source_disappears() {
             },
             preconditions: None,
         }),
+        context_refs: podway_core::ContextRefListV1::empty(),
     };
     let preview = start_native_successor(
         &resolver,
@@ -861,6 +866,7 @@ fn successor_activation_checks_the_exact_required_artifact_after_admission() {
                 },
                 preconditions: None,
             }),
+            context_refs: podway_core::ContextRefListV1::empty(),
         },
         &clock,
         &ids,
@@ -1033,6 +1039,7 @@ fn successor_start_replaces_only_under_the_selected_native_policy() {
                 key: Some(IdempotencyKeyV1::new(key).unwrap()),
                 deadline: deadline(),
                 command,
+                context_refs: podway_core::ContextRefListV1::empty(),
             },
             &clock,
             &NativeDirectIdSourceV1,
@@ -1936,6 +1943,7 @@ fn deep_doctor_detects_changed_required_artifact_without_writing_or_reading_cloc
                 },
                 preconditions: None,
             }),
+            context_refs: podway_core::ContextRefListV1::empty(),
         },
         &clock,
         &NativeDirectIdSourceV1,
@@ -2245,6 +2253,7 @@ fn state002_doctor_reuses_verifier_admission_deep_and_non_deep() {
                 },
                 preconditions: None,
             }),
+            context_refs: podway_core::ContextRefListV1::empty(),
         },
         &clock,
         &NativeDirectIdSourceV1,

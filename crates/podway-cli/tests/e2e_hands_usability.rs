@@ -97,6 +97,7 @@ fn hands003_output_at(directory: &Path, args: &[&str]) -> Output {
         .current_dir(directory)
         .env_remove("HOME")
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("AQUARIUM_CONTEXT")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

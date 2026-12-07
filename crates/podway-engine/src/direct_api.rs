@@ -3,7 +3,7 @@
 use sha2::{Digest as _, Sha256};
 use std::{cell::Cell, sync::Arc, time::Instant};
 
-use podway_core::{SessionId, WorkspaceId};
+use podway_core::{ContextRefListV1, SessionId, WorkspaceId};
 use podway_git::GitResolverContractV1;
 pub use podway_git::{
     DiagnosticPathDisplayV1, LosslessPathV1, NativeGitResolverV1, WORKTREE_SELECTOR_VERSION_V1,
@@ -49,7 +49,10 @@ pub enum DirectCommandV1 {
         command: DirectReadCommandV1,
         expected_session_id: Option<SessionId>,
     },
-    Start(DirectStartCommandV1),
+    Start {
+        command: DirectStartCommandV1,
+        context_refs: ContextRefListV1,
+    },
     Cursor(DirectCursorCommandV1),
     Item(DirectItemCommandV1),
     RecordMany(ItemRecordManyV1),
@@ -86,7 +89,7 @@ impl DirectCommandV1 {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Read { command, .. } => command.command_name(),
-            Self::Start(command) => command.slice().command_name(),
+            Self::Start { command, .. } => command.slice().command_name(),
             Self::Cursor(command) => command.slice_command().command_name(),
             Self::Item(command) => command.slice_command().command_name(),
             Self::RecordMany(_) => "item.record_many",
@@ -179,7 +182,10 @@ fn supports_return_observation_v1(command: &DirectCommandV1) -> bool {
         DirectCommandV1::SuccessorWrite(
             crate::successor_execution::DirectSuccessorWriteV1::Atomic { .. },
         ) => true,
-        DirectCommandV1::Start(DirectStartCommandV1::Start(command)) => !command.start.dry_run,
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Start(command),
+            ..
+        } => !command.start.dry_run,
         DirectCommandV1::Cursor(DirectCursorCommandV1::Complete(_))
         | DirectCommandV1::RecordMany(_)
         | DirectCommandV1::Procedure(
@@ -325,7 +331,7 @@ fn execute_direct_in_context_v1<R: GitResolverContractV1>(
             DirectCommandV1::Cursor(_)
             | DirectCommandV1::Item(_)
             | DirectCommandV1::Procedure(_) => true,
-            DirectCommandV1::Start(command) => !command.input().dry_run,
+            DirectCommandV1::Start { command, .. } => !command.input().dry_run,
             DirectCommandV1::Session(DirectSessionCommandV1::Reset(input)) => !input.dry_run,
             DirectCommandV1::Session(DirectSessionCommandV1::Archive(_)) => true,
             _ => false,
@@ -774,13 +780,17 @@ fn dispatch<R: GitResolverContractV1>(
             };
             execute_read_v1(resolver, read, clock)
         }
-        DirectCommandV1::Start(command) => {
+        DirectCommandV1::Start {
+            command,
+            context_refs,
+        } => {
             let start = DirectStartRequestV1 {
                 request_id: request.request_id,
                 selector: request.selector,
                 expected_workspace_id: request.expected_workspace_id,
                 key: request.idempotency_key,
                 command,
+                context_refs,
                 deadline: request.deadline,
             };
             if resolver.uses_execution_groups() {

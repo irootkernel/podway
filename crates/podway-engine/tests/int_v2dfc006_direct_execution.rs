@@ -116,6 +116,7 @@ fn direct_start_confirms_source_and_replays_without_source_clock_or_identifiers(
             preconditions: None,
         }),
         deadline: deadline(),
+        context_refs: podway_core::ContextRefListV1::empty(),
     };
     let preview =
         start_session_v1(&resolver, request(None, true, None), &Clock, &NoEffects).unwrap();
@@ -273,10 +274,13 @@ fn typed_direct_api_returns_validated_success_and_rejection_without_effects() {
         task_title: "Unified API".into(),
         dry_run: false,
     };
-    let start = DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-        start: input,
-        preconditions: None,
-    }));
+    let start = DirectCommandV1::Start {
+        command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+            start: input,
+            preconditions: None,
+        }),
+        context_refs: podway_core::ContextRefListV1::empty(),
+    };
     rejection(
         execute_direct_v1(
             &resolver,
@@ -592,6 +596,7 @@ fn direct_start_replacement_preserves_terminal_and_superseded_history_atomically
             key: Some(IdempotencyKeyV1::new(key).unwrap()),
             command,
             deadline: deadline(),
+            context_refs: podway_core::ContextRefListV1::empty(),
         };
         start_session_v1(
             &resolver,
@@ -2318,6 +2323,7 @@ fn direct_goal_decision_rework_completion_and_disposition_preserve_records_and_r
                 preconditions: None,
             }),
             deadline: deadline(),
+            context_refs: podway_core::ContextRefListV1::empty(),
         },
         &AfterRetention,
         &ids,

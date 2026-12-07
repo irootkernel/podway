@@ -254,22 +254,25 @@ pub(super) fn prepare_fixture() -> (tempfile::TempDir, WorktreeSelectorV1, Direc
         b"original fixture artifact\n",
     )
     .unwrap();
-    let start = DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-        start: SessionStartV1 {
-            source: SessionStartSourceV1::Procedure {
-                procedure: "race.json".into(),
+    let start = DirectCommandV1::Start {
+        command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+            start: SessionStartV1 {
+                source: SessionStartSourceV1::Procedure {
+                    procedure: "race.json".into(),
+                },
+                expected_procedure_digest: Some(
+                    prepare_workspace_procedure_source_v2("race.json", &source)
+                        .unwrap()
+                        .digest()
+                        .clone(),
+                ),
+                task_title: "Actual G6 preparation races".into(),
+                dry_run: false,
             },
-            expected_procedure_digest: Some(
-                prepare_workspace_procedure_source_v2("race.json", &source)
-                    .unwrap()
-                    .digest()
-                    .clone(),
-            ),
-            task_title: "Actual G6 preparation races".into(),
-            dry_run: false,
-        },
-        preconditions: None,
-    }));
+            preconditions: None,
+        }),
+        context_refs: podway_core::ContextRefListV1::empty(),
+    };
     success(
         execute_direct_v1(
             &resolver(),
@@ -480,22 +483,25 @@ fn competing_child_resolves_a_symlinked_temporary_parent() {
 
 fn plain_start(root: &std::path::Path) -> DirectCommandV1 {
     let source = std::fs::read(root.join("race.json")).unwrap();
-    DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-        start: SessionStartV1 {
-            source: SessionStartSourceV1::Procedure {
-                procedure: "race.json".into(),
+    DirectCommandV1::Start {
+        command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+            start: SessionStartV1 {
+                source: SessionStartSourceV1::Procedure {
+                    procedure: "race.json".into(),
+                },
+                expected_procedure_digest: Some(
+                    prepare_workspace_procedure_source_v2("race.json", &source)
+                        .unwrap()
+                        .digest()
+                        .clone(),
+                ),
+                task_title: "Concurrent plain start".into(),
+                dry_run: false,
             },
-            expected_procedure_digest: Some(
-                prepare_workspace_procedure_source_v2("race.json", &source)
-                    .unwrap()
-                    .digest()
-                    .clone(),
-            ),
-            task_title: "Concurrent plain start".into(),
-            dry_run: false,
-        },
-        preconditions: None,
-    }))
+            preconditions: None,
+        }),
+        context_refs: podway_core::ContextRefListV1::empty(),
+    }
 }
 
 #[test]
@@ -862,23 +868,26 @@ fn typed_revalidation_command(
         let source = serde_json::to_vec(&source).unwrap();
         std::fs::write(root.join("typed-delegated.json"), &source).unwrap();
         execute(
-            DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Procedure {
-                        procedure: "typed-delegated.json".into(),
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Procedure {
+                            procedure: "typed-delegated.json".into(),
+                        },
+                        expected_procedure_digest: Some(
+                            prepare_workspace_procedure_source_v2("typed-delegated.json", &source)
+                                .unwrap()
+                                .digest()
+                                .clone(),
+                        ),
+                        task_title: "Delegated revalidation fixture".into(),
+                        dry_run: false,
                     },
-                    expected_procedure_digest: Some(
-                        prepare_workspace_procedure_source_v2("typed-delegated.json", &source)
-                            .unwrap()
-                            .digest()
-                            .clone(),
-                    ),
-                    task_title: "Delegated revalidation fixture".into(),
-                    dry_run: false,
-                },
-                mode: force(),
-                preconditions: identity(&graph(store)),
-            })),
+                    mode: force(),
+                    preconditions: identity(&graph(store)),
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             "typed-fixture-delegation-start",
         );
         execute(
@@ -927,18 +936,21 @@ fn typed_revalidation_command(
             preconditions: identity(&current),
         })),
         "start" => {
-            let DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                start,
+            let DirectCommandV1::Start {
+                command: DirectStartCommandV1::Start(SessionStartCommandV1 { start, .. }),
                 ..
-            })) = plain_start(root)
+            } = plain_start(root)
             else {
                 unreachable!()
             };
-            DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-                start,
-                mode: force(),
-                preconditions: identity(&current),
-            }))
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                    start,
+                    mode: force(),
+                    preconditions: identity(&current),
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            }
         }
         "delegation" => {
             let package = execute(
@@ -1209,28 +1221,31 @@ fn artifact_route_fixture(route: &str) -> (tempfile::TempDir, WorktreeSelectorV1
                 &resolver(),
                 request(
                     &selector,
-                    DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-                        start: SessionStartV1 {
-                            source: SessionStartSourceV1::Procedure {
-                                procedure: "decision.json".into(),
+                    DirectCommandV1::Start {
+                        command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                            start: SessionStartV1 {
+                                source: SessionStartSourceV1::Procedure {
+                                    procedure: "decision.json".into(),
+                                },
+                                expected_procedure_digest: Some(
+                                    prepare_workspace_procedure_source_v2("decision.json", &source)
+                                        .unwrap()
+                                        .digest()
+                                        .clone(),
+                                ),
+                                task_title: "Artifact decision fixture".into(),
+                                dry_run: false,
                             },
-                            expected_procedure_digest: Some(
-                                prepare_workspace_procedure_source_v2("decision.json", &source)
-                                    .unwrap()
-                                    .digest()
-                                    .clone(),
-                            ),
-                            task_title: "Artifact decision fixture".into(),
-                            dry_run: false,
-                        },
-                        mode: SessionDeletionModeV1::Force {
-                            progress_summary: "Replace the isolated fixture.".into(),
-                        },
-                        preconditions: SessionIdentityPreconditionsWireV1 {
-                            expected_session_id: current.trace().session_id().clone(),
-                            expected_session_revision: current.trace().revision(),
-                        },
-                    })),
+                            mode: SessionDeletionModeV1::Force {
+                                progress_summary: "Replace the isolated fixture.".into(),
+                            },
+                            preconditions: SessionIdentityPreconditionsWireV1 {
+                                expected_session_id: current.trace().session_id().clone(),
+                                expected_session_revision: current.trace().revision(),
+                            },
+                        }),
+                        context_refs: podway_core::ContextRefListV1::empty(),
+                    },
                     "task014-decision-start",
                 ),
                 &Clock,
@@ -1574,31 +1589,34 @@ fn every_artifact_stamp_is_checked_in_batches_and_required_item_sets() {
                 &resolver(),
                 request(
                     &selector,
-                    DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-                        start: SessionStartV1 {
-                            source: SessionStartSourceV1::Procedure {
-                                procedure: "two-artifacts.json".into(),
+                    DirectCommandV1::Start {
+                        command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                            start: SessionStartV1 {
+                                source: SessionStartSourceV1::Procedure {
+                                    procedure: "two-artifacts.json".into(),
+                                },
+                                expected_procedure_digest: Some(
+                                    prepare_workspace_procedure_source_v2(
+                                        "two-artifacts.json",
+                                        &source,
+                                    )
+                                    .unwrap()
+                                    .digest()
+                                    .clone(),
+                                ),
+                                task_title: "Two-artifact fixture".into(),
+                                dry_run: false,
                             },
-                            expected_procedure_digest: Some(
-                                prepare_workspace_procedure_source_v2(
-                                    "two-artifacts.json",
-                                    &source,
-                                )
-                                .unwrap()
-                                .digest()
-                                .clone(),
-                            ),
-                            task_title: "Two-artifact fixture".into(),
-                            dry_run: false,
-                        },
-                        mode: SessionDeletionModeV1::Force {
-                            progress_summary: "Replace the isolated fixture.".into(),
-                        },
-                        preconditions: SessionIdentityPreconditionsWireV1 {
-                            expected_session_id: current.trace().session_id().clone(),
-                            expected_session_revision: current.trace().revision(),
-                        },
-                    })),
+                            mode: SessionDeletionModeV1::Force {
+                                progress_summary: "Replace the isolated fixture.".into(),
+                            },
+                            preconditions: SessionIdentityPreconditionsWireV1 {
+                                expected_session_id: current.trace().session_id().clone(),
+                                expected_session_revision: current.trace().revision(),
+                            },
+                        }),
+                        context_refs: podway_core::ContextRefListV1::empty(),
+                    },
                     "task014-two-artifacts-start",
                 ),
                 &Clock,

@@ -32,3 +32,5 @@ mod e2e_v2dfc007_runtime_cli;
 mod e2e_v2sdg008_qualification;
 #[path = "e2e_xrefs003_store_v17.rs"]
 mod e2e_xrefs003_store_v17;
+#[path = "e2e_xrefs004_start_refs.rs"]
+mod e2e_xrefs004_start_refs;

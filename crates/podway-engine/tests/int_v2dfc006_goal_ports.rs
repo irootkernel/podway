@@ -89,10 +89,13 @@ fn prepared(source: &str) -> (Engine, podway_engine::direct_api::DirectRequestV1
         resolver: DirectWorkspaceResolverV1::for_v15_fixture(NativeGitResolverV1::new(), digest()),
     };
     let request = engine.request(
-        DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-            start: start_input(source),
-            preconditions: None,
-        })),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                start: start_input(source),
+                preconditions: None,
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         "start",
     );
     let response = engine.output(engine.execute(request.clone(), &Clock));
@@ -291,14 +294,17 @@ fn v2gol001_initial_goal_is_durable_for_begin_and_replace() {
     assert_eq!(engine.graph().trace().revision().get(), 1);
     assert_eq!(engine.output(engine.execute(request, &NoClock)), begun);
     let replacement = engine.success(
-        DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-            start: start_input(GOAL_PROCEDURE),
-            mode: SessionDeletionModeV1::Delete {
-                confirmed: true,
-                progress_summary: Some("Replace the isolated running Goal fixture.".into()),
-            },
-            preconditions: identity(&engine),
-        })),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                start: start_input(GOAL_PROCEDURE),
+                mode: SessionDeletionModeV1::Delete {
+                    confirmed: true,
+                    progress_summary: Some("Replace the isolated running Goal fixture.".into()),
+                },
+                preconditions: identity(&engine),
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         "replace",
     );
     assert_eq!(replacement["result"]["goal_defined"], false);

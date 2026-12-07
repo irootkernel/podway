@@ -50,17 +50,20 @@ impl Session {
             criterion,
         };
         let start = session.mutate(
-            DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Preset {
-                        preset: preset.into(),
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Preset {
+                            preset: preset.into(),
+                        },
+                        expected_procedure_digest: Some(source.digest().clone()),
+                        task_title: "Retained canonical preset reference path".into(),
+                        dry_run: false,
                     },
-                    expected_procedure_digest: Some(source.digest().clone()),
-                    task_title: "Retained canonical preset reference path".into(),
-                    dry_run: false,
-                },
-                preconditions: None,
-            })),
+                    preconditions: None,
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             "start",
         );
         assert_eq!(start["procedure_digest"], json!(source.digest()));

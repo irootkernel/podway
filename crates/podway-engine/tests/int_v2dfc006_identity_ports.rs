@@ -122,29 +122,32 @@ fn rework_after_session_replacement_preserves_the_successor_identity() {
         },
     }));
     engine.success(
-        DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-            start: SessionStartV1 {
-                source: SessionStartSourceV1::Procedure {
-                    procedure: "source.yaml".into(),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                start: SessionStartV1 {
+                    source: SessionStartSourceV1::Procedure {
+                        procedure: "source.yaml".into(),
+                    },
+                    expected_procedure_digest: Some(
+                        prepare_workspace_procedure_source_v2(
+                            "source.yaml",
+                            RETRY_PROCEDURE.as_bytes(),
+                        )
+                        .unwrap()
+                        .digest()
+                        .clone(),
+                    ),
+                    task_title: "Successor task scope".into(),
+                    dry_run: false,
                 },
-                expected_procedure_digest: Some(
-                    prepare_workspace_procedure_source_v2(
-                        "source.yaml",
-                        RETRY_PROCEDURE.as_bytes(),
-                    )
-                    .unwrap()
-                    .digest()
-                    .clone(),
-                ),
-                task_title: "Successor task scope".into(),
-                dry_run: false,
-            },
-            mode: SessionDeletionModeV1::Delete {
-                confirmed: true,
-                progress_summary: Some("Old progress recorded.".into()),
-            },
-            preconditions: identity(&engine),
-        })),
+                mode: SessionDeletionModeV1::Delete {
+                    confirmed: true,
+                    progress_summary: Some("Old progress recorded.".into()),
+                },
+                preconditions: identity(&engine),
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         "replace",
     );
     let actual = serde_json::to_value(engine.graph().trace().session_id()).unwrap();
@@ -157,23 +160,29 @@ fn ineligible_completed_start_rejects_without_retaining_a_failure() {
     let mut engine = Engine::new(STATE_PROCEDURE);
     engine.success(engine.skip(None), "work");
     engine.success(engine.skip(None), "finish");
-    let command = DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-        start: SessionStartV1 {
-            source: SessionStartSourceV1::Procedure {
-                procedure: "source.yaml".into(),
-            },
-            expected_procedure_digest: Some(
-                prepare_workspace_procedure_source_v2("source.yaml", STATE_PROCEDURE.as_bytes())
+    let command = DirectCommandV1::Start {
+        command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+            start: SessionStartV1 {
+                source: SessionStartSourceV1::Procedure {
+                    procedure: "source.yaml".into(),
+                },
+                expected_procedure_digest: Some(
+                    prepare_workspace_procedure_source_v2(
+                        "source.yaml",
+                        STATE_PROCEDURE.as_bytes(),
+                    )
                     .unwrap()
                     .digest()
                     .clone(),
-            ),
-            task_title: "Rejected undisposed successor".into(),
-            dry_run: false,
-        },
-        mode: SessionDeletionModeV1::Eligible,
-        preconditions: identity(&engine),
-    }));
+                ),
+                task_title: "Rejected undisposed successor".into(),
+                dry_run: false,
+            },
+            mode: SessionDeletionModeV1::Eligible,
+            preconditions: identity(&engine),
+        }),
+        context_refs: podway_core::ContextRefListV1::empty(),
+    };
     engine.reject(
         command.clone(),
         "ineligible",
@@ -436,29 +445,32 @@ fn admit003_changed_session_and_procedure_snapshot_discard_the_hint_before_write
     );
     std::fs::write(engine.temporary.path().join("source.yaml"), STATE_PROCEDURE).unwrap();
     engine.success(
-        DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-            start: SessionStartV1 {
-                source: SessionStartSourceV1::Procedure {
-                    procedure: "source.yaml".into(),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                start: SessionStartV1 {
+                    source: SessionStartSourceV1::Procedure {
+                        procedure: "source.yaml".into(),
+                    },
+                    expected_procedure_digest: Some(
+                        prepare_workspace_procedure_source_v2(
+                            "source.yaml",
+                            STATE_PROCEDURE.as_bytes(),
+                        )
+                        .unwrap()
+                        .digest()
+                        .clone(),
+                    ),
+                    task_title: "New session and snapshot".into(),
+                    dry_run: false,
                 },
-                expected_procedure_digest: Some(
-                    prepare_workspace_procedure_source_v2(
-                        "source.yaml",
-                        STATE_PROCEDURE.as_bytes(),
-                    )
-                    .unwrap()
-                    .digest()
-                    .clone(),
-                ),
-                task_title: "New session and snapshot".into(),
-                dry_run: false,
-            },
-            mode: SessionDeletionModeV1::Delete {
-                confirmed: true,
-                progress_summary: Some("Replace the prior task.".into()),
-            },
-            preconditions: identity(&engine),
-        })),
+                mode: SessionDeletionModeV1::Delete {
+                    confirmed: true,
+                    progress_summary: Some("Replace the prior task.".into()),
+                },
+                preconditions: identity(&engine),
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         "admit003-new-session",
     );
     let successor = engine.graph();

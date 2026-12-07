@@ -55,22 +55,25 @@ impl Engine {
             ),
         };
         engine.success(
-            DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Procedure {
-                        procedure: "source.yaml".into(),
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Procedure {
+                            procedure: "source.yaml".into(),
+                        },
+                        expected_procedure_digest: Some(
+                            prepare_workspace_procedure_source_v2("source.yaml", source.as_bytes())
+                                .unwrap()
+                                .digest()
+                                .clone(),
+                        ),
+                        task_title: "Retained runtime port".into(),
+                        dry_run: false,
                     },
-                    expected_procedure_digest: Some(
-                        prepare_workspace_procedure_source_v2("source.yaml", source.as_bytes())
-                            .unwrap()
-                            .digest()
-                            .clone(),
-                    ),
-                    task_title: "Retained runtime port".into(),
-                    dry_run: false,
-                },
-                preconditions: None,
-            })),
+                    preconditions: None,
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             "start",
         );
         let graph = engine.graph();

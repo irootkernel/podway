@@ -306,17 +306,20 @@ impl Guide010Engine {
     ) {
         let admitted = prepare_workspace_procedure_source_v2(path, source).unwrap();
         self.success(
-            DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Procedure {
-                        procedure: path.into(),
+            DirectCommandV1::Start {
+                command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Procedure {
+                            procedure: path.into(),
+                        },
+                        expected_procedure_digest: Some(admitted.digest().clone()),
+                        task_title: "Guide010 generation-2 details".into(),
+                        dry_run: false,
                     },
-                    expected_procedure_digest: Some(admitted.digest().clone()),
-                    task_title: "Guide010 generation-2 details".into(),
-                    dry_run: false,
-                },
-                preconditions: None,
-            })),
+                    preconditions: None,
+                }),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             key,
             adjust,
         );

@@ -179,32 +179,36 @@ fn grow_l(engine: &Engine, source: &str) -> (u64, u64, usize) {
     );
     let prior = engine.graph();
     engine.success(
-        DirectCommandV1::Start(DirectStartCommandV1::Replace(SessionStartReplaceV1 {
-            start: SessionStartV1 {
-                source: SessionStartSourceV1::Procedure {
-                    procedure: "source.yaml".into(),
+        DirectCommandV1::Start {
+            command: DirectStartCommandV1::Replace(SessionStartReplaceV1 {
+                start: SessionStartV1 {
+                    source: SessionStartSourceV1::Procedure {
+                        procedure: "source.yaml".into(),
+                    },
+                    expected_procedure_digest: Some(
+                        prepare_workspace_procedure_source_v2("source.yaml", source.as_bytes())
+                            .unwrap()
+                            .digest()
+                            .clone(),
+                    ),
+                    task_title: "Actual Engine G1/G2 fresh L session".into(),
+                    dry_run: false,
                 },
-                expected_procedure_digest: Some(
-                    prepare_workspace_procedure_source_v2("source.yaml", source.as_bytes())
-                        .unwrap()
-                        .digest()
-                        .clone(),
-                ),
-                task_title: "Actual Engine G1/G2 fresh L session".into(),
-                dry_run: false,
-            },
-            mode: SessionDeletionModeV1::DisposeAndArchive {
-                disposition: TerminalDispositionInputV1::NotRequired {
-                    reason: "The completed growth fixture is retained for Engine qualification."
-                        .into(),
+                mode: SessionDeletionModeV1::DisposeAndArchive {
+                    disposition: TerminalDispositionInputV1::NotRequired {
+                        reason:
+                            "The completed growth fixture is retained for Engine qualification."
+                                .into(),
+                    },
+                    actor: None,
                 },
-                actor: None,
-            },
-            preconditions: SessionIdentityPreconditionsWireV1 {
-                expected_session_id: prior.trace().session_id().clone(),
-                expected_session_revision: prior.trace().revision(),
-            },
-        })),
+                preconditions: SessionIdentityPreconditionsWireV1 {
+                    expected_session_id: prior.trace().session_id().clone(),
+                    expected_session_revision: prior.trace().revision(),
+                },
+            }),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         "scale-start",
     );
     let prepared = engine.graph();

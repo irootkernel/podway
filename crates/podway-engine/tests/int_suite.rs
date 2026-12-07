@@ -116,3 +116,6 @@ mod int_trace002_history;
 #[cfg(feature = "test-support")]
 #[path = "int_trace003_history.rs"]
 mod int_trace003_history;
+
+#[path = "int_xrefs004_start_refs.rs"]
+mod int_xrefs004_start_refs;

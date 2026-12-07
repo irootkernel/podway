@@ -23,7 +23,7 @@ use podway_config::execution_groups::{
     validate_successor_definition,
 };
 use podway_core::{
-    ActorAttributionV2, DomainError, ReasonV2, SessionLifecycle, Sha256Digest,
+    ActorAttributionV2, ContextRefListV1, DomainError, ReasonV2, SessionLifecycle, Sha256Digest,
     TerminalDispositionV2, UnixMillis, WorkspaceId,
     execution_groups::{EXECUTION_GROUP_SCHEMA_V1, ExecutionSessionV3},
 };
@@ -246,6 +246,7 @@ pub(crate) fn start_native_successor_with_response<R: GitResolverContractV1>(
                     prior_row.as_ref().zip(policy),
                     &state,
                     &sources,
+                    &request.context_refs,
                 )?;
                 let mut body = prepared_body(
                     &source,
@@ -304,6 +305,7 @@ fn install_prepared(
     prior: Option<(&(ExecutionSessionV3, CandidateSources), Policy)>,
     state: &ExecutionSessionV3,
     sources: &CandidateSources,
+    context_refs: &ContextRefListV1,
 ) -> Result<(), DirectExecutionErrorV1> {
     let title = &command.input().task_title;
     if let Some(((prior, retained_sources), policy)) = prior {
@@ -378,13 +380,19 @@ fn install_prepared(
                 )
                 .map_err(DirectExecutionErrorV1::Domain)?;
                 return transaction
-                    .archive_superseded_and_create_successor(&disposition, title, state, sources)
+                    .archive_superseded_and_create_successor_with_context_refs(
+                        &disposition,
+                        title,
+                        state,
+                        sources,
+                        context_refs,
+                    )
                     .map_err(candidate_error);
             }
         }
     }
     transaction
-        .create_successor_state(title, state, sources)
+        .create_successor_state_with_context_refs(title, state, sources, context_refs)
         .map_err(candidate_error)
 }
 

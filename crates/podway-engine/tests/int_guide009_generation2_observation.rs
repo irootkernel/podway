@@ -418,19 +418,22 @@ impl Guide009Engine {
     fn start(&self, key: &str) {
         let admitted = prepare_workspace_procedure_source_v2("work.json", WORK).unwrap();
         self.success(
-            DirectCommandV1::Start(podway_engine::direct_start::DirectStartCommandV1::Start(
-                SessionStartCommandV1 {
-                    start: SessionStartV1 {
-                        source: SessionStartSourceV1::Procedure {
-                            procedure: "work.json".into(),
+            DirectCommandV1::Start {
+                command: podway_engine::direct_start::DirectStartCommandV1::Start(
+                    SessionStartCommandV1 {
+                        start: SessionStartV1 {
+                            source: SessionStartSourceV1::Procedure {
+                                procedure: "work.json".into(),
+                            },
+                            expected_procedure_digest: Some(admitted.digest().clone()),
+                            task_title: "Guide009 terminal matrix".into(),
+                            dry_run: false,
                         },
-                        expected_procedure_digest: Some(admitted.digest().clone()),
-                        task_title: "Guide009 terminal matrix".into(),
-                        dry_run: false,
+                        preconditions: None,
                     },
-                    preconditions: None,
-                },
-            )),
+                ),
+                context_refs: podway_core::ContextRefListV1::empty(),
+            },
             key,
         );
     }
@@ -856,8 +859,8 @@ fn agent005_all_six_selected_routes_return_coherent_v6_observation_and_support_r
         prepare_workspace_procedure_source_v2("agent005.yaml", AGENT005_PROCEDURE).unwrap();
 
     // 1. Plain session.start with Generation1 request still embeds v6 observation.
-    let start_cmd = DirectCommandV1::Start(
-        podway_engine::direct_start::DirectStartCommandV1::Start(SessionStartCommandV1 {
+    let start_cmd = DirectCommandV1::Start {
+        command: podway_engine::direct_start::DirectStartCommandV1::Start(SessionStartCommandV1 {
             start: SessionStartV1 {
                 source: SessionStartSourceV1::Procedure {
                     procedure: "agent005.yaml".into(),
@@ -868,7 +871,8 @@ fn agent005_all_six_selected_routes_return_coherent_v6_observation_and_support_r
             },
             preconditions: None,
         }),
-    );
+        context_refs: podway_core::ContextRefListV1::empty(),
+    };
     let start_out = harness.commit_with_observation(
         start_cmd.clone(),
         "agent005-start-1",
@@ -1111,8 +1115,8 @@ fn agent005_all_six_selected_routes_return_coherent_v6_observation_and_support_r
     assert!(matches!(disp_resp, DirectResponseV1::Success(_)));
 
     // 8. Disposed-terminal plain session.start with --with-observation.
-    let disposed_start_cmd = DirectCommandV1::Start(
-        podway_engine::direct_start::DirectStartCommandV1::Start(SessionStartCommandV1 {
+    let disposed_start_cmd = DirectCommandV1::Start {
+        command: podway_engine::direct_start::DirectStartCommandV1::Start(SessionStartCommandV1 {
             start: SessionStartV1 {
                 source: SessionStartSourceV1::Procedure {
                     procedure: "agent005.yaml".into(),
@@ -1126,7 +1130,8 @@ fn agent005_all_six_selected_routes_return_coherent_v6_observation_and_support_r
                 expected_session_revision: Revision::new(6),
             }),
         }),
-    );
+        context_refs: podway_core::ContextRefListV1::empty(),
+    };
     let disposed_start_out = harness.commit_with_observation(
         disposed_start_cmd.clone(),
         "agent005-start-disposed",
@@ -1199,8 +1204,8 @@ fn agent005_bidirectional_idempotency_key_conflict_and_unsupported_route_refusal
 
     let admitted =
         prepare_workspace_procedure_source_v2("agent005.yaml", AGENT005_PROCEDURE).unwrap();
-    let start_cmd = DirectCommandV1::Start(
-        podway_engine::direct_start::DirectStartCommandV1::Start(SessionStartCommandV1 {
+    let start_cmd = DirectCommandV1::Start {
+        command: podway_engine::direct_start::DirectStartCommandV1::Start(SessionStartCommandV1 {
             start: SessionStartV1 {
                 source: SessionStartSourceV1::Procedure {
                     procedure: "agent005.yaml".into(),
@@ -1211,7 +1216,8 @@ fn agent005_bidirectional_idempotency_key_conflict_and_unsupported_route_refusal
             },
             preconditions: None,
         }),
-    );
+        context_refs: podway_core::ContextRefListV1::empty(),
+    };
 
     let mut last_harness = None;
     for (initial_mode, conflict_mode, dir_label) in
@@ -1583,19 +1589,22 @@ fn agent005_bidirectional_idempotency_key_conflict_and_unsupported_route_refusal
 
     let seq_before_unsupported = harness_true_to_false.sequence();
     for unsupported in [
-        DirectCommandV1::Start(podway_engine::direct_start::DirectStartCommandV1::Start(
-            SessionStartCommandV1 {
-                start: SessionStartV1 {
-                    source: SessionStartSourceV1::Procedure {
-                        procedure: "agent005.yaml".into(),
+        DirectCommandV1::Start {
+            command: podway_engine::direct_start::DirectStartCommandV1::Start(
+                SessionStartCommandV1 {
+                    start: SessionStartV1 {
+                        source: SessionStartSourceV1::Procedure {
+                            procedure: "agent005.yaml".into(),
+                        },
+                        expected_procedure_digest: None,
+                        task_title: "Dry run".into(),
+                        dry_run: true,
                     },
-                    expected_procedure_digest: None,
-                    task_title: "Dry run".into(),
-                    dry_run: true,
+                    preconditions: None,
                 },
-                preconditions: None,
-            },
-        )),
+            ),
+            context_refs: podway_core::ContextRefListV1::empty(),
+        },
         DirectCommandV1::Cursor(DirectCursorCommandV1::Skip(SessionSkipV1 {
             reason: Some("Unsupported".into()),
             preconditions: SessionMutationPreconditionsWireV1 {

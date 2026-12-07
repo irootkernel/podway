@@ -2459,6 +2459,25 @@ mod tests {
             Some(ParseFailureCommandContext::new("session.start", true))
         );
         assert_eq!(
+            context(&["podway", "reset", "--timeout", "bogus"]),
+            Some(ParseFailureCommandContext::new("session.reset", true))
+        );
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let non_utf8_args = vec![
+                OsString::from("podway"),
+                OsString::from("start"),
+                OsString::from("--preset"),
+                OsString::from("small-change-v3"),
+                OsString::from("--context-ref"),
+                OsString::from_vec(b"aq:gul:task:\xff\xfe".to_vec()),
+            ];
+            assert_eq!(
+                parse_failure_command_context(&non_utf8_args),
+                Some(ParseFailureCommandContext::new("session.start", true))
+            );
+        }
+        assert_eq!(
             context(&[
                 "podway",
                 "start",

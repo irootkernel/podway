@@ -414,17 +414,20 @@ fn successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recove
             &resolver,
             successor_command_request(
                 &input,
-                DirectCommandV1::Start(DirectStartCommandV1::Start(SessionStartCommandV1 {
-                    start: SessionStartV1 {
-                        source: SessionStartSourceV1::Preset {
-                            preset: "small-change-v3".into(),
+                DirectCommandV1::Start {
+                    command: DirectStartCommandV1::Start(SessionStartCommandV1 {
+                        start: SessionStartV1 {
+                            source: SessionStartSourceV1::Preset {
+                                preset: "small-change-v3".into(),
+                            },
+                            expected_procedure_digest: None,
+                            task_title: "Native successor Engine crash boundary".into(),
+                            dry_run: false,
                         },
-                        expected_procedure_digest: None,
-                        task_title: "Native successor Engine crash boundary".into(),
-                        dry_run: false,
-                    },
-                    preconditions: None,
-                })),
+                        preconditions: None,
+                    }),
+                    context_refs: podway_core::ContextRefListV1::empty(),
+                },
                 Some("successor-crash-start"),
                 ORIGINAL_RESPONSE,
             ),

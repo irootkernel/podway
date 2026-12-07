@@ -130,6 +130,7 @@ impl Fixture {
             .current_dir(&self.0)
             .env_remove("HOME")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("AQUARIUM_CONTEXT")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -265,7 +266,8 @@ impl Fixture {
             .args(arguments)
             .current_dir(&self.0)
             .env_remove("HOME")
-            .env_remove("XDG_CONFIG_HOME");
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("AQUARIUM_CONTEXT");
         for (key, value) in envs {
             command.env(key, value);
         }
@@ -304,6 +306,7 @@ impl Fixture {
             .current_dir(&self.0)
             .env_remove("HOME")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("AQUARIUM_CONTEXT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -534,6 +537,7 @@ impl Fixture {
             .current_dir(&self.0)
             .env_remove("HOME")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("AQUARIUM_CONTEXT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -639,6 +643,7 @@ impl Fixture {
             .current_dir(&self.0)
             .env_remove("HOME")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("AQUARIUM_CONTEXT")
             .env(
                 "PODWAY_TEST_DIRECT_MAINTENANCE_TOKEN",
                 "podway-direct-maintenance-test-v1",

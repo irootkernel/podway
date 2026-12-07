@@ -2073,3 +2073,33 @@ shared-memory creation.
   `xrefs003_cli_runtime_reset_and_workspace_remove_destroy_context_refs` proving
   real CLI `reset --all --yes` and `workspace remove --force --yes` destroy
   recorded current and archived `successor_session_context_refs` rows.
+
+## Start correlation ref recording checks (`XREFS-004`)
+
+- Engine `int_xrefs004_start_refs` (registered in `podway-engine::int_suite`)
+  verifies that `DirectStartRequestV1.context_refs` stays outside
+  `DirectStartCommandV1`, `canonical_direct_start_digest_with_observation_v1`,
+  and stored `mutation_outcomes.request_digest`; proves exact replay of
+  `session.start` and `session.start_replace` with different `context_refs`
+  returns byte-identical envelopes without `IDEMPOTENCY_KEY_REUSED` while
+  keeping the first recorded refs; covers new-session-only recording across
+  plain start, disposed-terminal auto-archive, `Supersede`,
+  `DisposeAndArchive`, `Delete` (with predecessor cascade), and dry-run; and
+  audits `operational_journal`, `mutation_outcomes`, `session.observe` (gen 1
+  and gen 2), `session.next`, `session.status`, `delegation.package`, and error
+  `recovery` recipes for zero canary ref leakage.
+- CLI `e2e_xrefs004_start_refs` (registered in `podway-cli::e2e_suite`) verifies
+  start-only admission (non-start routes reject `--context-ref` exit-2
+  `REQUEST_INVALID` without echoing raw values), pre-workspace fail-closed
+  explicit validation in non-Git and uninitialized worktrees without reading
+  `AQUARIUM_CONTEXT`, plain, fenced, and policy `--dry-run` explicit validation
+  with zero ambient reads or stderr, explicit-then-ambient merge order, dedup,
+  16-slot overflow, unknown top-level keys, single fixed ref-free `stderr`
+  diagnostics across human, `--json`, and `--quiet` modes (including non-UTF-8,
+  oversize ambient bytes, and best-effort survival when `stderr` is a closed
+  pipe), bidirectional exact replay invariance (`ADR-0046` R5-09), recording
+  across session-creating CLI `start` branches including real-PTY interactive
+  preserve replacement (with single-line bad-ambient diagnostic) and interactive
+  dispose-and-archive replacement (`R5-10`) plus real-PTY interactive
+  continuation (which emits one diagnostic and records nothing), and
+  help/shell-completion coverage on `start` only.

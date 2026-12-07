@@ -1459,6 +1459,7 @@ fn removal_force_and_original_workspace_fence_are_required_for_exact_marker_retr
                 },
                 preconditions: None,
             }),
+            context_refs: podway_core::ContextRefListV1::empty(),
         },
         &Clock,
         &NativeDirectIdSourceV1,
