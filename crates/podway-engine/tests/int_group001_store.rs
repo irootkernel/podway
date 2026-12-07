@@ -14,7 +14,8 @@ use podway_core::{
 use podway_core::{GoalOutcome, OptionId, ReasonV2};
 use podway_store::ValidatedWorkspaceRootV1;
 use podway_store::direct_store::{
-    DirectStoreClassificationV1, DirectWorkspaceLayoutV1, classify_direct_store_v1,
+    DIRECT_SCHEMA_GENERATION_V1, DirectStoreClassificationV1, DirectWorkspaceLayoutV1,
+    classify_direct_store_v1,
 };
 use podway_store::successor_store::*;
 use rusqlite::{Connection, params};
@@ -644,7 +645,9 @@ fn production_v2_store_classifies_candidate_generation_without_opening_it() {
     let before = std::fs::read(&path).unwrap();
     assert_eq!(
         classify_direct_store_v1(&layout).unwrap(),
-        DirectStoreClassificationV1::Newer { generation: 16 }
+        DirectStoreClassificationV1::Newer {
+            generation: DIRECT_SCHEMA_GENERATION_V1,
+        }
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(!layout.shm().exists());

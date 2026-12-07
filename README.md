@@ -25,10 +25,10 @@ procedures for common work:
 | `small-change-v3` | Short inspect, implement, verify, review, and closeout path without goal tracking |
 
 The current source admits Procedure v3 and Execution Group v1 in Store
-generation 16. Each built-in base has a default group proposal. Activation
+generation 17. Each built-in base has a default group proposal. Activation
 pins the current plan to one explicitly selected execution. The CLI emits
-`podway.output/v4` for success and `podway.error/v2` for failures. Released v0.2.17
-workspaces still require their original writer.
+`podway.output/v4` for success and `podway.error/v2` for failures. Released
+v0.2.17–v0.2.19 workspaces still require their original writer.
 
 Podway is not a project manager, CI system, command runner, Git automation layer, artifact store, or multi-user access-control service.
 
@@ -116,7 +116,7 @@ podway version --json --identity
 
 ## Legacy state and cutover
 
-The generation 16 writer declares no predecessor. Generations 1–15 and their
+The generation 17 writer declares no predecessor. Generations 1–16 and their
 legacy maintenance markers are refused before SQLite recovery or SHM creation.
 Settle older sessions using their original writer. A confirmed reset creates a
 fresh workspace and permanently deletes active sessions and retained history.
@@ -164,8 +164,8 @@ For a small project-wide policy, add this template to the project's `AGENTS.md`:
 ```markdown
 ## Podway
 
-- The current source requires Procedure v3 and Store generation 16. Preserve incompatible workspace state and follow its structured recovery guidance; reset or removal requires explicit intent for the exact deletion boundary. Before discard, confirm that no other Podway writer still uses that worktree; retiring one needs its owner's separate authority.
-- When the current workflow authorizes Podway use and `.podway/config.yaml` exists, read `podway --contract-generation 2 observe --json` before task work. For the generation 16 writer, require Output v4 and `podway.observation-result/v8`. After a mutation, use its verified commit-bound observation or read a fresh observation. Generation 1 is the deprecated default and serves `podway.observation-result/v7`.
+- The current source requires Procedure v3 and Store generation 17. Preserve incompatible workspace state and follow its structured recovery guidance; reset or removal requires explicit intent for the exact deletion boundary. Before discard, confirm that no other Podway writer still uses that worktree; retiring one needs its owner's separate authority.
+- When the current workflow authorizes Podway use and `.podway/config.yaml` exists, read `podway --contract-generation 2 observe --json` before task work. For the generation 17 writer, require Output v4 and `podway.observation-result/v8`. After a mutation, use its verified commit-bound observation or read a fresh observation. Generation 1 is the deprecated default and serves `podway.observation-result/v7`.
 - Treat the active Podway graph node and attempt as the current work boundary. Perform the work before recording an item. Side work may run outside Podway, but record only conclusions supported by current evidence on the active attempt.
 - Use JSON fields, stable error codes, explicit preconditions, and idempotency keys for mutations. Never parse human-readable output as an API.
 - You may update items and advance an existing active v3 session when the work supports it. Do not run `podway init`, start or replace a session, cancel or reset state, remove a workspace, or reactivate a completed session through `rework` or `goal revise --reactivate` unless the user explicitly requests it.

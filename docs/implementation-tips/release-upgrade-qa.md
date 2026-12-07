@@ -3,8 +3,10 @@
 Run this independent repository cluster during every full Aquarium release-QA
 pass. Select the branch by the exact writer generations and manifests. The
 `v0.2.12` to `v0.2.13` cutover established the daemon-era refusal boundary.
-The Procedure v3 and Execution Group v1 cutover has a separate direct-to-direct
-boundary from the `v0.2.17` Procedure v2 writer (Store 15) to Store 16.
+The Procedure v3 and Execution Group v1 cutover introduced a direct-to-direct
+boundary from the `v0.2.17` Procedure v2 writer (Store 15) to Store 16, and
+Store generation 17 (ADR-0046) introduces the direct-to-direct boundary from
+`v0.2.18`–`v0.2.19` (Store 16) to Store 17.
 Retain the frozen daemon-era coverage and verify the applicable exact
 previous-release boundary. This hands-on QA is separate from `make dist` and
 its package provenance.
@@ -98,6 +100,43 @@ regression even when a later direct writer is the selected preceding stable
 release. Use the independent [explicit reset](#explicit-reset-and-exact-replay)
 and [fresh lifecycle](#fresh-lifecycle-and-deletion-boundaries) scenarios for
 applicable recovery, using the actual candidate's supported Procedure model.
+
+## Direct-to-direct boundary for Store 17
+
+Store generation 17 under
+[ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md)
+declares no predecessor and performs no migration. Generations 1 through 16
+are refused before SQLite admission, recovery, or shared-memory creation.
+The frozen authentic generation-16 fixture lives at
+[direct-v16](../../tests/fixtures/storage/direct-v16/README.md)
+(`generation-16-populated.sql`, produced by the unchanged generation-16 CLI at
+`f1b159ce27a9b8d2ec5a283c9997dbb51bdae7fe`) and preserves both a completed,
+disposed, archived session and a running current session with retained mutation
+outcomes.
+
+| Executing writer and input | Expected refusal |
+| --- | --- |
+| Store 17 candidate opening an authentic `v0.2.18`–`v0.2.19` Store 16 (or replayed `generation-16-populated.sql`) | Error v2, exit `5`, `LEGACY_RUNTIME_STATE_UNSUPPORTED`, `podway.legacy-runtime-state-unsupported-details/v3`, `store_schema_version: 16`. Human stderr appends the four Store 16 hints below. Byte-identical main/WAL, no `-shm` created. The explicit reset recipe requires separate authorization. |
+| Store 17 candidate opening an authentic `v0.2.17` Store 15 | Error v2, exit `5`, `LEGACY_RUNTIME_STATE_UNSUPPORTED`, `podway.legacy-runtime-state-unsupported-details/v3`, `store_schema_version: 15`. Human stderr appends the four Store 15 hints below. |
+| Verified `v0.2.18`–`v0.2.19` writer opening a successor Store 17 | Error v2, exit `5`, `WORKSPACE_SCHEMA_UNSUPPORTED`, `podway.workspace-schema-unsupported-details/v2`, actual generation `17`, supported generation `16`. Byte-identical main/WAL, no `-shm` created. |
+
+In human `status` against Store 16, expect these hints after the error and its
+recovery reason:
+
+```text
+hint: stored Store generation: 16
+hint: to keep history, finish or abandon the session with its original writer: Podway v0.2.18 through v0.2.19
+hint: with a verified v0.2.19 binary, --contract-generation 2 --json observe may name the writer release; otherwise use retained provenance
+hint: reset --all destroys current and retained history and requires explicit authorization
+```
+
+Run the focused generation-16 refusal, explicit reset, and ref-removal E2E regressions:
+
+```bash
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs003_store_v17::xrefs003_cli_refuses_frozen_generation_16_fixture_byte_identically_without_shm
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs003_store_v17::xrefs003_cli_explicit_reset_replaces_frozen_generation_16_with_working_generation_17
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_xrefs003_store_v17::xrefs003_cli_runtime_reset_and_workspace_remove_destroy_context_refs
+```
 
 ## Direct-to-direct boundary for Store 16
 
@@ -198,7 +237,7 @@ retains the same request and marker-backed recovery boundary. See the
 
 ## Fresh lifecycle and deletion boundaries
 
-For Store 16, start and begin with a supported base such as `small-change-v3`.
+For Store 17, start and begin with a supported base such as `small-change-v3`.
 Record the current anchor's plan items and activate the exact expected default
 or custom group using its current cursor, plan binding, working-copy basis,
 digest and caller key. Use an empty `prior_work` for first activation. Follow

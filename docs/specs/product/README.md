@@ -69,8 +69,8 @@ stores artifact metadata rather than artifact bytes.
 ## Supported boundary
 
 The supported release target is native Apple Silicon macOS. Direct SQLite
-generation 16 is the canonical Store. It declares no predecessor. Generations
-1–15 are refused unchanged
+generation 17 is the canonical Store. It declares no predecessor. Generations
+1–16 are refused unchanged
 with `LEGACY_RUNTIME_STATE_UNSUPPORTED`. Explicitly confirmed reset discards
 their runtime history and creates a fresh workspace without conversion or backup.
 Newer generations are refused even by destructive commands and require a

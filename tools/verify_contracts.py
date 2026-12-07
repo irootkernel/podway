@@ -408,6 +408,12 @@ HISTORICAL_GENERATION_DETAILS = {
         },
         {"$ref": "urn:podway:schema:criterion-citation-invalid-details:v1"},
     ],
+    "LEGACY_RUNTIME_STATE_UNSUPPORTED": [
+        {"$ref": "urn:podway:schema:legacy-runtime-state-unsupported-details:v1"},
+    ],
+    "WORKSPACE_SCHEMA_UNSUPPORTED": [
+        {"$ref": "urn:podway:schema:workspace-schema-unsupported-details:v1"},
+    ],
 }
 
 
@@ -744,12 +750,16 @@ def generation_successor_details(root: Path) -> dict[str, set[str]]:
         for code in GENERATION_DETAILS_VARIABLE_POINTS:
             successors[code].add(generation["selections"][code])
     successors.update({
-        "LEGACY_RUNTIME_STATE_UNSUPPORTED": {"podway.legacy-runtime-state-unsupported-details/v1"},
+        "LEGACY_RUNTIME_STATE_UNSUPPORTED": {
+            "podway.legacy-runtime-state-unsupported-details/v2",
+        },
         "EVIDENCE_NOT_AVAILABLE": {"podway.scoped-evidence-unavailable-details/v1"},
         "OPTION_GUARD_UNSATISFIED": {"podway.scoped-option-guard-unsatisfied-details/v1"},
         "OPTION_NOT_ALLOWED": {"podway.scoped-option-not-allowed-details/v1"},
         "ROUTE_NOT_ALLOWED": {"podway.scoped-group-replan-required-details/v1"},
-        "WORKSPACE_SCHEMA_UNSUPPORTED": {"podway.workspace-schema-unsupported-details/v1"},
+        "WORKSPACE_SCHEMA_UNSUPPORTED": {
+            "podway.workspace-schema-unsupported-details/v2",
+        },
     })
     return successors
 
@@ -1317,11 +1327,11 @@ def validate_direct_contracts(root: Path) -> int:
     if generation_match is None:
         fail("current Store generation is missing or ambiguous")
     generation = int(generation_match[1])
-    unsupported = read_json(root, Path("assets/schemas/workspace-schema-unsupported-details-v2.schema.json"), "newer generation contract")
+    unsupported = read_json(root, Path("assets/schemas/workspace-schema-unsupported-details-v3.schema.json"), "newer generation contract")
     if unsupported["properties"]["supported_store_schema_version"] != {"const": generation} \
             or unsupported["properties"]["store_schema_version"]["minimum"] != generation + 1:
         fail("newer generation contract disagrees with the current Store generation")
-    older = read_json(root, Path("assets/schemas/legacy-runtime-state-unsupported-details-v2.schema.json"), "older generation contract")
+    older = read_json(root, Path("assets/schemas/legacy-runtime-state-unsupported-details-v3.schema.json"), "older generation contract")
     if older["properties"]["store_schema_version"]["maximum"] != generation - 1:
         fail("older generation contract disagrees with the current Store generation")
     retired = read_json(root, Path("assets/specifications/retired-commands-v1.json"), "retired command table")
@@ -1336,7 +1346,7 @@ def validate_direct_contracts(root: Path) -> int:
     if retired != expected:
         fail("retired command table must match the exact active cutover guidance surface")
     answers = read_json(root, CURRENT_ANSWERS_PATH, "direct known answers")
-    unsupported_answer = answers["fixtures"]["podway.workspace-schema-unsupported-details/v2"]
+    unsupported_answer = answers["fixtures"]["podway.workspace-schema-unsupported-details/v3"]
     if unsupported_answer["supported_store_schema_version"] != generation \
             or unsupported_answer["store_schema_version"] <= generation:
         fail("newer generation known answer disagrees with the current Store generation")
@@ -1359,8 +1369,9 @@ def validate_direct_contracts(root: Path) -> int:
             expected_tables = {
                 "workspace_state", "operational_journal", "writer_contract", "mutation_outcomes",
                 "successor_definitions", "successor_sessions", "successor_session_metadata",
-                "successor_terminal_dispositions", "successor_activations", "successor_attempts",
-                "successor_goal_revisions", "successor_delegation_receipts",
+                "successor_session_context_refs", "successor_terminal_dispositions",
+                "successor_activations", "successor_attempts", "successor_goal_revisions",
+                "successor_delegation_receipts",
             }
             if tables != expected_tables or connection.execute("PRAGMA user_version").fetchone() != (generation,):
                 fail("Current Store baseline has an unexpected table inventory or generation")
@@ -1647,7 +1658,7 @@ def run_sentinels(root: Path) -> list[str]:
         answer_path = examples / known_answers.name
         shutil.copy2(known_answers, answer_path)
         validate_direct_contracts(reservation_fixture)
-        unsupported_path = reservation_fixture / "assets/schemas/workspace-schema-unsupported-details-v2.schema.json"
+        unsupported_path = reservation_fixture / "assets/schemas/workspace-schema-unsupported-details-v3.schema.json"
         unsupported = json.loads(unsupported_path.read_text(encoding="utf-8"))
         for field in ["supported_store_schema_version", "store_schema_version"]:
             original = dict(unsupported["properties"][field])
@@ -1657,12 +1668,12 @@ def run_sentinels(root: Path) -> list[str]:
             require_known_failure("current Store versus newer-generation contract drift", lambda: validate_direct_contracts(reservation_fixture))
             unsupported["properties"][field] = original
         unsupported_path.write_text(json.dumps(unsupported) + "\n", encoding="utf-8")
-        older_path = reservation_fixture / "assets/schemas/legacy-runtime-state-unsupported-details-v2.schema.json"
+        older_path = reservation_fixture / "assets/schemas/legacy-runtime-state-unsupported-details-v3.schema.json"
         older = json.loads(older_path.read_text(encoding="utf-8"))
         older["properties"]["store_schema_version"]["maximum"] -= 1
         older_path.write_text(json.dumps(older) + "\n", encoding="utf-8")
         require_known_failure("current Store versus older-generation contract drift", lambda: validate_direct_contracts(reservation_fixture))
-        shutil.copy2(root / "assets/schemas/legacy-runtime-state-unsupported-details-v2.schema.json", older_path)
+        shutil.copy2(root / "assets/schemas/legacy-runtime-state-unsupported-details-v3.schema.json", older_path)
         completed.append("direct_generation_contract_drift")
         answer = json.loads(answer_path.read_text(encoding="utf-8"))
         answer["fixtures"]["podway.command-retired-details/v1"]["replacement"] = None
@@ -1675,10 +1686,10 @@ def run_sentinels(root: Path) -> list[str]:
         retired_path.write_text(json.dumps(retired) + "\n", encoding="utf-8")
         require_known_failure("missing retired flag", lambda: validate_direct_contracts(reservation_fixture))
         shutil.copy2(root / "assets/specifications/retired-commands-v1.json", retired_path)
-        ddl_path = reservation_fixture / "assets/specifications/sqlite-v16.sql"
+        ddl_path = reservation_fixture / "assets/specifications/sqlite-v17.sql"
         ddl_path.write_text(ddl_path.read_text(encoding="utf-8") + "\nCREATE TABLE jobs (job_id TEXT);\n", encoding="utf-8")
         require_known_failure("daemon table in direct baseline", lambda: validate_direct_contracts(reservation_fixture))
-        shutil.copy2(root / "assets/specifications/sqlite-v16.sql", ddl_path)
+        shutil.copy2(root / "assets/specifications/sqlite-v17.sql", ddl_path)
         ddl = ddl_path.read_text(encoding="utf-8")
         ddl_path.write_text(ddl.replace('REFERENCES successor_sessions', 'REFERENCES successor_sessions_missing', 1), encoding="utf-8")
         require_known_failure("missing direct session foreign-key parent", lambda: validate_direct_contracts(reservation_fixture))

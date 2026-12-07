@@ -31,7 +31,7 @@ At task start inspect Git state and the affected authorities. Preserve unrelated
 work. Record the exact baseline for executable comparison, including the real
 current Store generation. The historical V2SDG planning baseline was daemon
 generation 11. Delegation receipts and canonical Git identity arrived in
-generations 12 and 13. The current direct writer uses Store generation 16 and
+generations 12 and 13. The current direct writer uses Store generation 17 and
 declares no compatible predecessor. The
 [SQLite model](../specs/storage/sqlite-model.md) owns current compatibility and
 unchanged legacy refusal. Historical generations serve as rejected test inputs.

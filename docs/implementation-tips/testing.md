@@ -1570,7 +1570,7 @@ gaori --json run --tag rust --tag unit -- cargo test --locked -p podway-engine -
 gaori --json run --tag rust --tag unit -- cargo test --locked -p podway-engine --features test-support --test int_suite int_group004_fences::
 ```
 
-The suites drive the typed Engine issuer against owned generation-16 SQLite
+The suites drive the typed Engine issuer against owned generation-17 SQLite
 fixtures. The activation and return suite checks one success-only commit per operation,
 exact replay after the cursor advances, current plan and retained provenance,
 and unchanged state, sequence and outcomes on failure. Dense admitted
@@ -1629,7 +1629,7 @@ gaori --json run --tag rust --tag unit -- cargo test --locked -p podway-engine -
 ```
 
 The parent starts its current `int_suite` executable with an exact child test
-filter and an explicit fixture request. Each child opens its own generation-16
+filter and an explicit fixture request. Each child opens its own generation-17
 Store connection in an owned, standalone Git fixture. The ordinary child test
 returns immediately without that request. The parent reports the executable
 digest, database generation, writer identity and canonical DDL digest.
@@ -1957,7 +1957,7 @@ admits and projects the attainable 8,184-edge composition below the separate
 ## Execution-group candidate persistence checks
 
 Run `int_group001_store` through the Engine's registered `int_suite`. It uses
-Config-admitted canonical definitions and isolated generation-16 fixture files
+Config-admitted canonical definitions and isolated generation-17 fixture files
 adapted to the [candidate Store layout](../specs/storage/sqlite-model.md#execution-group-candidate-store).
 The checks compare the complete Core state across cold reopen, proceed from the
 restored cursor, and retain completed and abandoned group state through goal
@@ -2047,3 +2047,29 @@ keeps public v2 schema dispatch closed. Existing offline-registry and current-v2
 conformance checks remain part of `make test`. These results do not prove group
 persistence, concurrent activation, process recovery, history paging or product
 CLI availability.
+
+## Store generation 17 and frozen generation-16 checks
+
+Store generation 17 ([ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md))
+adds `successor_session_context_refs` outside every record digest and refuses
+Store generations 1 through 16 before SQLite admission, recovery, or
+shared-memory creation.
+
+- Store `int_xrefs003_store_v17` (registered in `podway-store::int_suite`)
+  verifies the empty predecessor registry, byte-identical no-SHM refusal of the
+  frozen [generation-16 fixture](../../tests/fixtures/storage/direct-v16/README.md)
+  in both checkpointed main-header and WAL-only layouts, newer generation 18
+  refusal, ordered 0/1/16 correlation-ref persistence, digest invariance, SQL
+  constraint and fail-closed corruption handling, survival across archival, and
+  cascade deletion across replacement deletion, session reset, archive purge,
+  runtime reset, and workspace removal.
+- CLI `e2e_xrefs003_store_v17` (registered in `podway-cli::e2e_suite`) runs the
+  real binary against the replayed generation-16 fixture in both layouts for
+  `--json status`, `--contract-generation 2 --json status`, and human `status`,
+  confirming exit 5, `LEGACY_RUNTIME_STATE_UNSUPPORTED`,
+  `podway.legacy-runtime-state-unsupported-details/v3`, `store_schema_version: 16`,
+  generation-16 human hints, unchanged `.podway` bytes, zero `-shm` creation,
+  explicit `reset --all --yes` recovery to a working generation-17 Store, and
+  `xrefs003_cli_runtime_reset_and_workspace_remove_destroy_context_refs` proving
+  real CLI `reset --all --yes` and `workspace remove --force --yes` destroy
+  recorded current and archived `successor_session_context_refs` rows.

@@ -1,8 +1,11 @@
 //! Native execution-group Store persistence and isolated integration fixtures.
 //! Transaction callers own commit and success-only outcome publication.
 
+mod context_refs;
 mod delegation;
 mod lifecycle;
+pub(crate) use context_refs::insert_session_context_refs_v1;
+pub use context_refs::load_session_context_refs_v1;
 pub(crate) use delegation::{read_receipt, record_receipt, verify_receipts};
 mod native;
 mod records;
@@ -47,7 +50,7 @@ const CANDIDATE_DDL: &str = EXECUTION_GROUP_STORE_DDL_V1;
 const CANDIDATE_GENERATION: u32 = EXECUTION_GROUP_STORE_GENERATION_V1;
 #[cfg(feature = "test-support")]
 const CANDIDATE_WRITER: &str = "execution-groups-candidate";
-// Match the canonical v16 row bounds. The activation budget covers 128 ×
+// Match the canonical v17 row bounds. The activation budget covers 128 ×
 // 2,000 rationale scalars at six JSON bytes each, their retained references,
 // and the bounded plan items, closure feedback, and activation metadata.
 const MAX_SESSION_JSON_BYTES: usize = 1_048_576;

@@ -3,21 +3,26 @@
 ## Current generation
 
 The sole production baseline is
-[`sqlite-v16.sql`](../../../assets/specifications/sqlite-v16.sql).
-[ADR-0044](../../architecture-decision-records/0044-versioned-execution-groups.md)
-defines its Procedure v3 and Execution Group v1 model.
+[`sqlite-v17.sql`](../../../assets/specifications/sqlite-v17.sql).
+[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
+extends [ADR-0044](../../architecture-decision-records/0044-versioned-execution-groups.md)'s
+Procedure v3 and Execution Group v1 model with session-scoped correlation ref
+storage.
 [ADR-0038](../../architecture-decision-records/0038-remove-the-daemon.md) still
 defines the direct execution boundary. `DirectStoreV1` owns initialization and
 admission. The DDL is a contract-manifest asset, so its bytes bind writer
 identity.
 
-Generation 16 declares no predecessor. Generations 1 through 15 and their
+Generation 17 declares no predecessor. Generations 1 through 16 and their
 supported legacy markers are rejected before SQLite admission, recovery, or
 shared-memory creation. The refusal keeps the original Store intact.
-Explicitly confirmed reset can create a fresh Store. To settle existing v2 work,
-use its original compatible writer before cutover. The frozen daemon-era
+Explicitly confirmed reset can create a fresh Store. To settle existing work
+in an older Store, use its original compatible writer before cutover. The frozen
+daemon-era
 [rejected-input fixture](../../../tests/fixtures/storage/daemon-era-v2dfc/generation-1-to-13-ddl.json)
-remains historical negative evidence.
+and the frozen
+[generation-16 fixture](../../../tests/fixtures/storage/direct-v16/generation-16-populated.sql)
+remain historical negative evidence.
 
 ## Relational state
 
@@ -26,6 +31,10 @@ The baseline persists these scoped execution records.
 - Immutable base and group definitions keyed by canonical digest.
 - One current session and any retained terminal sessions with exact titles,
   lifecycle revisions, archive metadata and revision-bound dispositions.
+- Zero to 16 ordered, immutable session-scoped correlation refs in
+  `successor_session_context_refs` (`ordinal` `1..=16`, UTF-8/ASCII length
+  `8..=256`, unique per session) stored outside every record digest, surviving
+  session archival and cascading away when their owning session row is deleted.
 - Ordered immutable activations, design bindings, selection outcomes, closure
   feedback, prior-work dispositions and scoped node attempts.
 - Item slot revisions and values, blockers, decisions, criterion assessments,
@@ -46,7 +55,7 @@ one transaction. Replanning retains the closed execution history.
 
 This layout originated as a private fixture and now runs through `DirectStoreV1`.
 The test-support constructor still creates isolated fixtures with their own
-DDL-bound writer identity. Production uses the enrolled generation 16 DDL and
+DDL-bound writer identity. Production uses the enrolled generation 17 DDL and
 manifest identity. Both paths keep the workspace sequence, operational journal,
 and mutation outcomes in the Direct transaction layout. Command outcomes carry
 the exact session scope.
@@ -189,7 +198,7 @@ Continuations bind the query kind, workspace, exact session ID, location,
 revision, admitted content digest, target group execution, definition digest
 and offset.
 
-The generation-16 record encodings are private Store codecs. The successor
+The generation-17 record encodings (carried forward from generation 16) are private Store codecs. The successor
 component schemas describe the separately owned wire contracts. The candidate
 checks retained row ordinals and sizes before decoding record payloads. Its
 2 MiB activation-row limit accounts for the escaped bytes of up to 128
@@ -222,7 +231,7 @@ reduced metadata-only patch gate cannot do so.
 The prior writer's `bug-fix-v2` version `4` reproduction-prompt update changed
 its manifest without changing its Store layout. It refused the preceding
 manifest on ordinary reads, writes and replay, including for sessions with an
-unchanged preset. The same writer binding applies within generation 16. Verify
+unchanged preset. The same writer binding applies within generation 17. Verify
 development candidates in freshly initialized isolated fixtures.
 
 Integration settings do not participate in writer, Procedure snapshot, session
@@ -274,7 +283,7 @@ later downgrade does not grant an older writer destructive authority. The bounde
 scan refuses an unresolved valid stream rather than falling back to an older
 main generation. Marker diagnosis never substitutes for destructive generation
 admission, which independently revalidates the main/WAL file identities.
-Legacy markers, generations 1–15, unsupported newer state, unknown writer,
+Legacy markers, generations 1–16, unsupported newer state, unknown writer,
 schema drift and foreign Git identity refuse ordinary reads and writes without
 modifying legacy bytes or creating SHM.
 Newer committed generations take precedence over legacy/maintenance markers and

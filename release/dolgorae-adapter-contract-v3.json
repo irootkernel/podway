@@ -722,7 +722,7 @@
         "code": "LEGACY_RUNTIME_STATE_UNSUPPORTED",
         "exit_code": 5,
         "retryable": false,
-        "details_schema": "podway.legacy-runtime-state-unsupported-details/v2",
+        "details_schema": "podway.legacy-runtime-state-unsupported-details/v3",
         "summary": "Older workspace state requires an explicitly confirmed reset before initializing a current Store."
       },
       {
@@ -1040,7 +1040,7 @@
       },
       {
         "code": "WORKSPACE_SCHEMA_UNSUPPORTED",
-        "details_schema": "podway.workspace-schema-unsupported-details/v2",
+        "details_schema": "podway.workspace-schema-unsupported-details/v3",
         "exit_code": 5,
         "retryable": false,
         "summary": "The Store generation is newer than this Podway supports."
@@ -1260,7 +1260,7 @@
       {
         "id": "urn:podway:schema:error:v2",
         "path": "schemas/error-v2.schema.json",
-        "sha256": "sha256:7462c076f804b0dd177f97a6504efd2fd5502546673b48490c5e69422fdb9716"
+        "sha256": "sha256:6d12d1cf10165a8c5aa9b37c15d2de16c35d2acddb14de36d641b66f37a016fd"
       },
       {
         "id": "urn:podway:schema:evidence-read-result:v1",
@@ -1336,6 +1336,11 @@
         "id": "urn:podway:schema:legacy-runtime-state-unsupported-details:v2",
         "path": "schemas/legacy-runtime-state-unsupported-details-v2.schema.json",
         "sha256": "sha256:8ef5921d1c91e18bf83527d591eed4dfe9c2a8d3af70a33c61820f62b12daf14"
+      },
+      {
+        "id": "urn:podway:schema:legacy-runtime-state-unsupported-details:v3",
+        "path": "schemas/legacy-runtime-state-unsupported-details-v3.schema.json",
+        "sha256": "sha256:b45bed6062a77d65f6ba6b5c2cff6ae1b4c511114845b096e24b71c39babd091"
       },
       {
         "id": "urn:podway:schema:mutation-observation-result:v1",
@@ -1833,6 +1838,11 @@
         "sha256": "sha256:56adf7919a43d77f7424dff379af99f224f5b7d65a689a895b9b887727fc91a7"
       },
       {
+        "id": "urn:podway:schema:workspace-schema-unsupported-details:v3",
+        "path": "schemas/workspace-schema-unsupported-details-v3.schema.json",
+        "sha256": "sha256:b5c4ceafd303381d79a61a897a8166a4a2f1fb28865bf1d96b6f5ed9dddd25cc"
+      },
+      {
         "id": "urn:podway:schema:workspace-uuid-mismatch-details:v3",
         "path": "schemas/workspace-uuid-mismatch-details-v3.schema.json",
         "sha256": "sha256:b328e2295743f9b34e2c60cf8c2a2cb3bbae43ee54ea8af5a31e6fc04b5de0e5"
@@ -1865,7 +1875,7 @@
     "output_schema": "podway.output/v4",
     "error_schema": "podway.error/v2",
     "recovery_recipe_schema": "podway.recovery-recipe/v2",
-    "store_schema": "spec/sqlite-v16.sql",
+    "store_schema": "spec/sqlite-v17.sql",
     "retired_command_table": "spec/retired-commands-v1.json",
     "consumer_adoption": "requires-separate-Aquarium-and-Dolgorae-work",
     "version_identity": {
@@ -1878,7 +1888,7 @@
     "authoring_diagnostics": 59,
     "routes": 70,
     "runtime_errors": 108,
-    "schemas": 146
+    "schemas": 148
   },
   "migration_boundary": {
     "adapter_database_access": "forbidden",

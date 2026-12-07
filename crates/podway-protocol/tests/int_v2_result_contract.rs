@@ -3406,6 +3406,7 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.item-record-many-result/v2",
         "podway.legacy-runtime-state-unsupported-details/v1",
         "podway.legacy-runtime-state-unsupported-details/v2",
+        "podway.legacy-runtime-state-unsupported-details/v3",
         "podway.mutation-observation-result/v1",
         "podway.mutation-outcome-unknown-details/v3",
         "podway.next-result/v5",
@@ -3453,6 +3454,7 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.workspace-reset-marker/v1",
         "podway.workspace-schema-unsupported-details/v1",
         "podway.workspace-schema-unsupported-details/v2",
+        "podway.workspace-schema-unsupported-details/v3",
         "podway.workspace-uuid-mismatch-details/v3",
         "podway.writer-predecessor-declaration/v1",
     ]);

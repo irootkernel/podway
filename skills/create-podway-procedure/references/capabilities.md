@@ -84,7 +84,7 @@ pages. Do not inflate evidence merely to demonstrate paging.
 
 Use `podway version --json` and `podway version --json --identity`; the identity
 call must report Output v4, version-result v2 and contract-manifest v2. Confirm
-admission of Procedure v3 and Execution Group v1 and the matching v16 writer.
+admission of Procedure v3 and Execution Group v1 and the matching v17 writer.
 Record version, target,
 build identity, available source commit and manifest digest, plus preview's
 canonical digests for both source documents.

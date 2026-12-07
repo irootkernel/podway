@@ -1250,7 +1250,7 @@ fn v2dfc015_newer_generations_refuse_every_store_admission_without_new_files() {
                     );
                     assert_eq!(
                         error["details"]["schema"],
-                        "podway.workspace-schema-unsupported-details/v2"
+                        "podway.workspace-schema-unsupported-details/v3"
                     );
                     assert_eq!(error["details"]["store_schema_version"], generation);
                     assert_eq!(error["details"]["supported_store_schema_version"], current);

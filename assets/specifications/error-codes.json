@@ -314,7 +314,7 @@
       "code": "LEGACY_RUNTIME_STATE_UNSUPPORTED",
       "exit_code": 5,
       "retryable": false,
-      "details_schema": "podway.legacy-runtime-state-unsupported-details/v2",
+      "details_schema": "podway.legacy-runtime-state-unsupported-details/v3",
       "summary": "Older workspace state requires an explicitly confirmed reset before initializing a current Store."
     },
     {
@@ -632,7 +632,7 @@
     },
     {
       "code": "WORKSPACE_SCHEMA_UNSUPPORTED",
-      "details_schema": "podway.workspace-schema-unsupported-details/v2",
+      "details_schema": "podway.workspace-schema-unsupported-details/v3",
       "exit_code": 5,
       "retryable": false,
       "summary": "The Store generation is newer than this Podway supports."

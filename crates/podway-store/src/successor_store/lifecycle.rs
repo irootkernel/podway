@@ -532,6 +532,9 @@ pub(crate) fn verify_integrity(
     admit: impl Fn(&str) -> Result<super::CandidateDefinition>,
 ) -> Result<Option<(super::ExecutionSessionV3, super::CandidateSources)>> {
     let current = super::load_current_execution(connection, &admit)?;
+    if let Some((ref state, _)) = current {
+        super::load_session_context_refs_v1(connection, &state.fence().session)?;
+    }
     let mut archives = connection.prepare(
         "SELECT session_id FROM successor_sessions WHERE archived = 1 ORDER BY session_id",
     )?;
@@ -540,6 +543,7 @@ pub(crate) fn verify_integrity(
         let id = SessionId::new(bounded_text(row, 0, 36)?)?;
         super::load_archived_execution(connection, &id, &admit)?
             .ok_or_else(|| corrupt("invalid retained archive metadata"))?;
+        super::load_session_context_refs_v1(connection, &id)?;
     }
     Ok(current)
 }

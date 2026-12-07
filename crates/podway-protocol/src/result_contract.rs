@@ -447,6 +447,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
         &["item.record_many"],
     ),
     result_schema_v2(
+        "podway.legacy-runtime-state-unsupported-details/v3",
+        "schemas/legacy-runtime-state-unsupported-details-v3.schema.json",
+        &[],
+    ),
+    result_schema_v2(
         "podway.legacy-runtime-state-unsupported-details/v2",
         "schemas/legacy-runtime-state-unsupported-details-v2.schema.json",
         &[],
@@ -690,6 +695,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
     result_schema_v2(
         "podway.workspace-reset-marker/v1",
         "schemas/workspace-reset-marker-v1.schema.json",
+        &[],
+    ),
+    result_schema_v2(
+        "podway.workspace-schema-unsupported-details/v3",
+        "schemas/workspace-schema-unsupported-details-v3.schema.json",
         &[],
     ),
     result_schema_v2(

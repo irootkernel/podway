@@ -30,3 +30,5 @@ mod e2e_v2dfc007_retirement;
 mod e2e_v2dfc007_runtime_cli;
 #[path = "e2e_v2sdg008_qualification.rs"]
 mod e2e_v2sdg008_qualification;
+#[path = "e2e_xrefs003_store_v17.rs"]
+mod e2e_xrefs003_store_v17;

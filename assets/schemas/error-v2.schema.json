@@ -513,6 +513,9 @@
           "details": {
             "oneOf": [
               {
+                "$ref": "urn:podway:schema:workspace-schema-unsupported-details:v3"
+              },
+              {
                 "$ref": "urn:podway:schema:workspace-schema-unsupported-details:v2"
               },
               {
@@ -2808,6 +2811,9 @@
           },
           "details": {
             "oneOf": [
+              {
+                "$ref": "urn:podway:schema:legacy-runtime-state-unsupported-details:v3"
+              },
               {
                 "$ref": "urn:podway:schema:legacy-runtime-state-unsupported-details:v2"
               },

@@ -85,8 +85,12 @@ success.
 
 ### Execution-group candidate persistence
 
-The [generation 16 Store](sqlite-model.md#execution-group-candidate-store) loads
+The [generation 17 Store](sqlite-model.md#execution-group-candidate-store) loads
 and writes retained execution rows inside a caller-owned SQLite transaction.
+Session correlation refs are inserted immutably in the session-creation
+transaction outside every record digest, survive session archival, and cascade
+with their owning session on replacement deletion, session reset, archive purge,
+runtime reset, and workspace removal.
 Definitions and goal-revision records accept exact duplicates. A conflict in an
 existing immutable identity, retained closure, or revision fails the state write.
 A committed session revision cannot be replaced by a shorter stale trace.

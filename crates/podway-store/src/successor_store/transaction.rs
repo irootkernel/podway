@@ -77,7 +77,7 @@ impl CandidateSessionLocation {
 #[cfg(feature = "test-support")]
 type CommitObserver = dyn Fn(CandidateCommitBoundary, &DirectRecordedOutcomeV1) + Send;
 
-/// Owns only a local, explicitly constructed v16 fixture. Product Direct Store admission is
+/// Owns only a local, explicitly constructed v17 fixture. Product Direct Store admission is
 /// independent. Test callers provide the canonical owning root and exact fixture workspace UUID.
 #[cfg(feature = "test-support")]
 pub struct CandidateExecutionStore {

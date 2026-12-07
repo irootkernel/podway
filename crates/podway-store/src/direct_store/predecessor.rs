@@ -207,9 +207,7 @@ impl DirectStoreV1 {
         predecessor: &DeclaredPredecessor<'_>,
         immutable: bool,
     ) -> DirectStoreResultV1<()> {
-        if predecessor.generation < 14
-            || predecessor.generation > super::LEGACY_DIRECT_SCHEMA_GENERATION_V1
-        {
+        if predecessor.generation < 14 || predecessor.generation > self.layout.schema.generation {
             return Err(DirectStoreErrorV1::SchemaMismatch);
         }
         let generation: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;

@@ -8,10 +8,11 @@ This file records concise shipped outcomes and the planned next stable release.
 
 - Serve `version --json --read-schemas` (`podway.read-profile-result/v1`) declaring active per-generation read schemas, remote eligibility, and static per-code error actions, and serve keyset-paged `archive list --limit` / `--page-token` (`podway.session-archive-list-result/v3`) while keeping flagless `archive list` v2 and `version --json` unchanged.
 - Publish the read-only observer consumer contract and updated `use-podway` runtime skill guidance for external cockpit polling and field-sensitivity boundaries.
+- Introduce Store generation 17 (`assets/specifications/sqlite-v17.sql`) with session-scoped `successor_session_context_refs` storage outside record digests and closed `v3` Store-generation refusal detail schemas (`podway.legacy-runtime-state-unsupported-details/v3`, `podway.workspace-schema-unsupported-details/v3`).
 
 ### Changed
 
-- Enroll the cockpit read-profile schemas and canonical declaration in `contracts/contract-manifest-v2.json`; Stores written under the prior `v0.2.19` manifest continue to fail closed with `WORKSPACE_CONTRACT_MISMATCH`.
+- Enroll the cockpit read-profile assets, Store generation 17 DDL, and `v3` refusal detail schemas in `contracts/contract-manifest-v2.json` without declaring a Store predecessor; Stores written by `v0.2.18`–`v0.2.19` (Store generation 16) fail closed before SQLite admission or SHM creation with `LEGACY_RUNTIME_STATE_UNSUPPORTED` and generation-16 writer guidance.
 
 ### Fixed
 

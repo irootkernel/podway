@@ -29,7 +29,7 @@ A permission query or metadata observation supplies none of those external facts
 
 ## Scoped packages and receipts
 
-In the generation 16 runtime,
+In the generation 17 runtime,
 [the scoped work package](../../../assets/schemas/delegation-work-package-v2.schema.json)
 binds the workspace and exact base or group attempt. A group attempt binds
 both the group execution and the immutable definition digest. Resolve the
@@ -516,7 +516,7 @@ published identifier with another meaning is not permitted.
 
 ## SDG-009: Persistence and isolation
 
-Store v16 retains immutable scoped delegation receipts in
+Store v17 retains immutable scoped delegation receipts in
 `successor_delegation_receipts`, keyed by session and attempt. Store admission
 binds canonical workspace identity and the current writer manifest. The
 [SQLite model](../storage/sqlite-model.md) owns DDL and generation behavior.
@@ -534,10 +534,10 @@ confirmed cascade and marker recovery; no orphan receipt survives deletion.
 Session success outcomes have their separate retained lookup lifetime, including
 after archive purge, as defined by the automation contract.
 
-Store 16 refuses daemon-era generations 1–13, prior direct generations 14–15,
+Store 17 refuses daemon-era generations 1–13, prior direct generations 14–16,
 and daemon-era markers without conversion or deletion. Confirmed reset-all
 is explicit destructive recovery. Only declared direct writer predecessors may
-migrate under exclusive maintenance. Store 16 declares no predecessor. Qualify strict writer refusal,
+migrate under exclusive maintenance. Store 17 declares no predecessor. Qualify strict writer refusal,
 read-only non-mutation, direct transaction/reconstruction, interruption and exact
 marker retry on isolated fixtures. Never weaken manifest or integrity checks to
 keep a partial implementation running.

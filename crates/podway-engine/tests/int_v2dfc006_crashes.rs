@@ -39,7 +39,10 @@ use podway_protocol::{
     ItemMutationPreconditionsWireV1, ItemSetV1, RequestIdV1, Rfc3339MillisV1,
     SessionStartCommandV1, SessionStartSourceV1, SessionStartV1,
 };
-use podway_store::{IdempotencyKeyV1, direct_store::DirectTransactionBoundaryV1};
+use podway_store::{
+    IdempotencyKeyV1,
+    direct_store::{DIRECT_SCHEMA_GENERATION_V1, DirectTransactionBoundaryV1},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -309,7 +312,7 @@ fn successor_item_request(input: &Value, response: &str) -> DirectRequestV1 {
         selected_group: None,
         command: DirectItemCommandV1::Set(ItemSetV1 {
             item_id: ItemId::new("scope-summary").unwrap(),
-            value: "Commit the generation-16 item exactly once.".into(),
+            value: "Commit the generation-17 item exactly once.".into(),
             preconditions: ItemMutationPreconditionsWireV1 {
                 expected_session_id: attempt.session().clone(),
                 expected_attempt_id: attempt.attempt().clone(),
@@ -490,7 +493,10 @@ fn successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recove
         let committed = boundary == 3;
         let retained = store
             .read(deadline(), |snapshot| {
-                assert_eq!(snapshot.binding().schema_version(), 16);
+                assert_eq!(
+                    snapshot.binding().schema_version(),
+                    DIRECT_SCHEMA_GENERATION_V1
+                );
                 assert_eq!(
                     snapshot.committed_sequence()?,
                     sequence + u64::from(committed)

@@ -11,7 +11,7 @@ establish that the check passed for a particular candidate.
 1. Pure graph, goal, item, decision, retry, rework, and delegation domain tests.
 2. Procedure parsing, semantic validation, canonicalization, package digests,
    source containment, and shipped preset identity tests.
-3. Generation-16 Store initialization, reconstruction, identity classification,
+3. Generation-17 Store initialization, reconstruction, identity classification,
    atomic success outcomes, retention, corruption, and legacy refusal tests.
 4. Typed Engine execution, preparation/revalidation races, coherent read
    snapshots, bounded lock contention, maintenance, and crash recovery tests.
@@ -157,10 +157,12 @@ Current Store tests are registered in `podway-store`'s `int_suite`, including
 `int_v2dfc006_execution_boundary`, and `int_v2dfc008_persistence`. They bind
 workspace and Git binding, schema and writer identity, current and archived
 reconstruction, rollback, and success-only outcome lookup. The production
-[generation-16 DDL](../../../assets/specifications/sqlite-v16.sql) is selected
+[generation-17 DDL](../../../assets/specifications/sqlite-v17.sql) is selected
 by native Direct admission. Targeted Store and Engine tests exercise it through
-scoped rows, atomic group transitions and cold replay. The explicit prior-writer
-fixture still uses [generation 15](../../../assets/specifications/sqlite-v15.sql).
+scoped rows, session correlation refs, atomic group transitions and cold replay.
+The explicit prior-writer fixtures still retain
+[generation 16](../../../assets/specifications/sqlite-v16.sql) and
+[generation 15](../../../assets/specifications/sqlite-v15.sql).
 
 Ordinary domain mutations must preserve a single IMMEDIATE transaction containing
 their state, validated original success envelope, outcome identity, sequence,
@@ -257,13 +259,13 @@ The [crash registry](../../../quality/crash-boundaries-v1.json) identifies
 the production basis for each registered locator. Its percentage measures the
 locator inventory, including the historical generation-15 entries.
 
-- `DE01`–`DE04` use the registered generation-16 Direct Engine case
+- `DE01`–`DE04` use the registered generation-17 Direct Engine case
   `successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recovery`
   in `int_v2dfc006_crashes`. One owned child per boundary is killed before
   BEGIN, after BEGIN, after state and before outcome, and after COMMIT and before
   response, respectively. Cold Store and Engine reads verify rollback or one
   retained success and exact original-key lookup and replay.
-- `D03` and `DE06` use the registered native v16 CLI removal case
+- `D03` and `DE06` use the registered native v17 CLI removal case
   `removal_resumes_after_sigkill_through_final_marker_retirement`. It covers
   seven distinct removal windows including the exact after-first-marker window.
   `reset_all_resumes_after_sigkill_at_real_durable_boundaries` separately tests
@@ -336,7 +338,7 @@ the archive purge boundary.
 
 The separate [writer cutover qualification](../../implementation-tips/testing.md#execution-group-writer-cutover-qualification)
 records ADOPT-004 measurements of the released original Store and both directions
-of incompatible-writer refusal. Run the applicable [release upgrade QA scenario](../../implementation-tips/release-upgrade-qa.md#direct-to-direct-boundary-for-store-16)
+of incompatible-writer refusal. Run the applicable [release upgrade QA scenario](../../implementation-tips/release-upgrade-qa.md#direct-to-direct-boundary-for-store-17)
 for an intended stable release.
 
 The release-hook case

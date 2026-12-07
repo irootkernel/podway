@@ -642,7 +642,7 @@ impl DirectStoreV1 {
                 return Err(DirectStoreErrorV1::Unreadable);
             }
             let staged_current = if binding.schema_version() == super::EXECUTION_GROUP_STORE_GENERATION_V1 {
-                // The Engine supplies the admitted Config definition decoder for the v16
+                // The Engine supplies the admitted Config definition decoder for the v17
                 // reconstruction in its callback over this same snapshot.
                 StagedCurrentAdmissionV1::Unadmitted
             } else {
@@ -783,6 +783,14 @@ impl DirectReadSnapshotV1<'_> {
     > {
         super::require_execution_group_schema(&self.binding)?;
         crate::successor_store::session_metadata(self.connection, session)
+    }
+
+    pub fn successor_context_refs(
+        &self,
+        session: &SessionId,
+    ) -> Result<podway_core::ContextRefListV1, crate::successor_store::CandidateStoreError> {
+        super::require_execution_group_schema(&self.binding)?;
+        crate::successor_store::load_session_context_refs_v1(self.connection, session)
     }
 
     #[doc(hidden)]

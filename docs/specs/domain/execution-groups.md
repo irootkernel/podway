@@ -17,9 +17,9 @@ Config's dedicated `execution_groups` API admits base and group definitions,
 checks their interfaces, and produces canonical identities and source/graph
 projections. Core's session model applies the pure execution transitions
 specified below. The current CLI, parser and presets use Procedure v3 and
-Execution Group v1 in Store generation 16. Stores bound to the previous
-manifest, including v0.2.17, require their original writer. Tests use isolated
-fixtures to preserve the active development workspace.
+Execution Group v1 in Store generation 17. Stores bound to older generations or
+previous manifests, including v0.2.17 through v0.2.19, require their original
+writer. Tests use isolated fixtures to preserve the active development workspace.
 
 The Direct Engine invokes Core lifecycle, item and delegation mutations inside
 the [success-only transaction](../storage/transactions-concurrency-and-idempotency.md#execution-group-candidate-persistence).

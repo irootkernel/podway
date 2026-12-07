@@ -37,6 +37,10 @@ worktree-targeted paged archive list under
 session correlation ref read. Output v4 and Protocol register this family ahead
 of its CLI delivery under
 [ADR-0046](../../docs/architecture-decision-records/0046-record-session-correlation-refs.md).
+`legacy-runtime-state-unsupported-details-v3.schema.json` and
+`workspace-schema-unsupported-details-v3.schema.json` record the Store
+generation 17 refusal bounds alongside the retained closed `v1` and `v2`
+families.
 
 Delegation documents, receipts, current projections and authoring views retain
 their semantic and byte bounds. `x-podway-max-utf8-bytes` records byte caps that

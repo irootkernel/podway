@@ -282,7 +282,7 @@ and its original recovery authority are unchanged.
 
 ## Legacy state and installed writers
 
-Classification detects Store generations 1–15 and retired `reset.marker`,
+Classification detects Store generations 1–16 and retired `reset.marker`,
 `workspace-removal.marker`, `development-v2.marker` and `.podway/mode-switch.json`
 without writes, migration or SHM creation. It returns
 `LEGACY_RUNTIME_STATE_UNSUPPORTED` and an explicitly authorized reset recipe with

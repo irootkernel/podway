@@ -52,11 +52,16 @@ pub use transaction::{
     DirectRecordedOutcomeV1, DirectTransactionBoundaryV1, DirectTransactionV1,
 };
 
-pub const DIRECT_SCHEMA_GENERATION_V1: u32 = 16;
-pub const DIRECT_STORE_DDL_V1: &str = include_str!("../../../assets/specifications/sqlite-v16.sql");
+pub const DIRECT_SCHEMA_GENERATION_V1: u32 = 17;
+pub const DIRECT_STORE_DDL_V1: &str = include_str!("../../../assets/specifications/sqlite-v17.sql");
 pub(crate) const LEGACY_DIRECT_SCHEMA_GENERATION_V1: u32 = 15;
 #[cfg(any(test, feature = "test-support"))]
 const LEGACY_DIRECT_STORE_DDL: &str = include_str!("../../../assets/specifications/sqlite-v15.sql");
+#[cfg(any(test, feature = "test-support"))]
+pub const LEGACY_EXECUTION_GROUP_STORE_GENERATION_V1: u32 = 16;
+#[cfg(any(test, feature = "test-support"))]
+pub const LEGACY_EXECUTION_GROUP_STORE_DDL_V1: &str =
+    include_str!("../../../assets/specifications/sqlite-v16.sql");
 pub(crate) const EXECUTION_GROUP_STORE_GENERATION_V1: u32 = DIRECT_SCHEMA_GENERATION_V1;
 pub(crate) const EXECUTION_GROUP_STORE_DDL_V1: &str = DIRECT_STORE_DDL_V1;
 pub(crate) const MAX_EXECUTION_GROUP_ATTEMPT_ROW_BYTES_V1: usize = 150_994_944;

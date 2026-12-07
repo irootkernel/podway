@@ -102,61 +102,91 @@ fn daemon_metadata_and_invalid_reconciliation_fail_closed() {
 #[test]
 fn newer_schema_errors_require_closed_compatibility_guidance_without_doctor_recipes() {
     let answers = known_answers();
-    let schema = "podway.workspace-schema-unsupported-details/v1";
-    let valid = answers["fixtures"][schema].clone();
-    let mut error = answers["fixtures"]["podway.error/v2"].clone();
-    error["code"] = json!("WORKSPACE_SCHEMA_UNSUPPORTED");
-    error["exit_code"] = json!(5);
-    error["retryable"] = json!(false);
-    error["details"] = valid.clone();
-    assert!(validate_daemon_free_document_v1("podway.error/v2", &error));
-    let supported = valid["supported_store_schema_version"].as_u64().unwrap();
-    for generation in [supported + 1, u64::from(u32::MAX)] {
-        error["details"]["store_schema_version"] = json!(generation);
-        assert!(validate_daemon_free_document_v1("podway.error/v2", &error));
-    }
-    for (field, value) in [
-        ("store_schema_version", json!(supported)),
-        ("store_schema_version", json!(u64::from(u32::MAX) + 1)),
-        ("supported_store_schema_version", json!(supported + 1)),
-        ("guidance", json!("")),
-        (
-            "recovery",
-            answers["fixtures"]["podway.recovery-recipe/v2"].clone(),
-        ),
+    for schema in [
+        "podway.workspace-schema-unsupported-details/v1",
+        "podway.workspace-schema-unsupported-details/v2",
+        "podway.workspace-schema-unsupported-details/v3",
     ] {
-        let mut invalid = valid.clone();
-        invalid[field] = value;
+        let valid = answers["fixtures"][schema].clone();
+        let mut error = answers["fixtures"]["podway.error/v2"].clone();
+        error["code"] = json!("WORKSPACE_SCHEMA_UNSUPPORTED");
+        error["exit_code"] = json!(5);
+        error["retryable"] = json!(false);
+        error["details"] = valid.clone();
         assert!(
-            !validate_daemon_free_document_v1(schema, &invalid),
-            "{field}"
+            validate_daemon_free_document_v1("podway.error/v2", &error),
+            "{schema}"
         );
-        error["details"] = invalid;
-        assert!(
-            !validate_daemon_free_document_v1("podway.error/v2", &error),
-            "{field}"
-        );
+        let supported = valid["supported_store_schema_version"].as_u64().unwrap();
+        for generation in [supported + 1, u64::from(u32::MAX)] {
+            error["details"]["store_schema_version"] = json!(generation);
+            assert!(
+                validate_daemon_free_document_v1("podway.error/v2", &error),
+                "{schema}/{generation}"
+            );
+        }
+        for (field, value) in [
+            ("store_schema_version", json!(supported)),
+            ("store_schema_version", json!(u64::from(u32::MAX) + 1)),
+            ("supported_store_schema_version", json!(supported + 1)),
+            ("guidance", json!("")),
+            (
+                "recovery",
+                answers["fixtures"]["podway.recovery-recipe/v2"].clone(),
+            ),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(
+                !validate_daemon_free_document_v1(schema, &invalid),
+                "{schema}/{field}"
+            );
+            error["details"] = invalid;
+            assert!(
+                !validate_daemon_free_document_v1("podway.error/v2", &error),
+                "{schema}/{field}"
+            );
+        }
+        error["details"] = answers["fixtures"]["podway.workspace-recovery-details/v2"].clone();
+        assert!(!validate_daemon_free_document_v1("podway.error/v2", &error));
     }
-    error["details"] = answers["fixtures"]["podway.workspace-recovery-details/v2"].clone();
-    assert!(!validate_daemon_free_document_v1("podway.error/v2", &error));
 }
 
 #[test]
 fn older_generation_refusal_does_not_admit_the_current_generation() {
     let answers = known_answers();
-    let current = answers["fixtures"]["podway.workspace-schema-unsupported-details/v1"]
-        ["supported_store_schema_version"]
-        .as_u64()
-        .unwrap();
-    let schema = "podway.legacy-runtime-state-unsupported-details/v1";
-    let mut details = answers["fixtures"][schema].clone();
-    for generation in 1..current {
-        details["store_schema_version"] = json!(generation);
-        assert!(validate_daemon_free_document_v1(schema, &details));
-    }
-    for generation in [0, current, current + 1] {
-        details["store_schema_version"] = json!(generation);
-        assert!(!validate_daemon_free_document_v1(schema, &details));
+    for (newer_schema, legacy_schema) in [
+        (
+            "podway.workspace-schema-unsupported-details/v1",
+            "podway.legacy-runtime-state-unsupported-details/v1",
+        ),
+        (
+            "podway.workspace-schema-unsupported-details/v2",
+            "podway.legacy-runtime-state-unsupported-details/v2",
+        ),
+        (
+            "podway.workspace-schema-unsupported-details/v3",
+            "podway.legacy-runtime-state-unsupported-details/v3",
+        ),
+    ] {
+        let current = answers["fixtures"][newer_schema]["supported_store_schema_version"]
+            .as_u64()
+            .unwrap();
+        let mut details = answers["fixtures"][legacy_schema].clone();
+        for generation in 1..current {
+            details["store_schema_version"] = json!(generation);
+            assert!(
+                validate_daemon_free_document_v1(legacy_schema, &details),
+                "{legacy_schema}/{generation}"
+            );
+        }
+        for generation in [0, current, current + 1] {
+            details["store_schema_version"] = json!(generation);
+            assert!(
+                !validate_daemon_free_document_v1(legacy_schema, &details),
+                "{legacy_schema}/{generation}"
+            );
+        }
     }
 }
 
@@ -183,6 +213,14 @@ fn error_recovery_is_bound_to_the_required_operation() {
         ),
         (
             "podway.legacy-runtime-state-unsupported-details/v1",
+            "recovery-lookup",
+        ),
+        (
+            "podway.legacy-runtime-state-unsupported-details/v3",
+            "recovery-refresh",
+        ),
+        (
+            "podway.legacy-runtime-state-unsupported-details/v3",
             "recovery-lookup",
         ),
     ] {

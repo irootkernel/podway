@@ -117,9 +117,9 @@ and retain the original stdin order for recovery.
 
 ## Older writers
 
-The v16 writer has no declared predecessor. It refuses legacy v1–v15 Stores
+The v17 writer has no declared predecessor. It refuses legacy v1–v16 Stores
 before SQLite recovery or SHM creation. Preserve them byte-for-byte. Continue
-Procedure v2 work with the original writer and its exact release-tagged skill
+older work with the original writer and its exact release-tagged skill
 and contract. Match `actual_contract_manifest_digest` when that mismatch detail
 is available, and require the original binary's `version --json --identity`
 manifest digest to agree. Inspect writer and schema diagnostics through their
@@ -129,12 +129,16 @@ provenance without opening the Store through a speculative binary.
 
 | Classified Store generation | Writer for keeping history |
 | --- | --- |
+| 16 | Finish or abandon the session with the original Podway writer, `v0.2.18` through `v0.2.19`. |
 | 15 | Finish or abandon the session with the original Podway writer, `v0.2.13` through `v0.2.17`. |
 | 1–13 | Use the Podway `v0.2.12`-or-earlier release that created the Store. |
 | Other or unknown | Use the Podway release that created the Store. |
 
-For Store 15, a verified `v0.2.15`–`v0.2.17` binary that supports Store 15 may
-name the original writer release in `WORKSPACE_CONTRACT_MISMATCH` from
+For Store 16, a verified `v0.2.19` binary that supports Store 16 may name the
+original writer release in `WORKSPACE_CONTRACT_MISMATCH` from
+`--contract-generation 2 --json observe`. For Store 15, a verified
+`v0.2.15`–`v0.2.17` binary that supports Store 15 may name the original writer
+release in `WORKSPACE_CONTRACT_MISMATCH` from
 `--contract-generation 2 --json observe`. Use retained provenance when the
 writer release is unknown.
 

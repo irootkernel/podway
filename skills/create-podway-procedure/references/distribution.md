@@ -15,7 +15,7 @@ behavior. Both presentation selectors use the same admitted Procedure and Store.
 
 Existing sessions retain their original source and writer identities. Procedure
 v2 sessions are settled with the original writer and its matching guidance.
-The v16 writer declares no predecessor and refuses legacy Stores.
+The v17 writer declares no predecessor and refuses legacy Stores.
 Do not repoint an existing runtime or replace installed skills or managed files
 from a source-only task. A separate consumer adoption owns distribution changes.
 

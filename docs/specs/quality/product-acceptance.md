@@ -27,9 +27,9 @@ Distribution qualification in `make dist` adds native packaging evidence.
 - State, sequence, journal and the validated success outcome commit atomically.
   Rejections retain no outcome, and exact retained success replays the original
   complete response before the transition callback or clock runs.
-- Direct SQLite generation 16 binds the canonical Git worktree and writer
+- Direct SQLite generation 17 binds the canonical Git worktree and writer
   manifest identity. It contains no runtime mode or durable job state.
-- Generations 1–15 and legacy markers are refused unchanged, with no migration,
+- Generations 1–16 and legacy markers are refused unchanged, with no migration,
   checkpoint or SHM creation. Confirmed reset makes a fresh Store without backup
   or conversion after the separately authorized legacy-writer retirement.
 - Newer Stores refuse even reset and removal. Invalid supported current Stores

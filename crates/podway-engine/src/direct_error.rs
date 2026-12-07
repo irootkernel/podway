@@ -677,7 +677,7 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
             code: "LEGACY_RUNTIME_STATE_UNSUPPORTED",
             details: json!({
             "schema": if context.successor_store {
-                "podway.legacy-runtime-state-unsupported-details/v2"
+                "podway.legacy-runtime-state-unsupported-details/v3"
             } else {
                 "podway.legacy-runtime-state-unsupported-details/v1"
             }, "store_schema_version":generation,
@@ -695,7 +695,7 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                 code: "WORKSPACE_SCHEMA_UNSUPPORTED",
                 details: json!({
                     "schema": if context.successor_store {
-                        "podway.workspace-schema-unsupported-details/v2"
+                        "podway.workspace-schema-unsupported-details/v3"
                     } else {
                         "podway.workspace-schema-unsupported-details/v1"
                     },

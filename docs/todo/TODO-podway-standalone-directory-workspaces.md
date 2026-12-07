@@ -55,11 +55,10 @@ Facts verified in source, contracts and specifications on 2026-12-07 at commit
   and `v3` ([workspace v3 schema](../../assets/schemas/workspace-v3.schema.json),
   `crates/podway-config/src/lib.rs`). None declares a workspace kind; `v3` still
   accepts and ignores the reserved `default_preset` key.
-- The current enrolled Store DDL is generation 16
-  ([`sqlite-v16.sql`](../../assets/specifications/sqlite-v16.sql)).
-  [XREFS](../todo/TODO-podway-session-correlation-refs.md#43-store-generation-17)
-  reserves Store generation 17 for session context refs (planning link; once
-  XREFS-006 retires that dossier, links retarget to its promoted durable owners).
+- The current enrolled Store DDL (updated by [XREFS-003](../roadmap/README.md#xrefs-session-correlation-refs)) is generation 17
+  ([`sqlite-v17.sql`](../../assets/specifications/sqlite-v17.sql)) under
+  [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md)
+  with `successor_session_context_refs`.
   `workspace_state` currently stores non-null `git_common_fingerprint`,
   `git_worktree_fingerprint` and `last_validated_root`.
 - The maintenance marker schemas (`workspace-reset-marker/v1`,
@@ -69,11 +68,11 @@ Facts verified in source, contracts and specifications on 2026-12-07 at commit
   markers (`direct_maintenance.rs`, `direct_workspace.rs`). Current legacy
   marker detection checks retired filenames (`reset.marker`, etc.), not older
   schema versions inside current filenames.
-- Existing error detail schemas pin Store generation bounds:
-  `legacy-runtime-state-unsupported-details-v2.schema.json` caps
-  `store_schema_version` at `maximum: 15`, and
-  `workspace-schema-unsupported-details-v2.schema.json` fixes
-  `supported_store_schema_version: 16` and `store_schema_version >= 17`.
+- Existing error detail schemas (updated by XREFS-003) pin Store generation bounds:
+  `legacy-runtime-state-unsupported-details-v3.schema.json` caps
+  `store_schema_version` at `maximum: 16`, and
+  `workspace-schema-unsupported-details-v3.schema.json` fixes
+  `supported_store_schema_version: 17` and `store_schema_version >= 18`.
   `recovery-recipe-v2.schema.json` closes `workspace.init` `resume_maintenance`
   `argv` to 5 or 6 fixed items without `--workspace-kind`, and `reason` is
   bounded to 256 characters.
@@ -333,7 +332,7 @@ unlisted combination fails closed; restoring a valid `podway.workspace/v4`
   time) remains non-persistent race detection, matching ADR-0036.
 - **Store generation 18**: DIRWS-003 introduces enrolled
   `assets/specifications/sqlite-v18.sql` on top of XREFS-003's generation 17
-  DDL (preserving `session_context_refs` and all generation 16/17 tables) AND
+  DDL (preserving `successor_session_context_refs` and all generation 16/17 tables) AND
   updates `podway-engine`'s existing Git-worktree Store/marker builders in the
   same Task so `make test` remains green at every Task boundary.
   `workspace_state` gains:
@@ -347,14 +346,13 @@ unlisted combination fails closed; restoring a valid `podway.workspace/v4`
 - **No predecessor declaration & error-detail successor schemas**:
   - Generation 18 declares no predecessor. Generations 1 through 17 are refused
     before SQLite admission, recovery or SHM creation (byte-identical refusal).
-  - Because `legacy-runtime-state-unsupported-details-v2` caps legacy versions
-    at 15 and `workspace-schema-unsupported-details-v2` pins supported
-    generation 16, DIRWS-001 enrolls and DIRWS-003 wires successor detail
-    schemas for Store generation 18 (`store_schema_version <= 17` for legacy
-    refusal; `supported_store_schema_version = 18` and
-    `store_schema_version >= 19` for newer-generation refusal, numbered as the
-    next closed versions after whatever version XREFS delivers for generation
-    17).
+  - Because `legacy-runtime-state-unsupported-details-v3` caps legacy versions
+    at 16 and `workspace-schema-unsupported-details-v3` pins supported
+    generation 17 (newer `>= 18`), DIRWS-001 enrolls and DIRWS-003 wires
+    closed `v4` successor detail schemas for Store generation 18
+    (`store_schema_version <= 17` for legacy refusal;
+    `supported_store_schema_version = 18` and `store_schema_version >= 19` for
+    newer-generation refusal).
   - Because generation 17 (XREFS) may not ship as an independent published
     release before DIRWS, DIRWS-003 freezes an authentic **generation-17
     development fixture** (plus an interrupted generation-17 marker fixture)

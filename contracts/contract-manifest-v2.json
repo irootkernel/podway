@@ -48,7 +48,7 @@
     {
       "kind": "catalog",
       "path": "release/dolgorae-adapter-contract-v3.json",
-      "sha256": "sha256:8e0ae43fa9789b11ae7b2bcdc13a1b391aac5f9ced3bf641564fad7f585240d8"
+      "sha256": "sha256:127bb243fcdcdf15eb9b08b5098f9f958b888d2d235ae16e238cc1da2ed21d25"
     },
     {
       "kind": "schema",
@@ -183,7 +183,7 @@
     {
       "kind": "schema",
       "path": "schemas/error-v2.schema.json",
-      "sha256": "sha256:7462c076f804b0dd177f97a6504efd2fd5502546673b48490c5e69422fdb9716"
+      "sha256": "sha256:6d12d1cf10165a8c5aa9b37c15d2de16c35d2acddb14de36d641b66f37a016fd"
     },
     {
       "kind": "schema",
@@ -259,6 +259,11 @@
       "kind": "schema",
       "path": "schemas/legacy-runtime-state-unsupported-details-v2.schema.json",
       "sha256": "sha256:8ef5921d1c91e18bf83527d591eed4dfe9c2a8d3af70a33c61820f62b12daf14"
+    },
+    {
+      "kind": "schema",
+      "path": "schemas/legacy-runtime-state-unsupported-details-v3.schema.json",
+      "sha256": "sha256:b45bed6062a77d65f6ba6b5c2cff6ae1b4c511114845b096e24b71c39babd091"
     },
     {
       "kind": "schema",
@@ -757,6 +762,11 @@
     },
     {
       "kind": "schema",
+      "path": "schemas/workspace-schema-unsupported-details-v3.schema.json",
+      "sha256": "sha256:b5c4ceafd303381d79a61a897a8166a4a2f1fb28865bf1d96b6f5ed9dddd25cc"
+    },
+    {
+      "kind": "schema",
       "path": "schemas/workspace-uuid-mismatch-details-v3.schema.json",
       "sha256": "sha256:b328e2295743f9b34e2c60cf8c2a2cb3bbae43ee54ea8af5a31e6fc04b5de0e5"
     },
@@ -803,7 +813,7 @@
     {
       "kind": "catalog",
       "path": "spec/error-codes.json",
-      "sha256": "sha256:126d61a5ffcafb558a4ffa87d41e25f82c3025cfebade0a9e5437955db072f8f"
+      "sha256": "sha256:8eb4a7ca13f94d92097c425b03e83807457d22e1732ee844aec400949c2ac77b"
     },
     {
       "kind": "catalog",
@@ -817,13 +827,13 @@
     },
     {
       "kind": "store_schema",
-      "path": "spec/sqlite-v16.sql",
-      "sha256": "sha256:002a1355422a47ff09e2d499518f4131d691b57e561d74540dc37be6e6a7a031"
+      "path": "spec/sqlite-v17.sql",
+      "sha256": "sha256:fd35929acb2ff83d075986513cad39df1a272c44e15a82f80f0c1caa614d05a6"
     },
     {
       "kind": "transition_matrix",
       "path": "spec/state-transition-matrix.csv",
-      "sha256": "sha256:a17894a86e078db117ead061c869f08c2ca778893db352e3947d5674de9bcc15"
+      "sha256": "sha256:79f8fcc4bb485ab39020c5f862497731344a84dafc4f7c4b932ed8a936e4e880"
     },
     {
       "kind": "known_answer_fixture",
@@ -928,7 +938,7 @@
     {
       "kind": "known_answer_fixture",
       "path": "tests/fixtures/v2/protocol/current-contracts.json",
-      "sha256": "sha256:d1eaa28d8993784869555ce00e2ff5e61419a90bfb1d0511562bb02a8c49f3fb"
+      "sha256": "sha256:efe535a514b2ada858d950872a7ad79ed8d5d8973c7cf5f99a40e46337617d8c"
     },
     {
       "kind": "known_answer_fixture",
@@ -936,7 +946,7 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:a1909da738a6dc5fce04e441c47c4b074b4ca0117f280db2b6cad64edbd93825",
+  "digest": "sha256:1924e07740c3f563e1a7f7575ad876b93361f835c68eca2825925763fb898a6c",
   "product": "podway",
   "product_version": "0.2.19",
   "schema_version": "podway.contract-manifest/v2"

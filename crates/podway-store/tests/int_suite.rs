@@ -34,3 +34,5 @@ mod int_v2dfc008_persistence;
 mod int_optim001_batch;
 #[path = "int_optim003_draft.rs"]
 mod int_optim003_draft;
+#[path = "int_xrefs003_store_v17.rs"]
+mod int_xrefs003_store_v17;

@@ -1,4 +1,4 @@
-//! Candidate Engine fences, current reads and success recovery on owned v16 fixtures.
+//! Candidate Engine fences, current reads and success recovery on owned v17 fixtures.
 
 use super::int_group001_store::{alter_record, fixture as retained_fixture};
 use super::int_group002_transactions::{

@@ -243,6 +243,22 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
         state: &podway_core::execution_groups::ExecutionSessionV3,
         sources: &crate::successor_store::CandidateSources,
     ) -> Result<(), crate::successor_store::CandidateStoreError> {
+        self.create_successor_state_with_context_refs(
+            title,
+            state,
+            sources,
+            &podway_core::ContextRefListV1::empty(),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn create_successor_state_with_context_refs(
+        &mut self,
+        title: &str,
+        state: &podway_core::execution_groups::ExecutionSessionV3,
+        sources: &crate::successor_store::CandidateSources,
+        context_refs: &podway_core::ContextRefListV1,
+    ) -> Result<(), crate::successor_store::CandidateStoreError> {
         use crate::successor_store;
         use podway_core::SessionLifecycle;
 
@@ -263,9 +279,22 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
         successor_store::require_settled_goal_assessments(state)?;
         successor_store::persist_execution(self.transaction, state, sources)?;
         successor_store::create_session_metadata(self.transaction, &fence.session, title)?;
+        successor_store::insert_session_context_refs_v1(
+            self.transaction,
+            &fence.session,
+            context_refs,
+        )?;
         self.state_written = true;
         self.created_session_scope = Some(fence.session);
         Ok(())
+    }
+
+    pub fn successor_context_refs(
+        &self,
+        session: &SessionId,
+    ) -> Result<podway_core::ContextRefListV1, crate::successor_store::CandidateStoreError> {
+        super::require_execution_group_schema(&self.binding)?;
+        crate::successor_store::load_session_context_refs_v1(self.transaction, session)
     }
 
     #[doc(hidden)]
@@ -442,6 +471,24 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
         successor: &podway_core::execution_groups::ExecutionSessionV3,
         sources: &crate::successor_store::CandidateSources,
     ) -> Result<(), crate::successor_store::CandidateStoreError> {
+        self.archive_superseded_and_create_successor_with_context_refs(
+            disposition,
+            title,
+            successor,
+            sources,
+            &podway_core::ContextRefListV1::empty(),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn archive_superseded_and_create_successor_with_context_refs(
+        &mut self,
+        disposition: &TerminalDispositionV2,
+        title: &str,
+        successor: &podway_core::execution_groups::ExecutionSessionV3,
+        sources: &crate::successor_store::CandidateSources,
+        context_refs: &podway_core::ContextRefListV1,
+    ) -> Result<(), crate::successor_store::CandidateStoreError> {
         super::require_execution_group_schema(&self.binding)?;
         if disposition.kind() != podway_core::TerminalDispositionKindV2::Superseded {
             return Err(DirectStoreErrorV1::InvalidInput {
@@ -461,7 +508,7 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
             disposition.session_id(),
             disposition.terminal_session_revision(),
         )?;
-        self.create_successor_state(title, successor, sources)
+        self.create_successor_state_with_context_refs(title, successor, sources, context_refs)
     }
 
     pub fn delegation_receipts(
@@ -1379,7 +1426,7 @@ mod tests {
         assert!(replay.replayed());
         assert_eq!(first.outcome(), replay.outcome());
         assert!(
-            matches!(older.read::<()>(deadline(), |_| panic!("older writer must not open v16")), Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) if generation == expected_version)
+            matches!(older.read::<()>(deadline(), |_| panic!("older writer must not open v17")), Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) if generation == expected_version)
         );
     }
 

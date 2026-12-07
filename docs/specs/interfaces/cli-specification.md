@@ -20,14 +20,17 @@ For `LEGACY_RUNTIME_STATE_UNSUPPORTED`, human stderr appends these hints after
 the error and recovery reason:
 
 1. The stored Store generation, when known.
-2. The writer to use to keep history. For generation 15, finish or abandon the
-   session with its original Podway writer from v0.2.13 through v0.2.17. For
-   generations 1–13, use the v0.2.12-or-earlier release that created the Store.
-   For other or unknown generations, use the release that created the Store.
-3. For generation 15 only, `--contract-generation 2 --json observe` on a
-   verified v0.2.15–v0.2.17 binary that supports Store 15 may name the original
-   writer release in `WORKSPACE_CONTRACT_MISMATCH`. Use retained provenance
-   when the writer release is unknown.
+2. The writer to use to keep history. For generation 16, finish or abandon the
+   session with its original Podway writer from v0.2.18 through v0.2.19. For
+   generation 15, finish or abandon the session with its original Podway writer
+   from v0.2.13 through v0.2.17. For generations 1–13, use the
+   v0.2.12-or-earlier release that created the Store. For other or unknown
+   generations, use the release that created the Store.
+3. For generations 15 and 16 only, `--contract-generation 2 --json observe` on a
+   verified binary from the corresponding writer series (`v0.2.15–v0.2.17` for
+   Store 15; `v0.2.19` for Store 16) may name the original writer
+   release in `WORKSPACE_CONTRACT_MISMATCH`. Use retained provenance when the
+   writer release is unknown.
 4. A warning that `reset --all` destroys current and retained history and
    requires explicit authorization.
 
@@ -280,7 +283,7 @@ retry, edit a published request or change machine error fields, codes or exits.
 `reset --all --yes --idempotency-key <key>` replaces runtime state with a fresh
 Store while preserving Procedure sources and configuration unrelated to retired
 legacy mode; legacy-mode configuration/markers are intentionally retired.
-`--force` is optional for reset-all. The writer refuses Store generations 1–15
+`--force` is optional for reset-all. The writer refuses Store generations 1–16
 and daemon-era markers without conversion or deletion. Explicit reset-all is
 the supported destructive recovery. A Store newer than this binary supports is
 refused even for reset and removal; use a Podway that supports it. A recipe alone

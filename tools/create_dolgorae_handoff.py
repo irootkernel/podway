@@ -257,7 +257,7 @@ def adapter_contract() -> dict[str, Any]:
             "output_schema": "podway.output/v4",
             "error_schema": "podway.error/v2",
             "recovery_recipe_schema": "podway.recovery-recipe/v2",
-            "store_schema": "spec/sqlite-v16.sql",
+            "store_schema": "spec/sqlite-v17.sql",
             "retired_command_table": "spec/retired-commands-v1.json",
             "consumer_adoption": "requires-separate-Aquarium-and-Dolgorae-work",
             "version_identity": {
