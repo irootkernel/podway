@@ -13,6 +13,10 @@ This file records concise shipped outcomes and the planned next stable release.
 
 - Enroll the cockpit read-profile schemas and canonical declaration in `contracts/contract-manifest-v2.json`; Stores written under the prior `v0.2.19` manifest continue to fail closed with `WORKSPACE_CONTRACT_MISMATCH`.
 
+### Fixed
+
+- Update `serde_json` to `1.0.157` to address `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650`.
+
 ## v0.2.19 - 2026-11-26
 
 ### Changed
