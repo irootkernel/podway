@@ -463,3 +463,111 @@ fn archive_list_summary(summary: &podway_store::successor_store::SuccessorArchiv
         "archived_workspace_revision": summary.archive.workspace_sequence,
     })
 }
+
+pub(crate) fn dispatch_successor_context_read<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: crate::direct_execution::DirectReadRequestV1,
+    clock: &impl ExecutionClockV1,
+) -> std::result::Result<OutputEnvelopeV4, DirectExecutionErrorV1> {
+    use crate::direct_execution::DirectReadCommandV1;
+
+    let DirectReadCommandV1::SessionContext {
+        session_id,
+        archived,
+    } = request.command
+    else {
+        return Err(DirectExecutionErrorV1::InvalidRequest);
+    };
+    if archived && session_id.is_none() {
+        return Err(DirectExecutionErrorV1::InvalidRequest);
+    }
+
+    resolver.resolve_existing_and_read(
+        request.selector,
+        request.expected_workspace_id.as_ref(),
+        request.deadline,
+        |resolved, snapshot| {
+            resolver
+                .revalidate(resolved, snapshot.binding())
+                .map_err(DirectWorkspaceResolutionErrorV1::from)?;
+            let (session, session_location) = if archived {
+                let requested = session_id
+                    .as_ref()
+                    .ok_or(DirectExecutionErrorV1::InvalidRequest)?;
+                if let Some(expected) = request.expected_session_id
+                    && &expected != requested
+                {
+                    return Err(DirectExecutionErrorV1::Domain(
+                        DomainError::SessionIdentityMismatch {
+                            expected,
+                            actual: Some(requested.clone()),
+                        },
+                    ));
+                }
+                let metadata = snapshot.successor_metadata(requested)?;
+                if !metadata.is_some_and(|meta| meta.archived.is_some()) {
+                    return Err(StoreErrorV1::SessionArchiveNotFoundV1 {
+                        session_id: requested.clone(),
+                    }
+                    .into());
+                }
+                (requested.clone(), "archived")
+            } else {
+                let current = snapshot.successor_current_session_id()?;
+                if let Some(expected) = request.expected_session_id
+                    && current.as_ref() != Some(&expected)
+                {
+                    return Err(DirectExecutionErrorV1::Domain(
+                        DomainError::SessionIdentityMismatch {
+                            expected,
+                            actual: current,
+                        },
+                    ));
+                }
+                let session = match session_id {
+                    None => current
+                        .ok_or(crate::v2_read_service::GraphViewErrorV2::MissingGraphSession)?,
+                    Some(requested) => match current {
+                        Some(actual) if actual == requested => actual,
+                        actual => {
+                            return Err(DirectExecutionErrorV1::Domain(
+                                DomainError::SessionIdentityMismatch {
+                                    expected: requested,
+                                    actual,
+                                },
+                            ));
+                        }
+                    },
+                };
+                (session, "current")
+            };
+
+            let refs = snapshot.successor_context_refs(&session)?;
+            let workspace_uuid = snapshot.binding().identity().workspace_uuid();
+            let session_ref = podway_core::ContextRefV1::for_session(&session);
+            let context_refs: Vec<&str> = refs
+                .as_slice()
+                .iter()
+                .map(podway_core::ContextRefV1::as_str)
+                .collect();
+            let sequence = snapshot.committed_sequence()?;
+            let body = json!({
+                "schema": "podway.session-context-result/v1",
+                "workspace": workspace_uuid.as_str(),
+                "session": session.as_str(),
+                "session_location": session_location,
+                "session_ref": session_ref.as_str(),
+                "context_refs": context_refs,
+            });
+            lifecycle_output(
+                request.request_id,
+                "session.context",
+                clock.now(),
+                sequence,
+                resolved,
+                None,
+                body,
+            )
+        },
+    )
+}

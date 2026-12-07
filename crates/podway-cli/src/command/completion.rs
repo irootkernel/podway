@@ -668,6 +668,23 @@ const ROUTES: &[Route] = &[
         dynamic: None,
     },
     Route {
+        words: "context show",
+        flags: &[
+            &JSON,
+            &WORKTREE,
+            &TIMEOUT,
+            &NO_COLOR,
+            &QUIET,
+            &CONTRACT_GENERATION,
+            &IF_WORKSPACE_UUID,
+            &IF_SESSION_ID,
+            &SESSION,
+            &ARCHIVED,
+        ],
+        values: "",
+        dynamic: None,
+    },
+    Route {
         words: "evidence read",
         flags: &[
             &JSON,

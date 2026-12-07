@@ -364,6 +364,7 @@
       "session.status",
       "session.next",
       "session.observe",
+      "session.context",
       "evidence.read",
       "delegation.package",
       "delegation.accept",
@@ -1886,7 +1887,7 @@
   },
   "current_surface_counts": {
     "authoring_diagnostics": 59,
-    "routes": 70,
+    "routes": 71,
     "runtime_errors": 108,
     "schemas": 148
   },

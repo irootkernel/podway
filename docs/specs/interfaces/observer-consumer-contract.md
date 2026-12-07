@@ -41,13 +41,20 @@ provides no mutation, recovery or executor controls.
    pinned contract.
 
 Bind each registered read ID to its exact `(route, command)` pair in
-`read_schemas[]`. Reject duplicate pairs and mismatches with the registered
-`target` kind (`"worktree"` or `"none"`). Admit only the intersection of the
-schemas registered for that read ID and the declared variants for generation 2
-or shared `null`. Remote dispatch also requires `remote: true`, enabled remote
-exposure and authorization for the registered worktree. A missing required read,
-missing or malformed handshake, unsupported schema or pin mismatch marks
-Podway's areas `incompatible`.
+`read_schemas[]` (36 active typed reads, 15 remote-eligible). Reject duplicate
+pairs and mismatches with the registered `target` kind (`"worktree"` or
+`"none"`). Admit only the intersection of the schemas registered for that read
+ID and the declared variants for generation 2 or shared `null`. Remote dispatch
+also requires `remote: true`, enabled remote exposure and authorization for the
+registered worktree. A missing required read, missing or malformed handshake,
+unsupported schema or pin mismatch marks Podway's areas `incompatible`.
+
+Under [ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
+(R5-11), the presence of `(route: "session.context", command: "context show")`
+in `podway version --json --read-schemas` is also the producer capability
+signal for `--context-ref` on `start` and `context show`. Callers check this
+handshake before passing `--context-ref` so older binaries do not reject the
+flag as a usage error.
 
 ## Polling
 
@@ -147,8 +154,9 @@ recipes are host-only guidance and grant no observer action.
 
 ### Remote-eligible results
 
-There are 14 remote-eligible `(route, command)` rows across 11 unique route IDs
-and 14 distinct result schemas. Each result's `schema` is **S**. The seven
+There are 15 remote-eligible `(route, command)` rows across 12 unique route IDs
+and 15 distinct result schemas (within 36 active typed reads in
+`read_schemas[]`). Each result's `schema` is **S**. The seven
 group and history families also share **S** `workspace`, `session`,
 `session_location`, `session_revision`, `truncated` and `total`, and **H**
 `next_page_token`.
@@ -165,6 +173,7 @@ group and history families also share **S** `workspace`, `session`,
 | `session.archive_list` | Flagless `archive list` | `podway.session-archive-list-result/v2` | **S** `count` and `truncated`. `oldest` is a nullable Archive summary and `sessions[]` uses Archive summary. |
 | `session.archive_list` | `archive list --limit` | `podway.session-archive-list-result/v3` | **S** `total` and `truncated`. **H** `next_page_token`. `sessions[]` uses Archive summary. |
 | `session.archive_show` | `archive show` | `podway.successor-session-archive-show-result/v1` | `archive` uses Archive summary, `observation` uses Observation v8 and `disposition` uses Disposition. Optional `attempt_history` has Attempt row `attempts[]`, **S** `trace_length` and **H** `history_before`. |
+| `session.context` | `context show` | `podway.session-context-result/v1` | **S** `workspace`, `session`, `session_location` and `session_ref`. Classify every `context_refs[]` entry outside **S**: native output returns exact stored refs on the host, and observers must withhold handle-bearing foreign refs (for example `aq:haepari:lock-request:<request-id>`) from remote projections (ADR-0046 R5-05). Under this observer contract's fail-closed default, every `context_refs[]` entry stays **H** (host-only on the Mac) unless the consumer's own remote-projection contract explicitly allowlists its `(tool, kind)` as **T** (sanitized display text, never **S**) without exposing host handles; Podway owns no remote-projection allowlist, so unrecognized kinds remain **H**. Agents must not run `context show` because its output enters model context as tool output; never forward recorded `context_refs[]` to a model provider or load them into a model prompt. |
 | `session.observe` | `observe` | `podway.observation-result/v8` (generation 2), `podway.observation-result/v7` (generation 1) | Use the corresponding Observation shape. Gul selects generation 2. |
 | `session.status` | `status` | `podway.observation-result/v7` | Observation v7 in both generations. |
 | `session.status` | `status --compact` | `podway.scoped-compact-status-result/v1` | Reuse Observation's `workspace`, `workspace_sequence`, `lifecycle`, `cursor`, `base`, `items` and `retained_group_count`. **S** `trace_length`. |

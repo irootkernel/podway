@@ -160,6 +160,14 @@
       "capabilities": []
     },
     {
+      "command": "session.context",
+      "availability": "executable",
+      "owner": "podway-engine",
+      "path": ["podway-cli", "podway-engine"],
+      "execution": "direct",
+      "capabilities": []
+    },
+    {
       "command": "evidence.read",
       "availability": "executable",
       "owner": "podway-engine",

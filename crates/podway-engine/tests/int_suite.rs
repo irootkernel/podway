@@ -119,3 +119,5 @@ mod int_trace003_history;
 
 #[path = "int_xrefs004_start_refs.rs"]
 mod int_xrefs004_start_refs;
+#[path = "int_xrefs005_context_read.rs"]
+mod int_xrefs005_context_read;

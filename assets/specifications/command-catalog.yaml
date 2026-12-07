@@ -225,6 +225,19 @@ commands:
   result_schemas:
   - podway.observation-result/v7
   - podway.observation-result/v8
+- name: session.context
+  availability: executable
+  cli:
+  - context
+  - show
+  operation: query
+  workspace_required: true
+  session_mutation: false
+  destructive_confirmation: false
+  preconditions:
+  - session_id_optional
+  result_schemas:
+  - podway.session-context-result/v1
 - name: evidence.read
   availability: executable
   cli:

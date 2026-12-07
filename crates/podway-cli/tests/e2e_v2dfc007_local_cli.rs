@@ -983,6 +983,7 @@ fn help_and_every_completion_target_publish_the_scoped_routes_and_flags() {
     for topic in [
         "session.status",
         "session.observe",
+        "session.context",
         "session.begin",
         "session.terminal_disposition",
         "session.reset",
@@ -1074,6 +1075,7 @@ fn help_and_every_completion_target_publish_the_scoped_routes_and_flags() {
             "if-cursor",
             "group activate",
             "history attempts",
+            "context show",
             "definition-digest",
             "analysis-v3",
             "small-change-v3",

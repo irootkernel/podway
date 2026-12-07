@@ -33,9 +33,9 @@ handshake, and `session-archive-list-result-v3.schema.json` defines the
 worktree-targeted paged archive list under
 [ADR-0045](../../docs/architecture-decision-records/0045-declare-the-cockpit-read-profile.md).
 
-`session-context-result-v1.schema.json` reserves the closed worktree-targeted
-session correlation ref read. Output v4 and Protocol register this family ahead
-of its CLI delivery under
+`session-context-result-v1.schema.json` defines the closed worktree-targeted
+session correlation ref read served by `session.context` (`context show`) in
+both contract generations under
 [ADR-0046](../../docs/architecture-decision-records/0046-record-session-correlation-refs.md).
 `legacy-runtime-state-unsupported-details-v3.schema.json` and
 `workspace-schema-unsupported-details-v3.schema.json` record the Store

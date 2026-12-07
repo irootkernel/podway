@@ -212,6 +212,11 @@ pub(super) enum Command {
     Status(StatusArgs),
     Next(ReadArgs),
     Observe(ReadArgs),
+    /// Read recorded session correlation refs.
+    Context {
+        #[command(subcommand)]
+        command: ContextCommand,
+    },
     /// Read one bounded page of a selected evidence item.
     Evidence {
         #[command(subcommand)]
@@ -524,6 +529,22 @@ pub(super) enum DispositionCommand {
         #[arg(long, value_name = "TEXT")]
         actor: Option<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub(super) enum ContextCommand {
+    /// Read recorded correlation refs for the current or an archived session.
+    Show(ContextShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub(super) struct ContextShowArgs {
+    /// Exact current or archived session to read.
+    #[arg(long, value_name = "UUID")]
+    pub(super) session: Option<String>,
+    /// Select the archived session namespace (requires --session).
+    #[arg(long, action = ArgAction::SetTrue, requires = "session")]
+    pub(super) archived: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -861,6 +882,9 @@ impl Command {
             Self::Status(_) | Self::CompleteDynamic { .. } => Some("session.status"),
             Self::Next(_) => Some("session.next"),
             Self::Observe(_) => Some("session.observe"),
+            Self::Context {
+                command: ContextCommand::Show(_),
+            } => Some("session.context"),
             Self::Evidence { .. } => Some("evidence.read"),
             Self::Delegation {
                 command: DelegationCommand::Package,
@@ -1093,6 +1117,7 @@ impl Command {
                 | Self::Status(_)
                 | Self::Next(_)
                 | Self::Observe(_)
+                | Self::Context { .. }
                 | Self::Evidence { .. }
                 | Self::Delegation { .. }
                 | Self::Outcome { .. }
@@ -1133,6 +1158,7 @@ impl Command {
             | Self::Status(_)
             | Self::Next(_)
             | Self::Observe(_)
+            | Self::Context { .. }
             | Self::Evidence { .. }
             | Self::Delegation {
                 command: DelegationCommand::Package | DelegationCommand::Accept(_),
@@ -1335,6 +1361,7 @@ fn parse_failure_command_context_from_matches(
         "status" => ParseFailureCommandContext::new("session.status", false),
         "next" => ParseFailureCommandContext::new("session.next", false),
         "observe" => ParseFailureCommandContext::new("session.observe", false),
+        "context" => nested_parse_failure_context(matches, &[("show", "session.context")])?,
         "evidence" => ParseFailureCommandContext::new("evidence.read", false),
         "delegation" => {
             let route = nested_parse_failure_context(
@@ -2043,6 +2070,9 @@ Example stdin document:
         "session.observe" => {
             "Usage:\n  podway --json observe [--if-workspace-uuid <uuid>] [--if-session-id <uuid>]\n\nRead the current scoped cursor, active guidance, item revisions and group summary. Generation 1 serves observation-result/v7. Generation 2 serves observation-result/v8 with executable templates. Copy the exact cursor and workspace UUID for a fenced mutation. Retained decisions and former attempts are available through group and history queries. A template carries concurrency fences and placeholders for caller-owned data."
         }
+        "session.context" => {
+            "Usage:\n  podway context show [--session <uuid> [--archived]] [--if-workspace-uuid <uuid>] [--if-session-id <uuid>] [--json]\n\nRead recorded session correlation refs as podway.session-context-result/v1 in both contract generations. Without --session it reads the current session; --archived requires --session. Write-free and never reads AQUARIUM_CONTEXT. Refs are attribution hints only and must not be forwarded to model providers or loaded into model prompts; observers withhold handle-bearing foreign refs from remote projections."
+        }
         "evidence.read" => {
             "Usage:\n  podway evidence read --source <graph-node-id> --item <item-id> [--page-token <token>] [--if-workspace-uuid <uuid>] [--if-session-id <uuid>]\n\nReturns one bounded page of an item selected by a currently resolved, declared evidence reference of the current attempt. It changes no session revision. Text offsets count Unicode scalars, list offsets count entries, and other item types return one terminal page. The page token is opaque and is not an authorization credential.\n\nExample:\n  podway --json evidence read --source implement --item notes"
         }
@@ -2236,6 +2266,7 @@ mod tests {
         (&["status"], "session.status"),
         (&["next"], "session.next"),
         (&["observe"], "session.observe"),
+        (&["context", "show"], "session.context"),
         (&["evidence", "read"], "evidence.read"),
         (&["delegation", "package"], "delegation.package"),
         (&["delegation", "accept"], "delegation.accept"),
@@ -2292,6 +2323,7 @@ mod tests {
         "procedure",
         "preset",
         "workspace",
+        "context",
         "evidence",
         "delegation",
         "goal",

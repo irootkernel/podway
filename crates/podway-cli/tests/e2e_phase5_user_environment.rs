@@ -193,7 +193,13 @@ fn panel003_serves_read_profile() {
         generations["default"]
     );
     let reads = profile["read_schemas"].as_array().unwrap();
-    assert_eq!(reads.len(), 35);
+    assert_eq!(reads.len(), 36);
+    assert_eq!(reads.iter().filter(|row| row["remote"] == true).count(), 15);
+    assert!(reads.iter().any(|row| {
+        row["route"] == "session.context"
+            && row["command"] == "context show"
+            && row["remote"] == true
+    }));
     assert_eq!(profile["read_schemas"], declaration["read_schemas"]);
     assert!(reads.windows(2).all(|rows| {
         let first = (rows[0]["route"].as_str(), rows[0]["command"].as_str());

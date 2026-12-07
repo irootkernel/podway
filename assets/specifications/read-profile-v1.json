@@ -424,6 +424,22 @@
       ]
     },
     {
+      "command": "context show",
+      "route": "session.context",
+      "target": "worktree",
+      "remote": true,
+      "local_effects": [
+        "lock"
+      ],
+      "selector": "contract_generation",
+      "variants": [
+        {
+          "schema": "podway.session-context-result/v1",
+          "selector_value": null
+        }
+      ]
+    },
+    {
       "command": "next",
       "route": "session.next",
       "target": "worktree",

@@ -10,6 +10,7 @@ This file records concise shipped outcomes and the planned next stable release.
 - Publish the read-only observer consumer contract and updated `use-podway` runtime skill guidance for external cockpit polling and field-sensitivity boundaries.
 - Introduce Store generation 17 (`assets/specifications/sqlite-v17.sql`) with session-scoped `successor_session_context_refs` storage outside record digests and closed `v3` Store-generation refusal detail schemas (`podway.legacy-runtime-state-unsupported-details/v3`, `podway.workspace-schema-unsupported-details/v3`).
 - Record session correlation refs on `start` via repeatable `--context-ref <REF>` (fail-closed before workspace access, including on `--dry-run`) and ambient `AQUARIUM_CONTEXT` (fail-open on non-dry-run starts with one fixed, ref-free `stderr` diagnostic line when ignored or entries are dropped), strictly excluded from request identity, digests, journals, templates, recipes, guidance, and delegation packages.
+- Serve write-free `context show [--session <UUID> [--archived]]` (`session.context`, `podway.session-context-result/v1`) across both contract generations, enroll `(route: "session.context", command: "context show")` as remote-eligible in `read-profile-v1.json` (36 active / 15 remote-eligible) as the R5-11 producer capability signal, and document R5-05 remote-projection withholding of handle-bearing foreign refs and the runtime skill's prohibition against loading recorded refs into model prompts.
 
 ### Changed
 

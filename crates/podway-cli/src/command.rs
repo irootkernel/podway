@@ -49,11 +49,11 @@ use uuid::Uuid;
 #[cfg(test)]
 use authoring::procedure_validate_v2_diagnostics;
 use grammar::{
-    ArchiveCommand, Cli, Command, DelegationCommand, DispositionCommand, EvidenceCommand,
-    ExistingSessionPolicy, GoalCommand, GroupCommand, HistoryCommand, HistoryDefinitionArgs,
-    IntegrationCommand, OutcomeCommand, PresetCommand, ProcedureCommand, ReadArgs, StartArgs,
-    StartTerminalDisposition, WorkspaceCommand, help_text, normalize_top_level_help_alias,
-    parse_failure_command_context, syntax_failure_message,
+    ArchiveCommand, Cli, Command, ContextCommand, DelegationCommand, DispositionCommand,
+    EvidenceCommand, ExistingSessionPolicy, GoalCommand, GroupCommand, HistoryCommand,
+    HistoryDefinitionArgs, IntegrationCommand, OutcomeCommand, PresetCommand, ProcedureCommand,
+    ReadArgs, StartArgs, StartTerminalDisposition, WorkspaceCommand, help_text,
+    normalize_top_level_help_alias, parse_failure_command_context, syntax_failure_message,
 };
 #[cfg(test)]
 use grammar::{ParseFailureCommandContext, parse_timeout_millis};
@@ -1018,6 +1018,19 @@ fn validate_command_shape(command: &Command) -> Result<(), LocalFailure> {
         } => {
             SessionId::new(session_id.clone())
                 .map_err(|_| LocalFailure::request_invalid("archive session ID is invalid"))?;
+        }
+        Command::Context {
+            command: ContextCommand::Show(args),
+        } => {
+            if args.archived && args.session.is_none() {
+                return Err(LocalFailure::request_invalid(
+                    "context show --archived requires --session",
+                ));
+            }
+            if let Some(session_id) = &args.session {
+                SessionId::new(session_id.clone())
+                    .map_err(|_| LocalFailure::request_invalid("context session ID is invalid"))?;
+            }
         }
         _ => {}
     }

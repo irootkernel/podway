@@ -807,6 +807,16 @@ pub(super) fn typed_command(
         }),
         Command::Next(_) => read(ReadCommand::Next),
         Command::Observe(_) => read(ReadCommand::Observe),
+        Command::Context {
+            command: ContextCommand::Show(args),
+        } => read(ReadCommand::SessionContext {
+            session_id: args
+                .session
+                .as_ref()
+                .map(|id| SessionId::new(id.clone()).map_err(invalid_v2_value))
+                .transpose()?,
+            archived: args.archived,
+        }),
         Command::Evidence {
             command: EvidenceCommand::Read(args),
         } => {

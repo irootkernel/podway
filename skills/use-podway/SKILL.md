@@ -90,6 +90,14 @@ that binary. Machine callers branch on stable fields and error codes.
 `60m`. It supplies one admission-wait budget across maintenance and SQLite
 boundaries, not an execution timer.
 
+- Before passing `--context-ref <REF>` on `start`, check `podway version --json
+  --read-schemas` for the producer capability signal `(route: "session.context",
+  command: "context show")` so older binaries do not reject the flag as a usage
+  error. Agents must not run `context show`; its output enters model context as
+  tool output. `context show` exists only for read-only observers and human
+  operators, and recorded `context_refs` must never be loaded into a model
+  prompt or forwarded to a model provider.
+
 ## Record and advance
 
 Perform the active node's work before recording its actual results. Read

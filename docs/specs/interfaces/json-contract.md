@@ -185,11 +185,14 @@ and sequence comparisons.
 
 [ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
 binds session correlation ref grammar, bounds and contract registration to
-Aquarium Interface Set v1 Rev 1.5.0 (`2f75708`). `XREFS-001` registers the
-closed [`podway.session-context-result/v1`](../../../assets/schemas/session-context-result-v1.schema.json)
-family and its additive Output v4 `sessionContext` branch ahead of CLI delivery;
-`XREFS-005` serves the `session.context` route (`context show`) and enrolls it
-in the read-profile declaration.
+Aquarium Interface Set v1 Rev 1.5.0 (`2f75708`). The `session.context` route
+(`context show [--session <UUID> [--archived]]`) serves the closed
+[`podway.session-context-result/v1`](../../../assets/schemas/session-context-result-v1.schema.json)
+family in both contract generations and is enrolled in
+[`read-profile-v1.json`](../../../assets/specifications/read-profile-v1.json)
+(36 active typed reads, 15 remote-eligible) as the R5-11 producer capability
+signal `(route: "session.context", command: "context show")` in
+`podway version --json --read-schemas`.
 
 In Output v4, the `sessionContext` branch binds `command: "session.context"` to
 `podway.session-context-result/v1`, requires `workspace` and omits `session`.
@@ -198,9 +201,15 @@ identifiers, `session_location` (`current` or `archived`), `session_ref`
 (semantically bound to `aq:podway:session:<session>`) and `context_refs` (at
 most 16 unique strings, each at most 256 bytes and matching
 `^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`).
-Native responses return exact stored refs; observers classify `context_refs`
-outside safe display identifiers and withhold handle-bearing foreign refs from
-remote projections.
+The read is write-free, accepts optional `--if-workspace-uuid` and
+`--if-session-id` fences, stays within the 1,048,576-byte output ceiling, and
+never reads `AQUARIUM_CONTEXT`. Native responses return exact stored refs;
+observers classify `context_refs` outside safe display identifiers, withhold
+handle-bearing foreign refs (such as `aq:haepari:lock-request:<request-id>`)
+from remote projections (ADR-0046 R5-05), and under the
+[observer consumer contract](observer-consumer-contract.md#remote-eligible-results)
+default every entry to host-only (**H**) unless the consumer's own
+remote-projection contract explicitly allowlists its `(tool, kind)` as **T**.
 
 ## Previous daemon generation
 

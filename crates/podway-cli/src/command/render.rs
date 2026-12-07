@@ -550,6 +550,40 @@ fn render_human_output_direct(
             ),
         );
     }
+    if value["command"].as_str() == Some("session.context")
+        && result["schema"].as_str() == Some("podway.session-context-result/v1")
+    {
+        write_text_line(
+            stdout,
+            format_args!(
+                "session: {} ({})",
+                result["session"].as_str().unwrap_or_default(),
+                result["session_location"].as_str().unwrap_or_default(),
+            ),
+        )?;
+        write_text_line(
+            stdout,
+            format_args!(
+                "session_ref: {}",
+                result["session_ref"].as_str().unwrap_or_default(),
+            ),
+        )?;
+        let refs = result["context_refs"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if refs.is_empty() {
+            write_text_line(stdout, format_args!("context_refs: (none)"))?;
+        } else {
+            write_text_line(stdout, format_args!("context_refs:"))?;
+            for entry in refs {
+                if let Some(context_ref) = entry.as_str() {
+                    write_text_line(stdout, format_args!("  - {context_ref}"))?;
+                }
+            }
+        }
+        return Ok(());
+    }
     if value["command"].as_str() == Some("session.observe") {
         for guidance in [
             super::grammar::OBSERVATION_READ_GUIDANCE,

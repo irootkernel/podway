@@ -58,9 +58,11 @@ pub use native_history::{
 pub(crate) use native_history::{DirectSuccessorHistoryRequestV1, dispatch_successor_history};
 pub use native_items::DirectSuccessorWriteV1;
 pub(crate) use native_items::{DirectSuccessorWriteRequestV1, dispatch_successor_write};
-pub(crate) use native_lifecycle::dispatch_successor_archive_read;
 pub(crate) use native_lifecycle::{
     DirectSuccessorDispositionRequestV1, dispatch_successor_disposition, dispatch_successor_session,
+};
+pub(crate) use native_lifecycle::{
+    dispatch_successor_archive_read, dispatch_successor_context_read,
 };
 pub(crate) use presentation::{ObservationActivityV1, public_observation};
 pub use progress::*;

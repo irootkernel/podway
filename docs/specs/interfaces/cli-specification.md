@@ -63,7 +63,7 @@ that Store nor grants compatibility to another route.
 - Procedure authoring: `procedure validate|show|format|vet|graph|preview|lint|check|scaffold`.
 - Integration permission: `integration show dolgorae` (Git/config only).
 - Workspace: `init`, `doctor`, `workspace show|repair|remove`, and `reset --all`.
-- Session reads: `status`, `next`, `observe`, `evidence read`,
+- Session reads: `status`, `next`, `observe`, `context show`, `evidence read`,
   `delegation package|receipt`, `archive list|show`, and `outcome lookup`.
 - Scoped execution: `group activate|return|replan|list|show|prior-work` and
   `history dag|attempts|blockers|item|goal-revisions`.
@@ -108,7 +108,7 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | `--contract-generation <1\|2>` | Selects the closed contract generation for one invocation; accepted by every route, including the local families |
 | `--idempotency-key <KEY>` | Caller-owned mutation key or `outcome lookup` key |
 | `--if-workspace-uuid <UUID>` | Expected workspace generation on supported runtime routes |
-| `--if-session-id <UUID>` | Expected current session on applicable reads/transitions; on plain `start` it pairs with `--if-session-revision` |
+| `--if-session-id <UUID>` | Expected selected session on applicable reads (current session by default, or the selected archived session on archived reads such as `archive show` and `context show --archived`) and current session on transitions; on plain `start` it pairs with `--if-session-revision` |
 | `--if-session-revision <N>` | Session transition/record-many/archive-purge revision; not a single-item fence |
 | `--if-attempt <UUID>` | Current action/decision/evidence identity; not start/begin/disposition/reset |
 | `--if-item-revision <N>` | Single-item mutation revision; not another route's fence |
@@ -135,6 +135,7 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | `begin [--goal <TEXT> --criterion <ID=STATEMENT>...] [--actor <TEXT>]` | Goal and criteria require each other; actor requires goal |
 | `status [--compact\|--verbose [--history-before <N>]]` | Compact conflicts with verbose/history; history requires verbose and a positive trace sequence |
 | `next`, `observe` | `--verbose` is rejected; no read barrier or job wait |
+| `context show [--session <UUID> [--archived]]` | Write-free session correlation ref read (`session.context`, `podway.session-context-result/v1`) in both contract generations; without `--session` reads current session (`SESSION_NOT_FOUND` if absent), `--session` without `--archived` requires the current session (`SESSION_ID_MISMATCH` otherwise), `--archived` requires `--session` (`REQUEST_INVALID` without it; `SESSION_ARCHIVE_NOT_FOUND` if missing or not archived); accepts optional `--if-workspace-uuid` and `--if-session-id` (which fences the selected session, checked before archived lookup as in `archive show`, returning `SESSION_ID_MISMATCH` on mismatch), rejects `--context-ref`, and never reads `AQUARIUM_CONTEXT` |
 | `evidence read --source <NODE> --item <ITEM> [--page-token <TOKEN>]` | Current declared evidence only |
 | `delegation package` | Current delegated action package |
 | `delegation accept --stdin` | Closed complete acceptance document supplies its own identities |

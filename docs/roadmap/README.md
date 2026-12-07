@@ -63,10 +63,12 @@ Canonical outcomes: [ADR-0045](../architecture-decision-records/0045-declare-the
 Target release: unassigned.
 
 PANEL delivered Podway's read-only cockpit observation profile for Gul under
-Aquarium interface set v1 Rev 1.5.0 (D51). `version --json --read-schemas`
-serves the enrolled `podway.read-profile-result/v1` handshake with 35 active
-typed reads (14 remote-eligible), closed `variants` generation sets, and 108
-static per-code error actions without mutating the native Error v2 catalog.
+Aquarium interface set v1 Rev 1.5.0 (D51). At PANEL completion,
+`version --json --read-schemas` served the enrolled `podway.read-profile-result/v1`
+handshake with 35 active typed reads (14 remote-eligible), closed `variants`
+generation sets, and 108 static per-code error actions without mutating the
+native Error v2 catalog (`XREFS-005` subsequently enrolled `session.context`,
+bringing the active profile to 36 typed reads and 15 remote-eligible).
 `archive list --limit` and `--page-token` serve keyset-paged
 `podway.session-archive-list-result/v3` across both contract generations while
 preserving byte-identical flagless `archive list` v2 and `version --json`.
@@ -100,7 +102,7 @@ Target release: unassigned.
 | `XREFS-002` | Implement ref values, decoding and merge | Completed | Add the pure ref value type, bounded ambient decoding and the explicit-then-ambient merge without persistence. Done when bounds, order, de-duplication, fail-closed explicit refs and dropped ambient refs are tested. | [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md), [Ref grammar, bounds and merge](../todo/TODO-podway-session-correlation-refs.md#41-context-ref-grammar-bounds-and-merge) |
 | `XREFS-003` | Introduce Store generation 17 | Completed | Add the generation 17 DDL with session-scoped ref rows outside every digest, refuse generation 16 before SQLite admission and extend legacy guidance and upgrade QA with an authentic generation 16 fixture. Done when refusal is byte-identical with no SHM and ref retention and removal tests pass. | [Store generation 17](../todo/TODO-podway-session-correlation-refs.md#43-store-generation-17) |
 | `XREFS-004` | Record refs on start | Completed | Accept `--context-ref` and the ambient value on `start` only and store the merged refs with the new session. Done when refs change no request identity, replay keeps the first refs, and no journal row, template, recipe, guidance or delegation package contains a ref. | [Recording on start](../todo/TODO-podway-session-correlation-refs.md#42-recording-on-start) |
-| `XREFS-005` | Serve the session context read | Planned | Serve `context show` for current and archived sessions, enroll it in the read-profile declaration and update specifications and the runtime skill. Done when the read is write-free, fenced and bounded in both generations. | [Session context read](../todo/TODO-podway-session-correlation-refs.md#44-session-context-read) |
+| `XREFS-005` | Serve the session context read | Completed | Serve `context show` for current and archived sessions, enroll it in the read-profile declaration and update specifications and the runtime skill. Done when the read is write-free, fenced and bounded in both generations. | [Session context read](../todo/TODO-podway-session-correlation-refs.md#44-session-context-read) |
 | `XREFS-006` | Qualify XREFS and prepare closeout | Planned | Pass `make test`, an independent whole-Epic review and the release upgrade scenario with the generation 16 fixture. Promote durable owners and retire the XREFS dossier under owner approval. | [Verification](../todo/TODO-podway-session-correlation-refs.md#7-verification-and-release-acceptance) |
 
 ## DIRWS — Standalone Directory Workspaces

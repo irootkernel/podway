@@ -125,6 +125,28 @@ titles, item values, artifact references, Procedure prompts or execution provena
 `record --stdin` can reduce shell-history exposure, but recorded text remains local
 state and is not a protected secret store.
 
+## Session correlation refs
+
+Recorded session correlation refs ([ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md))
+are bounded attribution hints only, never authority, authentication or workflow
+control inputs. Podway validates only grammar, character set and byte/count
+bounds; it never resolves foreign refs, mutates workflow decisions based on
+them, or includes them in request identity, digests, journals, templates,
+recovery recipes, guidance or delegation packages.
+
+Under ADR-0046 R5-05, native `podway context show` (`podway.session-context-result/v1`)
+returns exact stored refs on the host, while observers classify `context_refs`
+outside safe display identifiers and withhold handle-bearing foreign refs (such
+as `aq:haepari:lock-request:<request-id>`) from remote projections, keeping them
+host-only on the Mac. Under the
+[observer consumer contract](../interfaces/observer-consumer-contract.md#remote-eligible-results),
+every `context_refs[]` entry defaults to host-only (**H**) unless the consumer's
+own remote-projection contract explicitly allowlists its `(tool, kind)` as **T**
+(withholding unrecognized kinds by default). Under Aquarium Interface Set v1
+(sections 7.6 and 12), recorded `context_refs` must never be forwarded to a
+model provider or loaded into a model prompt, including through tool outputs
+shown to a model.
+
 ## Logging and diagnostics
 
 No daemon or bootstrap log, log sink, rotation policy or global diagnostic store

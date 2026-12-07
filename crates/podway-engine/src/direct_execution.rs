@@ -485,6 +485,10 @@ pub enum DirectReadCommandV1 {
         tier: GraphStatusTierV2,
         history_before: Option<TraceSequenceV2>,
     },
+    SessionContext {
+        session_id: Option<SessionId>,
+        archived: bool,
+    },
     DelegationReceipt {
         session_id: SessionId,
         attempt_id: AttemptId,
@@ -509,6 +513,7 @@ impl DirectReadCommandV1 {
         match self {
             Self::ArchiveList | Self::ArchiveListPaged { .. } => "session.archive_list",
             Self::ArchiveShow { .. } => "session.archive_show",
+            Self::SessionContext { .. } => "session.context",
             Self::DelegationReceipt { .. } => "delegation.receipt",
             Self::Status { .. } => "session.status",
             Self::Next => "session.next",
@@ -541,6 +546,14 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
     {
         return Err(DirectExecutionErrorV1::InvalidRequest);
     }
+    if let DirectReadCommandV1::SessionContext {
+        session_id,
+        archived,
+    } = &request.command
+        && (!resolver.uses_execution_groups() || (*archived && session_id.is_none()))
+    {
+        return Err(DirectExecutionErrorV1::InvalidRequest);
+    }
     if resolver.uses_execution_groups() {
         match &request.command {
             DirectReadCommandV1::Observe
@@ -554,6 +567,11 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
             | DirectReadCommandV1::ArchiveListPaged { .. }
             | DirectReadCommandV1::ArchiveShow { .. } => {
                 return crate::successor_execution::dispatch_successor_archive_read(
+                    resolver, request, clock,
+                );
+            }
+            DirectReadCommandV1::SessionContext { .. } => {
+                return crate::successor_execution::dispatch_successor_context_read(
                     resolver, request, clock,
                 );
             }
@@ -631,7 +649,8 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
                 ));
             }
             let result = match &request.command {
-                DirectReadCommandV1::ArchiveListPaged { .. } => {
+                DirectReadCommandV1::ArchiveListPaged { .. }
+                | DirectReadCommandV1::SessionContext { .. } => {
                     return Err(DirectExecutionErrorV1::InvalidRequest);
                 }
                 DirectReadCommandV1::ArchiveList => {

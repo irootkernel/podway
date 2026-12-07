@@ -244,6 +244,7 @@ APPROVED_COMMANDS = frozenset(
         "session.block",
         "session.cancel",
         "session.complete",
+        "session.context",
         "session.decide",
         "session.next",
         "session.observe",
@@ -816,6 +817,7 @@ def validate_read_profile(root: Path) -> int:
         ("session.archive_list", "archive list"),
         ("session.archive_list", "archive list --limit"),
         ("session.archive_show", "archive show"),
+        ("session.context", "context show"),
         ("session.observe", "observe"),
         ("session.status", "status"),
         ("session.status", "status --compact"),
@@ -1025,11 +1027,43 @@ def validate_session_context_contract(root: Path) -> int:
         if not isinstance(ref, str) or len(ref.encode("utf-8")) > 256 or not ref_re.fullmatch(ref):
             fail(f"session context known answer contains invalid ref: {ref!r}")
 
-    if "session.context" not in command_catalog_blocks(root):
-        profile = read_json(root, READ_PROFILE_PATH, "read profile")
-        if any(row.get("route") == "session.context" for row in profile["read_schemas"]):
-            fail("read-profile-v1.json exposes unserved session.context in active read_schemas")
-    return len(refs) + 2
+    catalog_blocks = command_catalog_blocks(root)
+    context_block = catalog_blocks.get("session.context")
+    if context_block is None:
+        fail("command-catalog.yaml must enroll served session.context")
+    if catalog_list(context_block, "cli") != ["context", "show"] \
+            or catalog_list(context_block, "result_schemas") != ["podway.session-context-result/v1"]:
+        fail("command-catalog.yaml session.context entry disagrees with ADR-0046")
+
+    routes_doc = read_json(root, ROUTES_PATH, "command routes")
+    context_route = next(
+        (entry for entry in routes_doc.get("routes", []) if entry.get("command") == "session.context"),
+        None,
+    )
+    if context_route != {
+        "command": "session.context",
+        "availability": "executable",
+        "owner": "podway-engine",
+        "path": ["podway-cli", "podway-engine"],
+        "execution": "direct",
+        "capabilities": [],
+    }:
+        fail("command-routes.json must enroll session.context as an executable direct route")
+
+    profile = read_json(root, READ_PROFILE_PATH, "read profile")
+    expected_profile_row = {
+        "command": "context show",
+        "route": "session.context",
+        "target": "worktree",
+        "remote": True,
+        "local_effects": ["lock"],
+        "selector": "contract_generation",
+        "variants": [{"schema": "podway.session-context-result/v1", "selector_value": None}],
+    }
+    matching_rows = [row for row in profile["read_schemas"] if row.get("route") == "session.context"]
+    if matching_rows != [expected_profile_row]:
+        fail("read-profile-v1.json must enroll session.context (context show) as remote-eligible with session-context-result/v1")
+    return len(refs) + 4
 
 
 def validate_contract_generations(root: Path) -> int:
@@ -1800,6 +1834,7 @@ def run_sentinels(root: Path) -> list[str]:
 
         xrefs_root = temporary / "session-context"
         shutil.copytree(root / "assets", xrefs_root / "assets")
+        shutil.copytree(root / "contracts", xrefs_root / "contracts")
         xrefs_answers_path = xrefs_root / CURRENT_ANSWERS_PATH
         xrefs_answers_path.parent.mkdir(parents=True)
         shutil.copy2(root / CURRENT_ANSWERS_PATH, xrefs_answers_path)
@@ -1851,22 +1886,41 @@ def run_sentinels(root: Path) -> list[str]:
 
         xrefs_profile_path = xrefs_root / READ_PROFILE_PATH
         xrefs_profile = json.loads(xrefs_profile_path.read_text(encoding="utf-8"))
-        xrefs_profile["read_schemas"].append({
-            "command": "context show",
-            "route": "session.context",
-            "target": "worktree",
-            "remote": True,
-            "local_effects": ["lock"],
-            "selector": "contract_generation",
-            "variants": [{"schema": "podway.session-context-result/v1", "selector_value": None}],
-        })
+        xrefs_profile["read_schemas"] = [
+            row for row in xrefs_profile["read_schemas"] if row.get("route") != "session.context"
+        ]
         xrefs_profile_path.write_text(json.dumps(xrefs_profile) + "\n", encoding="utf-8")
         require_known_failure(
-            "premature session.context in active read_schemas",
+            "missing session.context in active read_schemas",
             lambda: validate_session_context_contract(xrefs_root),
         )
         shutil.copy2(root / READ_PROFILE_PATH, xrefs_profile_path)
-        completed.append("session_context_premature_read_profile")
+        completed.append("session_context_missing_read_profile")
+
+        xrefs_profile = json.loads(xrefs_profile_path.read_text(encoding="utf-8"))
+        next(
+            row for row in xrefs_profile["read_schemas"] if row.get("route") == "session.context"
+        )["remote"] = False
+        xrefs_profile_path.write_text(json.dumps(xrefs_profile) + "\n", encoding="utf-8")
+        require_known_failure(
+            "non-remote session.context in active read_schemas",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / READ_PROFILE_PATH, xrefs_profile_path)
+        completed.append("session_context_non_remote_read_profile")
+
+        xrefs_routes_path = xrefs_root / ROUTES_PATH
+        xrefs_routes = json.loads(xrefs_routes_path.read_text(encoding="utf-8"))
+        xrefs_routes["routes"] = [
+            row for row in xrefs_routes["routes"] if row.get("command") != "session.context"
+        ]
+        xrefs_routes_path.write_text(json.dumps(xrefs_routes) + "\n", encoding="utf-8")
+        require_known_failure(
+            "missing session.context in command-routes.json",
+            lambda: validate_session_context_contract(xrefs_root),
+        )
+        shutil.copy2(root / ROUTES_PATH, xrefs_routes_path)
+        completed.append("session_context_missing_command_route")
 
         diagnostic_overlap_fixture = temporary / "diagnostic-overlap"
         diagnostic_overlap_fixture.mkdir()

@@ -3,7 +3,7 @@
     {
       "kind": "catalog",
       "path": "contracts/command-routes.json",
-      "sha256": "sha256:f58407397b3aea7dfa09724dc72da4b45870089db388ea39aa418c93866401ca"
+      "sha256": "sha256:10ee243682aefea1313d45345c6086ab47f39ace7c8daca16c5c0611244e2477"
     },
     {
       "kind": "preset",
@@ -48,7 +48,7 @@
     {
       "kind": "catalog",
       "path": "release/dolgorae-adapter-contract-v3.json",
-      "sha256": "sha256:127bb243fcdcdf15eb9b08b5098f9f958b888d2d235ae16e238cc1da2ed21d25"
+      "sha256": "sha256:023b33885a84cf4332066e0f6686046b40d4db96b67beb12207c9fa1afeebdeb"
     },
     {
       "kind": "schema",
@@ -803,7 +803,7 @@
     {
       "kind": "catalog",
       "path": "spec/command-catalog.yaml",
-      "sha256": "sha256:fcc024d9c0309f31dd1dad1f2ee4cb8eb3eb296727ccc1daee05f4b2a92ce88e"
+      "sha256": "sha256:cfc222e049d6875405ac185d0048ede181350684ac176755242d7a776f46a86b"
     },
     {
       "kind": "catalog",
@@ -818,7 +818,7 @@
     {
       "kind": "catalog",
       "path": "spec/read-profile-v1.json",
-      "sha256": "sha256:08af2665d97e891d7467dce663b7476305efe5124870d917b38ec5569895749a"
+      "sha256": "sha256:0980b8a785fefaa34ae637501937bb9351283486046b3c54123357fdc2f628d5"
     },
     {
       "kind": "catalog",
@@ -946,7 +946,7 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:1924e07740c3f563e1a7f7575ad876b93361f835c68eca2825925763fb898a6c",
+  "digest": "sha256:a1d3119216af11244f668336e0d192287b9f783739437706e61d03cace2d60db",
   "product": "podway",
   "product_version": "0.2.19",
   "schema_version": "podway.contract-manifest/v2"

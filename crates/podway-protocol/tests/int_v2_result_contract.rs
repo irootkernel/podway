@@ -3733,8 +3733,7 @@ const OFFLINE_V2_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[
     ("session.unblock", "podway.stage-transition-result/v3"),
 ];
 
-const RESERVED_RESULT_MEMBERSHIPS: &[(&str, &str)] =
-    &[("session.context", "podway.session-context-result/v1")];
+const RESERVED_RESULT_MEMBERSHIPS: &[(&str, &str)] = &[];
 
 fn compare_result_memberships(input: &MembershipInputs) -> Result<ResultMemberships, String> {
     let catalog = catalog_memberships(&input.catalog)?;
@@ -3785,6 +3784,10 @@ fn cntrt001_catalog_registry_and_output_have_exhaustive_result_memberships() {
     assert!(catalog.contains(&(
         "version".to_owned(),
         "podway.read-profile-result/v1".to_owned()
+    )));
+    assert!(catalog.contains(&(
+        "session.context".to_owned(),
+        "podway.session-context-result/v1".to_owned()
     )));
     for (command, family) in RESERVED_RESULT_MEMBERSHIPS {
         assert!(memberships.contains(&(command.to_string(), family.to_string())));
@@ -4009,6 +4012,20 @@ fn cntrt001_membership_comparison_rejects_drift_and_duplicate_declarations() {
     cases.push((
         "misplaced Output v4 read profile".to_owned(),
         misplaced_profile_output,
+    ));
+    let mut missing_context_catalog = original.clone();
+    missing_context_catalog.catalog["commands"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|command| command["name"] == "session.context")
+        .unwrap()["result_schemas"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|family| family != "podway.session-context-result/v1");
+    cases.push((
+        "missing catalog session context".to_owned(),
+        missing_context_catalog,
     ));
     let mut missing_context_registry = original.clone();
     missing_context_registry

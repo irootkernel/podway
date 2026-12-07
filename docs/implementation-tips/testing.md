@@ -2103,3 +2103,31 @@ shared-memory creation.
   dispose-and-archive replacement (`R5-10`) plus real-PTY interactive
   continuation (which emits one diagnostic and records nothing), and
   help/shell-completion coverage on `start` only.
+
+## Session context read checks (`XREFS-005`)
+
+- Engine `int_xrefs005_context_read` (registered in `podway-engine::int_suite`)
+  verifies `DirectReadCommandV1::SessionContext` (`session.context`) across
+  current (empty, populated, and terminal) and archived sessions in both
+  Contract Generation 1 and Generation 2 against closed `podway.output/v4` and
+  `podway.session-context-result/v1`, proves exact targeting and fence refusals
+  (`--archived` without `--session`, missing current session `SESSION_NOT_FOUND`,
+  mismatched current or archived session `SESSION_ID_MISMATCH`, missing or
+  non-archived target `SESSION_ARCHIVE_NOT_FOUND`, mismatched
+  `--if-workspace-uuid` / `--if-session-id`), verifies byte-identical write-free
+  Store invariance and fail-closed `WORKSPACE_STATE_UNREADABLE` on corrupt ref
+  rows, and validates the ADR-0046 R5-05 mixed-ref sensitivity fixture (exact
+  native return + a test-local reference projection that defaults entries to
+  host-only **H** unless `(tool, kind)` is on an example consumer-owned **T**
+  allowlist, withholding `aq:haepari:lock-request:...` and unrecognized kinds).
+- CLI `e2e_xrefs005_context_read` (registered in `podway-cli::e2e_suite`)
+  verifies real-binary `podway context show [--session <UUID> [--archived]]` in
+  both generations, write-free Store invariance and `AQUARIUM_CONTEXT`
+  non-reading (zero stderr on invalid/non-UTF-8 ambient bytes), `--context-ref`
+  exit-2 rejection without raw value echo, targeting and fence refusals,
+  R5-05 mixed-ref sensitivity via a test-local reference projection through the
+  CLI, R5-11 capability signal
+  enrollment (`(route: "session.context", command: "context show")` in
+  `version --json --read-schemas`, 36 active / 15 remote-eligible), human and
+  `--quiet` output, `help context` / `help context show` / `help
+  session.context`, and `bash`/`zsh`/`fish` completions.

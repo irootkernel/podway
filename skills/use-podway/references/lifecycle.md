@@ -26,8 +26,10 @@ command forms below; fenced templates do not supply semantic decisions.
    target and accepted generation-2 or shared schema. Refuse inconsistent
    identity or missing required reads.
 
-Run admitted reads with `--contract-generation 2`, explicit absolute
-`--worktree` and `--json`. Use the static error classes and polling limits in the
+Run admitted observer reads (excluding `context show` in model-driven agent
+runs, because its output enters model context as tool output) with
+`--contract-generation 2`, explicit absolute `--worktree` and `--json`. Use the
+static error classes and polling limits in the
 [observer consumer contract](../../../docs/specs/interfaces/observer-consumer-contract.md)
 from the matching source revision. If only the skill is installed, find
 `docs/specs/interfaces/observer-consumer-contract.md` in the validated source
@@ -35,6 +37,17 @@ commit or matching published tag for the verified binary.
 
 Observer work ends at typed reads and presentation. Omit mutation and recovery
 guidance, archive deletion advisories and executor controls from observer views.
+The presence of `(route: "session.context", command: "context show")` in
+`version --json --read-schemas` is the producer capability signal for
+`--context-ref` and `context show`. Under the observer consumer contract's
+fail-closed default, every `context_refs[]` entry stays host-only (**H**) on
+the Mac unless the consumer's own remote-projection contract explicitly
+allowlists its `(tool, kind)` as **T** (never **S**), withholding
+handle-bearing foreign refs (for example `aq:haepari:lock-request:<request-id>`)
+and unrecognized kinds from remote projections. Agents must not run `context
+show` (its output enters model context as tool output), and recorded
+`context_refs` must never be loaded into model prompts or forwarded to model
+providers.
 
 ## Inspect and initialize
 
@@ -97,7 +110,10 @@ JSON, quiet and non-TTY starts never prompt:
   permits this retention transition; it never permits evicting inactive history.
 
 Require `podway.successor-session-start-result/v1`. The new session is prepared
-at revision 0 with no active attempt or goal. A known first submission of plain
+at revision 0 with no active attempt or goal. Check `version --json
+--read-schemas` for `(route: "session.context", command: "context show")`
+before supplying repeatable `--context-ref <REF>` on `start`. Never load stored
+`context_refs` into model context or forward them to model providers. A known first submission of plain
 `start --with-observation` may supply the next fenced `session.begin` template
 in the embedded v8 observation. `begin` opens the first base attempt. Provide
 an initial goal only with explicit intent. A goal-tracking Procedure permits
