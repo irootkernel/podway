@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value};
 use std::fmt;
 mod archive_page;
+mod context_refs;
 mod direct_envelope;
 mod evidence_page;
 mod identity;
@@ -17,6 +18,11 @@ mod slice;
 mod successor_input;
 pub use archive_page::{
     ArchivePageTokenV1, DEFAULT_ARCHIVE_PAGE_LIMIT_V1, MAX_ARCHIVE_PAGE_LIMIT_V1,
+};
+pub use context_refs::{
+    AmbientContextDecodeV1, AmbientContextDiagnosticV1, AmbientContextIgnoreReasonV1,
+    MAX_AQUARIUM_CONTEXT_BYTES_V1, ResolvedStartContextRefsV1, decode_ambient_aquarium_context_v1,
+    resolve_start_context_refs_v1,
 };
 pub use direct_envelope::{
     DirectSessionOutputV1, ERROR_SCHEMA_V2, ErrorEnvelopeInputV2, ErrorEnvelopeV2,

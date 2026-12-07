@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub mod aggregate;
 pub mod authoring;
 pub mod canonical;
+pub mod context_ref;
 pub mod execution_groups;
 pub mod goal_record_v2;
 pub mod goal_state_v2;
@@ -25,6 +26,7 @@ pub mod workflow_v2;
 pub use aggregate::*;
 pub use authoring::*;
 pub use canonical::*;
+pub use context_ref::*;
 pub use goal_record_v2::*;
 pub use goal_state_v2::{
     AttemptCriterionAssessmentStateV2, CriterionAssessmentStateV2, GoalStateV2,

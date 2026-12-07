@@ -187,8 +187,6 @@ pub const PROCEDURE_DIAGNOSTICS_RESULT_SCHEMA_V1: &str = "podway.procedure-diagn
 const SUCCESSOR_AUTHORING_RESULT_SCHEMA: &str = "podway.successor-authoring-result/v1";
 const SUCCESSOR_PRESET_RESULT_SCHEMA: &str = "podway.successor-preset-result/v1";
 const SESSION_CONTEXT_RESULT_SCHEMA_V1: &str = "podway.session-context-result/v1";
-const MAX_SESSION_CONTEXT_REFS_V1: usize = 16;
-const MAX_CONTEXT_REF_BYTES_V1: usize = 256;
 const SUCCESSOR_INPUT_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
     result_schema_v2(
         "podway.successor-cursor/v1",
@@ -1713,37 +1711,6 @@ pub fn result_schema_top_level_fields_v2(
         _ => None,
     }
 }
-fn is_valid_context_ref_v1(value: &str) -> bool {
-    if value.len() > MAX_CONTEXT_REF_BYTES_V1 {
-        return false;
-    }
-    let Some(rest) = value.strip_prefix("aq:") else {
-        return false;
-    };
-    let mut parts = rest.split(':');
-    let (Some(tool), Some(kind), Some(native_id), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    let tool_ok = (1..=32).contains(&tool.len())
-        && tool.as_bytes()[0].is_ascii_lowercase()
-        && tool
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
-    let kind_ok = (1..=32).contains(&kind.len())
-        && kind.as_bytes()[0].is_ascii_lowercase()
-        && kind
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-    let id_ok = (1..=187).contains(&native_id.len())
-        && native_id.as_bytes()[0].is_ascii_alphanumeric()
-        && native_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
-    tool_ok && kind_ok && id_ok
-}
-
 fn validate_session_context_semantics(result: &Map<String, Value>) -> bool {
     let Some(session) = result.get("session").and_then(Value::as_str) else {
         return false;
@@ -1751,20 +1718,21 @@ fn validate_session_context_semantics(result: &Map<String, Value>) -> bool {
     let Some(session_ref) = result.get("session_ref").and_then(Value::as_str) else {
         return false;
     };
-    if session_ref.strip_prefix("aq:podway:session:") != Some(session) {
+    if session_ref.strip_prefix(podway_core::PODWAY_SESSION_CONTEXT_REF_PREFIX_V1) != Some(session)
+    {
         return false;
     }
     let Some(context_refs) = result.get("context_refs").and_then(Value::as_array) else {
         return false;
     };
-    if context_refs.len() > MAX_SESSION_CONTEXT_REFS_V1 {
+    if context_refs.len() > podway_core::MAX_CONTEXT_REFS_V1 {
         return false;
     }
     let mut seen = HashSet::with_capacity(context_refs.len());
     context_refs.iter().all(|entry| {
-        entry
-            .as_str()
-            .is_some_and(|value| is_valid_context_ref_v1(value) && seen.insert(value))
+        entry.as_str().is_some_and(|value| {
+            podway_core::ContextRefV1::parse(value).is_ok() && seen.insert(value)
+        })
     })
 }
 

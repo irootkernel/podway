@@ -17,3 +17,5 @@ mod int_v2agt004_record_many;
 mod int_v2dfc006_direct_envelopes;
 #[path = "int_v2dfc008_current_contract.rs"]
 mod int_v2dfc008_current_contract;
+#[path = "int_xrefs002_context_refs.rs"]
+mod int_xrefs002_context_refs;

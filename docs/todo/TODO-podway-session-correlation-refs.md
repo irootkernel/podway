@@ -99,7 +99,8 @@ ref.
 - A malformed explicit ref, or more than 16 explicit refs, fails closed with
   exit-2 `REQUEST_INVALID` before workspace access.
 - An `AQUARIUM_CONTEXT` value that exceeds 4,096 raw bytes, fails UTF-8 or JSON
-  parsing, is not a top-level JSON object, does not set `v` to the exact integer
+  parsing (including nesting deeper than 64 or values the JSON parser cannot
+  represent), is not a top-level JSON object, does not set `v` to the exact integer
   `1`, or omits `refs` or sets `refs` to `null` or a non-array value is ignored
   as a whole. Unknown top-level keys are ignored. Within a valid `refs` array,
   non-string entries, entries failing the grammar or 256-byte bound and unique
