@@ -758,6 +758,9 @@ def generation_successor_details(root: Path) -> dict[str, set[str]]:
         "OPTION_GUARD_UNSATISFIED": {"podway.scoped-option-guard-unsatisfied-details/v1"},
         "OPTION_NOT_ALLOWED": {"podway.scoped-option-not-allowed-details/v1"},
         "ROUTE_NOT_ALLOWED": {"podway.scoped-group-replan-required-details/v1"},
+        "WORKSPACE_MAINTENANCE": {
+            "podway.workspace-maintenance-details/v2",
+        },
         "WORKSPACE_SCHEMA_UNSUPPORTED": {
             "podway.workspace-schema-unsupported-details/v2",
         },
@@ -1064,6 +1067,147 @@ def validate_session_context_contract(root: Path) -> int:
     if matching_rows != [expected_profile_row]:
         fail("read-profile-v1.json must enroll session.context (context show) as remote-eligible with session-context-result/v1")
     return len(refs) + 4
+
+
+def validate_dirws_contracts(root: Path) -> int:
+    workspace_v4 = read_json(root, Path("assets/schemas/workspace-v4.schema.json"), "workspace v4 schema")
+    if (
+        workspace_v4.get("$id") != "urn:podway:schema:workspace:v4"
+        or workspace_v4.get("additionalProperties") is not False
+        or set(workspace_v4.get("required", [])) != {"schema", "workspace_kind"}
+        or workspace_v4["properties"].get("schema") != {"const": "podway.workspace/v4"}
+        or workspace_v4["properties"].get("workspace_kind") != {"enum": ["git_worktree", "directory"]}
+        or "default_preset" in workspace_v4["properties"]
+        or "job_queue" in workspace_v4["properties"]
+    ):
+        fail("workspace-v4.schema.json disagrees with ADR-0047 closed schema rules")
+
+    for filename, expected_id, expected_schema in (
+        (
+            "workspace-reset-marker-v2.schema.json",
+            "urn:podway:schema:workspace-reset-marker:v2",
+            "podway.workspace-reset-marker/v2",
+        ),
+        (
+            "workspace-removal-marker-v3.schema.json",
+            "urn:podway:schema:workspace-removal-marker:v3",
+            "podway.workspace-removal-marker/v3",
+        ),
+        (
+            "workspace-maintenance-intent-marker-v2.schema.json",
+            "urn:podway:schema:workspace-maintenance-intent-marker:v2",
+            "podway.workspace-maintenance-intent-marker/v2",
+        ),
+    ):
+        marker = read_json(root, Path("assets/schemas") / filename, filename)
+        branches = marker.get("properties", {}).get("root_identity", {}).get("oneOf")
+        if (
+            marker.get("$id") != expected_id
+            or marker.get("additionalProperties") is not False
+            or marker.get("properties", {}).get("schema") != {"const": expected_schema}
+            or not isinstance(branches, list)
+            or len(branches) != 2
+            or branches[0].get("additionalProperties") is not False
+            or branches[1].get("additionalProperties") is not False
+            or branches[0].get("properties", {}).get("workspace_kind") != {"const": "git_worktree"}
+            or branches[1].get("properties", {}).get("workspace_kind") != {"const": "directory"}
+            or set(branches[0].get("required", []))
+            != {"workspace_kind", "root_path_bytes_base64url", "common_dir_identity", "worktree_admin_identity"}
+            or set(branches[1].get("required", []))
+            != {"workspace_kind", "root_path_bytes_base64url", "directory_root_identity"}
+        ):
+            fail(f"{filename} disagrees with ADR-0047 discriminated root_identity contract")
+
+    recipe_v3 = read_json(root, Path("assets/schemas/recovery-recipe-v3.schema.json"), "recovery recipe v3")
+    if recipe_v3.get("additionalProperties") is not False:
+        fail("recovery-recipe-v3.schema.json must close additionalProperties")
+    init_branch = next(
+        (
+            branch
+            for branch in recipe_v3.get("oneOf", [])
+            if branch.get("properties", {}).get("command") == {"const": "workspace.init"}
+            and branch.get("properties", {}).get("action") == {"const": "resume_maintenance"}
+        ),
+        None,
+    )
+    init_argvs = init_branch["properties"]["argv"].get("oneOf", []) if isinstance(init_branch, dict) else []
+    expected_init_prefixes = [
+        ["podway", "--json", "init", "--idempotency-key"],
+        ["podway", "--json", "init", "--repair", "--idempotency-key"],
+        ["podway", "--json", "init", "--workspace-kind", "directory", "--idempotency-key"],
+        ["podway", "--json", "init", "--workspace-kind", "directory", "--repair", "--idempotency-key"],
+    ]
+    key_item_schema = {"type": "string", "minLength": 1, "maxLength": 256}
+    if len(init_argvs) != len(expected_init_prefixes):
+        fail("recovery-recipe-v3.schema.json must admit 5/6/7/8-item workspace.init resume_maintenance argvs")
+    for item, prefix in zip(init_argvs, expected_init_prefixes, strict=True):
+        expected_len = len(prefix) + 1
+        expected_prefix_items = [{"const": token} for token in prefix] + [key_item_schema]
+        if (
+            item.get("minItems") != expected_len
+            or item.get("maxItems") != expected_len
+            or item.get("items") is not False
+            or item.get("prefixItems") != expected_prefix_items
+        ):
+            fail("recovery-recipe-v3.schema.json workspace.init resume_maintenance argv prefix drift")
+
+    maint_v2 = read_json(
+        root,
+        Path("assets/schemas/workspace-maintenance-details-v2.schema.json"),
+        "workspace maintenance details v2",
+    )
+    if (
+        maint_v2.get("additionalProperties") is not False
+        or maint_v2.get("properties", {}).get("schema") != {"const": "podway.workspace-maintenance-details/v2"}
+        or maint_v2.get("properties", {}).get("recovery") != {"$ref": "urn:podway:schema:recovery-recipe:v3"}
+    ):
+        fail("workspace-maintenance-details-v2.schema.json must close additionalProperties and reference recovery-recipe:v3")
+
+    error_schema = read_json(root, Path("assets/schemas/error-v2.schema.json"), "direct error schema")
+    maint_rule = next(
+        (
+            rule["then"]["properties"]["details"]
+            for rule in error_schema.get("allOf", [])
+            if rule.get("if", {}).get("properties", {}).get("code") == {"const": "WORKSPACE_MAINTENANCE"}
+        ),
+        None,
+    )
+    if maint_rule != {
+        "oneOf": [
+            {"$ref": "urn:podway:schema:workspace-maintenance-details:v1"},
+            {"$ref": "urn:podway:schema:workspace-maintenance-details:v2"},
+        ]
+    }:
+        fail("error-v2.schema.json WORKSPACE_MAINTENANCE must admit v1 and v2 via oneOf")
+
+    legacy_v4 = read_json(
+        root,
+        Path("assets/schemas/legacy-runtime-state-unsupported-details-v4.schema.json"),
+        "legacy runtime state details v4",
+    )
+    if (
+        legacy_v4.get("additionalProperties") is not False
+        or legacy_v4.get("properties", {}).get("schema")
+        != {"const": "podway.legacy-runtime-state-unsupported-details/v4"}
+        or legacy_v4.get("properties", {}).get("store_schema_version", {}).get("maximum") != 17
+    ):
+        fail("legacy-runtime-state-unsupported-details-v4.schema.json must close additionalProperties and cap store_schema_version at 17")
+
+    newer_v4 = read_json(
+        root,
+        Path("assets/schemas/workspace-schema-unsupported-details-v4.schema.json"),
+        "workspace schema unsupported details v4",
+    )
+    if (
+        newer_v4.get("additionalProperties") is not False
+        or newer_v4.get("properties", {}).get("schema")
+        != {"const": "podway.workspace-schema-unsupported-details/v4"}
+        or newer_v4.get("properties", {}).get("supported_store_schema_version") != {"const": 18}
+        or newer_v4.get("properties", {}).get("store_schema_version", {}).get("minimum") != 19
+    ):
+        fail("workspace-schema-unsupported-details-v4.schema.json must close additionalProperties and bind supported 18 and newer >= 19")
+
+    return 8
 
 
 def validate_contract_generations(root: Path) -> int:
@@ -1922,6 +2066,74 @@ def run_sentinels(root: Path) -> list[str]:
         shutil.copy2(root / ROUTES_PATH, xrefs_routes_path)
         completed.append("session_context_missing_command_route")
 
+        dirws_root = temporary / "dirws-contracts"
+        shutil.copytree(root / "assets", dirws_root / "assets")
+        validate_dirws_contracts(dirws_root)
+
+        dirws_ws_path = dirws_root / "assets/schemas/workspace-v4.schema.json"
+        dirws_ws = json.loads(dirws_ws_path.read_text(encoding="utf-8"))
+        dirws_ws["properties"]["default_preset"] = {"type": "string"}
+        dirws_ws_path.write_text(json.dumps(dirws_ws) + "\n", encoding="utf-8")
+        require_known_failure(
+            "workspace v4 inert default_preset regression",
+            lambda: validate_dirws_contracts(dirws_root),
+        )
+        shutil.copy2(root / "assets/schemas/workspace-v4.schema.json", dirws_ws_path)
+        completed.append("dirws_workspace_v4_drift")
+
+        dirws_marker_path = dirws_root / "assets/schemas/workspace-reset-marker-v2.schema.json"
+        dirws_marker = json.loads(dirws_marker_path.read_text(encoding="utf-8"))
+        dirws_marker["properties"]["root_identity"]["oneOf"].pop()
+        dirws_marker_path.write_text(json.dumps(dirws_marker) + "\n", encoding="utf-8")
+        require_known_failure(
+            "marker v2 missing directory branch",
+            lambda: validate_dirws_contracts(dirws_root),
+        )
+        shutil.copy2(root / "assets/schemas/workspace-reset-marker-v2.schema.json", dirws_marker_path)
+        completed.append("dirws_marker_root_identity_drift")
+
+        dirws_legacy_path = dirws_root / "assets/schemas/legacy-runtime-state-unsupported-details-v4.schema.json"
+        dirws_legacy = json.loads(dirws_legacy_path.read_text(encoding="utf-8"))
+        dirws_legacy["properties"]["store_schema_version"]["maximum"] = 16
+        dirws_legacy_path.write_text(json.dumps(dirws_legacy) + "\n", encoding="utf-8")
+        require_known_failure(
+            "store 18 legacy details v4 bound drift",
+            lambda: validate_dirws_contracts(dirws_root),
+        )
+        shutil.copy2(
+            root / "assets/schemas/legacy-runtime-state-unsupported-details-v4.schema.json",
+            dirws_legacy_path,
+        )
+        completed.append("dirws_store18_details_v4_drift")
+
+        dirws_recipe_path = dirws_root / "assets/schemas/recovery-recipe-v3.schema.json"
+        dirws_recipe = json.loads(dirws_recipe_path.read_text(encoding="utf-8"))
+        for branch in dirws_recipe["oneOf"]:
+            if branch["properties"]["command"] == {"const": "workspace.init"}:
+                branch["properties"]["argv"]["oneOf"][2]["prefixItems"][4] = {"const": "git_worktree"}
+        dirws_recipe_path.write_text(json.dumps(dirws_recipe) + "\n", encoding="utf-8")
+        require_known_failure(
+            "recovery recipe v3 directory argv prefix drift",
+            lambda: validate_dirws_contracts(dirws_root),
+        )
+        shutil.copy2(root / "assets/schemas/recovery-recipe-v3.schema.json", dirws_recipe_path)
+        completed.append("dirws_recovery_recipe_v3_drift")
+
+        dirws_error_path = dirws_root / "assets/schemas/error-v2.schema.json"
+        dirws_error = json.loads(dirws_error_path.read_text(encoding="utf-8"))
+        for rule in dirws_error["allOf"]:
+            if rule.get("if", {}).get("properties", {}).get("code") == {"const": "WORKSPACE_MAINTENANCE"}:
+                rule["then"]["properties"]["details"] = {
+                    "$ref": "urn:podway:schema:workspace-maintenance-details:v1"
+                }
+        dirws_error_path.write_text(json.dumps(dirws_error) + "\n", encoding="utf-8")
+        require_known_failure(
+            "error v2 WORKSPACE_MAINTENANCE oneOf v2 removal",
+            lambda: validate_dirws_contracts(dirws_root),
+        )
+        shutil.copy2(root / "assets/schemas/error-v2.schema.json", dirws_error_path)
+        completed.append("dirws_error_v2_maintenance_oneof_drift")
+
         diagnostic_overlap_fixture = temporary / "diagnostic-overlap"
         diagnostic_overlap_fixture.mkdir()
         shutil.copytree(root / "assets", diagnostic_overlap_fixture / "assets")
@@ -2101,6 +2313,7 @@ def production_checks(root: Path) -> dict[str, int]:
         "contract_generations": validate_contract_generations(root),
         "read_profile": validate_read_profile(root),
         "session_context": validate_session_context_contract(root),
+        "dirws_contracts": validate_dirws_contracts(root),
         "cargo_adjacency": validate_adjacency(root),
         "command_routes": validate_routes(root),
         "direct_contracts": validate_direct_contracts(root),

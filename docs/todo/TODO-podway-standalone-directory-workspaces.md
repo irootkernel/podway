@@ -8,7 +8,7 @@
 - Planning release target: none assigned
 - Repository scope: Podway only
 - Delivery boundary: adopted design; product execution requires its separately approved workflow
-- Architectural prerequisite: ADR-0047, reserved and unwritten. DIRWS-001 authors it. No later DIRWS Task starts before it is Accepted.
+- Architectural prerequisite: [ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md) (`Accepted` by Master's delegated DIRWS Execution Envelope at `2026-12-08T15:00:53+09:00`).
   - ADR relationship: ADR-0047 partially supersedes [ADR-0001](../architecture-decision-records/0001-current-task-session-focus.md) and [ADR-0004](../architecture-decision-records/0004-worktree-local-state.md) (relaxing the Git-worktree-only workspace prerequisite to include explicitly opted-in standalone directories) and extends [ADR-0036](../architecture-decision-records/0036-use-canonical-git-paths-for-workspace-identity.md) (canonical-path identity) and [ADR-0041](../architecture-decision-records/0041-user-integration-settings.md) (workspace-scoped integration settings).
 - Upstream sequencing prerequisite: completed [XREFS](../roadmap/README.md#xrefs-session-correlation-refs) (ADR-0046 and Store generation 17).
 
@@ -257,15 +257,16 @@ variants: `"git_worktree"` and `"directory"`.
          distinct typed kind-conflict error excluded from
          `is_invalid_current_state()` so a newly created ancestor `.git` (such
          as `git init ~`) can never redirect commands onto `G`.
-       - **Same-root `.git` conflict guard**: if `G == P` and config/markers
+       - **Same-root `.git` conflict guard**: whether `G == P` or `P` is a subdirectory beneath `G`, if `G/.podway`'s config/markers
          (inspected without a lease) or an existing Store's `workspace_kind`
          (inspected through a non-creating read-only path, `create = false`)
-         shows `workspace_kind == directory`, refuse ordinary commands,
-         `reset --all` AND `workspace remove` before any file-creating lease,
-         marker, SHM or destructive effect using that same distinct typed
-         kind-conflict error excluded from `is_invalid_current_state()`, with
-         guidance advising the operator to remove the unintended `.git` rather
-         than running `reset --all`.
+         shows `workspace_kind == directory`, refuse Store/maintenance commands,
+         `init`/`init --repair`, `reset --all`, fenced and unfenced
+         `workspace remove`, and `integration show` (when config or markers
+         exist) before any file-creating lease, marker, SHM or destructive
+         effect using that same distinct typed kind-conflict error excluded from
+         `is_invalid_current_state()`, with guidance advising the operator to
+         remove the unintended `.git` rather than running `reset --all`.
        - Otherwise resolve as `git_worktree` rooted at `G`.
   2. When native Git discovery cleanly returns `NonGitRepository`:
      - **Exact-root only (no upward walk)**: inspect `P` itself and never walk
@@ -511,7 +512,7 @@ numeric order, and every Task must keep `make test` green.
 | `DIRWS-002` | Pure `WorkspaceKindV1` in `podway-core`, closed `podway.workspace/v4` parsing in `podway-config` (immediately rejecting `workspace_kind: directory` at a Git root), and native exact-root directory resolver, strict `NonGitRepository` gate, symlinked-bare refusal, safe nofollow enumeration and bounded reads of intermediate `.podway` candidates, `/` and symlink-leaf refusal, and directory layout initializer (no `.podway/.gitignore`) in `podway-git` (section 4.2) |
 | `DIRWS-003` | Enrolled `sqlite-v18.sql` DDL, discriminated `workspace_state` binding, distinct typed kind-conflict error excluded from `is_invalid_current_state()`, non-creating read-only Store kind inspection (`create = false`) running before writer-digest and binding admission, kind-tagged maintenance markers (`v2`/`v3`), Engine Git-path Store 18 & marker transition (keeping `make test` green), pre-lease refusal of generations 1–17 and same-filename prior-schema markers with no SHM/lockfile write, frozen generation 17 dev & interrupted-marker fixtures, and `docs/specs/storage/sqlite-model.md` (section 4.3) |
 | `DIRWS-004` | Full `podway-engine` `directory` workspace wiring: `init`/`init --repair` (including `Current`-Store `v4` reconstruction and pre-populated `procedures/` / lock-file admission), `workspace show`/`repair`/`remove` (including explicit-path absent-`.podway` convergence), `doctor`, `reset --all` (`v4`, no `.gitignore`), complete config × Store maintenance matrix, same-root and intermediate-`.podway` ancestor `.git` conflict classification (before any file-creating lease/marker/SHM), precommit ancestor `.git` re-check, interrupted `directory init` `recovery-recipe/v3` (`resume_maintenance`) recovery, ordinary session/group/history/context execution, `integration show dolgorae`, and `git-worktree-and-filesystem.md` / `recovery-retention-and-maintenance.md` (sections 4.2–4.4) |
-| `DIRWS-005` | CLI single post-parse `--workspace` / `--worktree` normalization, pre-canonicalization symlink-leaf check, `init --workspace-kind`, replacing `workspace_removal_target` with the shared resolver and kind-aware removal text, help, shell completions, `README.md`, `cli-specification.md`, `json-contract.md`, `errors-and-exit-codes.md`, `integration-settings.md`, `observer-consumer-contract.md`, and `skills/use-podway/` + `skills/create-podway-procedure/` updates (sections 4.1, 4.4, 5) |
+| `DIRWS-005` | CLI single post-parse `--workspace` / `--worktree` normalization, pre-canonicalization symlink-leaf check, `init --workspace-kind`, replacing `workspace_removal_target` with the shared resolver and kind-aware removal text, updating `crates/podway-cli/src/command/render.rs` so `WORKSPACE_ID_CONFLICT` human hints distinguish kind conflicts (without suggesting `reset --all`) from binding mismatches, help, shell completions, `README.md`, `cli-specification.md`, `json-contract.md`, `errors-and-exit-codes.md`, `integration-settings.md`, `observer-consumer-contract.md`, `automation-client-contract.md` (`AUT-HOME-004`), `domain/domain-model.md`, and `skills/use-podway/` + `skills/create-podway-procedure/` updates (sections 4.1, 4.4, 5) |
 | `DIRWS-006` | Integrated qualification (`make test`, whole-Epic review), isolated end-to-end cross-project initiative qualification (child-to-parent XREFS direction, cross-cwd execution, full CLI `init`→`archive`→`reset`→`remove`→retry flow), generation 17 dev fixture check + release upgrade QA against the actual previous published release, durable owner promotion and dossier retirement preparation |
 
 External orchestration conventions (such as Aquarium choosing
@@ -526,13 +527,12 @@ specification, architecture rule and regression owner has a durable home.
 
 ### First-Task settlement items
 
-`DIRWS-001` settles each item below in ADR-0047 and updates this dossier before
-`DIRWS-002` starts.
+`DIRWS-001` settled both items below in [ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md) ahead of `DIRWS-002`.
 
-| Item ID | Item | Owning Task | Open Master question |
+| Item ID | Item | Status and settlement | Owning Task |
 |---|---|---|---|
-| D-01 | Pin the exact refusal error-code AND guidance-text table using existing catalog codes for every directory failure path: missing/non-workspace root, enclosing Git repository on `init --workspace-kind directory`, ancestor `.git` over a `directory` workspace, same-root `.git` conflict (advising `.git` removal rather than `reset --all`), filesystem root `/` or symlink target leaf, `v1`–`v3` or `git_worktree` config at a non-Git root, missing/corrupt config with valid `directory` Store, same-filename prior-schema marker, and moved/copied directory Store binding. | `DIRWS-001`, verified in `DIRWS-002`–`DIRWS-005` | None |
-| D-02 | Pin the exact canonical `WorkspaceInitV1` wire representation for `workspace_kind` so `init` exact-key replay and interrupted `init` intent matching stay unambiguous between `git_worktree` and `directory` under Store generation 18. | `DIRWS-001`, implemented in `DIRWS-003`–`DIRWS-004` | None |
+| D-01 | Pin the exact refusal error-code AND guidance-text table using existing catalog codes for every directory failure path: missing/non-workspace root, enclosing Git repository on `init --workspace-kind directory`, ancestor `.git` over a `directory` workspace, same-root `.git` conflict (advising `.git` removal rather than `reset --all`), filesystem root `/` or symlink target leaf, `v1`–`v3` or `git_worktree` config at a non-Git root, missing/corrupt config with valid `directory` Store, same-filename prior-schema marker, and moved/copied directory Store binding. | Settled in [ADR-0047 Settlement D-01](../architecture-decision-records/0047-standalone-directory-workspaces.md#settlement-d-01-directory-refusal-error-codes-and-kind-aware-guidance): pins existing 108-code catalog entries (`REQUEST_INVALID`, `NOT_A_GIT_WORKTREE`, `BARE_GIT_REPOSITORY`, `WORKSPACE_NOT_INITIALIZED`, `WORKSPACE_INIT_CONFLICT`, `WORKSPACE_ID_CONFLICT`, `WORKSPACE_PATH_UNSAFE`, `WORKSPACE_CONFIG_INVALID`, `WORKSPACE_CONTRACT_MISMATCH`, `WORKSPACE_MAINTENANCE`, `WORKSPACE_STATE_UNREADABLE`, `LEGACY_RUNTIME_STATE_UNSUPPORTED`, `WORKSPACE_SCHEMA_UNSUPPORTED`) with exact exit/retryability and kind-aware guidance for every directory failure path (keeping `details: {}` on `integration.show`). | `DIRWS-001`, verified in `DIRWS-002`–`DIRWS-005` |
+| D-02 | Pin the exact canonical `WorkspaceInitV1` wire representation for `workspace_kind` so `init` exact-key replay and interrupted `init` intent matching stay unambiguous between `git_worktree` and `directory` under Store generation 18. | Settled in [ADR-0047 Settlement D-02](../architecture-decision-records/0047-standalone-directory-workspaces.md#settlement-d-02-canonical-workspaceinitv1-wire-representation): `WorkspaceInitV1` (`#[serde(deny_unknown_fields)]`) serializes both `repair: bool` and explicit `workspace_kind` (`"git_worktree"` or `"directory"`) in `canonical_direct_slice_mutation_identity_v1` payload (`{"repair": <bool>, "workspace_kind": "git_worktree"}` or `{"repair": <bool>, "workspace_kind": "directory"}`) for all four candidate states under Store generation 18. | `DIRWS-001`, implemented in `DIRWS-003`–`DIRWS-004` |
 
 ## 7. Verification and release acceptance
 

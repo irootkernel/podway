@@ -1,7 +1,7 @@
 # ADR-0004: Store Task State Inside the Worktree
 
 - Status: Accepted
-- Superseded in part by: [ADR-0038](0038-remove-the-daemon.md)
+- Superseded in part by: [ADR-0038](0038-remove-the-daemon.md), [ADR-0047](0047-standalone-directory-workspaces.md)
 - Date: 2026-07-13
 
 ## Context

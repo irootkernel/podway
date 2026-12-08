@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-07-13
-- Superseded in part by: [ADR-0026](0026-retain-inactive-terminal-sessions.md)
+- Superseded in part by: [ADR-0026](0026-retain-inactive-terminal-sessions.md), [ADR-0047](0047-standalone-directory-workspaces.md)
 
 ## Context
 

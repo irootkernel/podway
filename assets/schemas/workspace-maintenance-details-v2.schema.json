@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:podway:schema:workspace-maintenance-details:v2",
+  "title": "Podway Workspace Maintenance Details v2",
+  "$comment": "Standalone directory and Git worktree maintenance details under ADR-0047.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "boundary",
+    "timeout_ms",
+    "recovery"
+  ],
+  "properties": {
+    "schema": {
+      "const": "podway.workspace-maintenance-details/v2"
+    },
+    "boundary": {
+      "enum": [
+        "maintenance_lock",
+        "intent_marker",
+        "reset_marker",
+        "removal_marker",
+        "predecessor_migration"
+      ]
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3600000
+    },
+    "recovery": {
+      "$ref": "urn:podway:schema:recovery-recipe:v3"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "boundary": {
+            "const": "maintenance_lock"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "refresh_state"
+                  },
+                  "command": {
+                    "const": "session.observe"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "diagnose_writer"
+                  },
+                  "command": {
+                    "const": "version"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "boundary": {
+            "const": "intent_marker"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "diagnose_writer"
+                  },
+                  "command": {
+                    "const": "version"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "resume_maintenance"
+                  },
+                  "command": {
+                    "const": "workspace.init"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "resume_maintenance"
+                  },
+                  "command": {
+                    "const": "workspace.reset_all"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "resume_maintenance"
+                  },
+                  "command": {
+                    "const": "workspace.remove"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "boundary": {
+            "const": "reset_marker"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "diagnose_writer"
+                  },
+                  "command": {
+                    "const": "version"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "resume_maintenance"
+                  },
+                  "command": {
+                    "const": "workspace.reset_all"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "boundary": {
+            "const": "removal_marker"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "diagnose_writer"
+                  },
+                  "command": {
+                    "const": "version"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "resume_maintenance"
+                  },
+                  "command": {
+                    "const": "workspace.remove"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "boundary": {
+            "const": "predecessor_migration"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "action": {
+                    "const": "diagnose_writer"
+                  },
+                  "command": {
+                    "const": "version"
+                  },
+                  "requires_explicit_authorization": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

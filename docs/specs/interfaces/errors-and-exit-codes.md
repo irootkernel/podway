@@ -209,7 +209,7 @@ Named details contain no admission or job facts.
 | Code or family | Current detail schema | Gen | Important facts |
 |---|---|---|---|
 | `WORKSPACE_BUSY` | `workspace-busy-details/v1` | 1, 2 | `boundary`: `connection_gate`, `sqlite_read_admission`, or `sqlite_write_lock`; `timeout_ms`, refresh |
-| `WORKSPACE_MAINTENANCE` | `workspace-maintenance-details/v1` | 1, 2 | Boundary, timeout, boundary-specific recovery |
+| `WORKSPACE_MAINTENANCE` | `workspace-maintenance-details/v1` (`v2` admitted via `oneOf`) | 1, 2 | Boundary, timeout, boundary-specific recovery (`v2` uses `recovery-recipe/v3` under ADR-0047) |
 | `LEGACY_RUNTIME_STATE_UNSUPPORTED` | `legacy-runtime-state-unsupported-details/v3` | 1, 2 | Store generation, marker names, authorized reset |
 | `WORKSPACE_CONTRACT_MISMATCH` | `workspace-contract-mismatch-details/v1` | 1 | Expected/actual writer manifest digest, diagnosis |
 | `WORKSPACE_CONTRACT_MISMATCH` (generation 2) | `workspace-contract-mismatch-details/v2` | 2 | Adds `actual_product_version` from the released-manifest table (null for an unknown digest); the recovery reason names the original writer |
@@ -355,8 +355,16 @@ than original-response replay.
 `podway.recovery-recipe/v2` contains exactly `action`, `command`, `argv`, `reason`,
 and `requires_explicit_authorization`; the recipe has no `schema` field.
 Argv has 2..10 nonempty strings of at most 256 Unicode scalars each; reason has
-at most 256. Recipes omit `--worktree`: retain the original selected worktree in
-the client's controlled invocation context.
+at most 256. Recipes omit `--worktree` and `--workspace`: retain the original
+selected workspace in the client's controlled invocation context.
+Under [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md),
+`DIRWS-001` registers `podway.recovery-recipe/v3` (adding 7- and 8-item
+path-free `podway --json init --workspace-kind directory [--repair] --idempotency-key <key>`
+`argv` forms), admits `podway.workspace-maintenance-details/v2` via `oneOf` in
+`error-v2.schema.json`, enrolls `legacy-runtime-state-unsupported-details/v4`
+and `workspace-schema-unsupported-details/v4` ahead of Store generation 18, and
+pins the D-01 directory refusal error-code and kind-aware guidance table while
+serving no directory runtime yet.
 
 | Owning condition | Allowed recipe | Authorization flag |
 |---|---|---|

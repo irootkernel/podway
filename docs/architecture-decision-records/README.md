@@ -14,10 +14,10 @@ narrative architecture and specifications when sources conflict.
 
 ## Index
 
-- [ADR-0001](0001-current-task-session-focus.md): focus on the current task session
+- [ADR-0001](0001-current-task-session-focus.md): focus on the current task session (superseded in part by ADR-0026 and ADR-0047)
 - [ADR-0002](0002-single-active-stage.md): one active stage attempt
 - [ADR-0003](0003-daemon-single-writer.md): daemon as sole normal writer (superseded by ADR-0038)
-- [ADR-0004](0004-worktree-local-state.md): worktree-local task state (superseded in part by ADR-0038)
+- [ADR-0004](0004-worktree-local-state.md): worktree-local task state (superseded in part by ADR-0038 and ADR-0047)
 - [ADR-0005](0005-rust-and-macos-first.md): Rust implementation and macOS delivery (superseded in part by ADR-0038)
 - [ADR-0006](0006-same-user-local-trust.md): same-user local trust (superseded in part by ADR-0038)
 - [ADR-0007](0007-stage-items-not-evidence-ledger.md): typed stage items
@@ -49,12 +49,12 @@ narrative architecture and specifications when sources conflict.
 - [ADR-0033](0033-name-unsatisfied-check-result-reasons.md): named unsatisfied check-result reasons
 - [ADR-0034](0034-unbounded-inactive-session-retention.md): remove fail-closed inactive-session retention
 - [ADR-0035](0035-host-neutral-supervised-delegation.md): host-neutral delegation foundation with explicit opt-in and Direct-work continuity (superseded in part by ADR-0038)
-- [ADR-0036](0036-use-canonical-git-paths-for-workspace-identity.md): canonical-path workspace identity with schema-v13 migration and reset recovery (superseded in part by ADR-0038)
+- [ADR-0036](0036-use-canonical-git-paths-for-workspace-identity.md): canonical-path workspace identity with schema-v13 migration and reset recovery (superseded in part by ADR-0038; extended by ADR-0047)
 - [ADR-0037](0037-bound-procedure-graphs-at-1024-nodes.md): bounded 1,024-node Procedure graphs
 - [ADR-0038](0038-remove-the-daemon.md): accepted daemon-free core with in-process Store transactions (superseded in part by ADR-0041)
 - [ADR-0039](0039-opt-in-contract-generations.md): opt-in contract generations with deprecation (superseded in part by ADR-0040 and the future AGENT selection in ADR-0043)
 - [ADR-0040](0040-deprecation-in-changelog-changed-section.md): record generation deprecation in the CHANGELOG Changed section
-- [ADR-0041](0041-user-integration-settings.md): explicit read-only user integration settings with worktree overrides (settings path superseded by ADR-0042); settings/query and repository-only metadata tooling implemented, with readiness closeout tracked by INTEG
+- [ADR-0041](0041-user-integration-settings.md): explicit read-only user integration settings with worktree overrides (settings path superseded by ADR-0042; extended by ADR-0047); settings/query and repository-only metadata tooling implemented, with readiness closeout tracked by INTEG
 - [ADR-0042](0042-separate-user-settings-namespace.md): fixed HOME-derived user settings outside the workspace configuration and removal namespace
 - [ADR-0043](0043-atomic-assessment-and-commit-bound-observations.md): accepted future atomic criterion batches and opt-in commit-bound observations; implementation remains planned under AGENT
 - [ADR-0044](0044-versioned-execution-groups.md): Accepted versioned execution groups,
@@ -66,6 +66,8 @@ narrative architecture and specifications when sources conflict.
 - [ADR-0046](0046-record-session-correlation-refs.md): Accepted session
   correlation refs, grammar and bounds, stderr ambient diagnostics, Store
   generation 17 and closed session-context read contract.
-- ADR-0047 remains reserved for DIRWS-001 of
-  [DIRWS](../roadmap/README.md#dirws-standalone-directory-workspaces). Use
-  ADR-0048 for any other new decision.
+- [ADR-0047](0047-standalone-directory-workspaces.md): Accepted opt-in standalone
+  non-Git directory workspaces, `--workspace` targeting, `podway.workspace/v4`,
+  kind-tagged maintenance markers, `recovery-recipe/v3`,
+  `workspace-maintenance-details/v2`, Store generation 18, D-01/D-02
+  settlements, and capability detection.

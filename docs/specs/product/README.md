@@ -2,7 +2,11 @@
 
 ## Goal
 
-Podway is a local procedure guard for one task in one Git worktree. It keeps
+Podway is a local procedure guard for one task in one workspace: a non-bare
+Git worktree by default, or an explicitly opted-in standalone non-Git directory
+workspace under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+(directory runtime to be delivered across DIRWS-002 through DIRWS-005). It keeps
 the active graph node, required inputs, goal criteria, decisions, and declared
 rework paths explicit without executing the work itself.
 
@@ -28,10 +32,11 @@ declared rework path applies.
 
 Podway ships one `podway` CLI. Its in-process Direct Engine reads one committed
 snapshot or commits a fenced mutation and its validated success outcome in the
-owning worktree. Native maintenance leases and SQLite serialize compatible
+owning workspace. Native maintenance leases and SQLite serialize compatible
 writers; there is no durable admission queue or FIFO guarantee. Authoritative
-task state and maintenance locks live under `.podway/runtime/`. Podway creates
-no daemon, socket, LaunchAgent, account state, or global workspace registry.
+task state and maintenance locks live under the owning workspace's
+`.podway/runtime/`. Podway creates no daemon, socket, LaunchAgent, account
+state, or global workspace registry.
 
 The current source accepts `podway.procedure/v3` and `podway.execution-group/v1`.
 It emits successful results through `podway.output/v4` and ships `analysis-v3`,
@@ -56,7 +61,7 @@ runtime state; ordinary Direct work remains independent of HOME and Dolgorae.
 4. Successful mutations commit atomically with fenced, idempotent outcomes;
    rejected mutations have no outcome and are re-evaluated on retry.
 5. Automation consumes versioned JSON and stable error codes.
-6. Worktree-local state is not copied into a global task ledger.
+6. Workspace-local state is not copied into a global task ledger.
 7. Same-user local trust prevents accidents; it is not a security boundary.
 
 ## Non-goals

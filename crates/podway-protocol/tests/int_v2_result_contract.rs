@@ -3407,6 +3407,7 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.legacy-runtime-state-unsupported-details/v1",
         "podway.legacy-runtime-state-unsupported-details/v2",
         "podway.legacy-runtime-state-unsupported-details/v3",
+        "podway.legacy-runtime-state-unsupported-details/v4",
         "podway.mutation-observation-result/v1",
         "podway.mutation-outcome-unknown-details/v3",
         "podway.next-result/v5",
@@ -3419,6 +3420,7 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.read-profile-result/v1",
         "podway.recoverable-v2-runtime-error-details/v2",
         "podway.recovery-recipe/v2",
+        "podway.recovery-recipe/v3",
         "podway.revision-conflict-details/v3",
         "podway.rework-result/v2",
         "podway.session-archive-limit-details/v2",
@@ -3447,14 +3449,19 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         "podway.workspace-contract-mismatch-details/v2",
         "podway.workspace-init-result/v2",
         "podway.workspace-maintenance-details/v1",
+        "podway.workspace-maintenance-details/v2",
         "podway.workspace-maintenance-intent-marker/v1",
+        "podway.workspace-maintenance-intent-marker/v2",
         "podway.workspace-recovery-details/v2",
         "podway.workspace-removal-marker/v2",
+        "podway.workspace-removal-marker/v3",
         "podway.workspace-removal-result/v2",
         "podway.workspace-reset-marker/v1",
+        "podway.workspace-reset-marker/v2",
         "podway.workspace-schema-unsupported-details/v1",
         "podway.workspace-schema-unsupported-details/v2",
         "podway.workspace-schema-unsupported-details/v3",
+        "podway.workspace-schema-unsupported-details/v4",
         "podway.workspace-uuid-mismatch-details/v3",
         "podway.writer-predecessor-declaration/v1",
     ]);
@@ -3463,6 +3470,289 @@ fn current_direct_registry_preserves_the_accepted_known_answer_family_inventory(
         .map(|entry| entry.schema)
         .collect::<BTreeSet<_>>();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn dirws001_closed_workspace_and_maintenance_schemas() {
+    for kind in ["git_worktree", "directory"] {
+        assert_valid(
+            "schemas/workspace-v4.schema.json",
+            &json!({
+                "schema": "podway.workspace/v4",
+                "workspace_kind": kind,
+                "procedure_paths": [".podway/procedures"],
+                "ui": {"show_stage_in_prompt": false},
+                "integrations": {"dolgorae": {"enabled": true}}
+            }),
+        );
+    }
+    for invalid_workspace in [
+        json!({"schema": "podway.workspace/v4"}),
+        json!({"schema": "podway.workspace/v4", "workspace_kind": "ssh"}),
+        json!({
+            "schema": "podway.workspace/v4",
+            "workspace_kind": "directory",
+            "default_preset": "sw-dev-v3"
+        }),
+        json!({
+            "schema": "podway.workspace/v4",
+            "workspace_kind": "directory",
+            "job_queue": {}
+        }),
+    ] {
+        assert_invalid("schemas/workspace-v4.schema.json", &invalid_workspace);
+    }
+
+    let answers: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/v2/protocol/current-contracts.json"
+    ))
+    .unwrap();
+    let git_identity = json!({
+        "workspace_kind": "git_worktree",
+        "root_path_bytes_base64url": "L3RtcC9wb2R3YXktZXhhbXBsZQ",
+        "common_dir_identity": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "worktree_admin_identity": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    });
+    let dir_identity = json!({
+        "workspace_kind": "directory",
+        "root_path_bytes_base64url": "L3RtcC9wb2R3YXktZXhhbXBsZQ",
+        "directory_root_identity": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    });
+    let mixed_identities = [
+        json!({
+            "workspace_kind": "directory",
+            "root_path_bytes_base64url": "L3RtcC9wb2R3YXktZXhhbXBsZQ",
+            "directory_root_identity": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "common_dir_identity": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }),
+        json!({
+            "workspace_kind": "git_worktree",
+            "root_path_bytes_base64url": "L3RtcC9wb2R3YXktZXhhbXBsZQ",
+            "directory_root_identity": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }),
+        json!({
+            "root_path_bytes_base64url": "L3RtcC9wb2R3YXktZXhhbXBsZQ",
+            "common_dir_identity": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "worktree_admin_identity": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }),
+    ];
+    for (schema, file) in [
+        (
+            "podway.workspace-reset-marker/v2",
+            "schemas/workspace-reset-marker-v2.schema.json",
+        ),
+        (
+            "podway.workspace-removal-marker/v3",
+            "schemas/workspace-removal-marker-v3.schema.json",
+        ),
+        (
+            "podway.workspace-maintenance-intent-marker/v2",
+            "schemas/workspace-maintenance-intent-marker-v2.schema.json",
+        ),
+    ] {
+        let base = answers["fixtures"][schema].clone();
+        for identity in [&git_identity, &dir_identity] {
+            let mut valid = base.clone();
+            valid["root_identity"] = identity.clone();
+            assert_valid(file, &valid);
+            assert!(validate_daemon_free_document_v1(schema, &valid));
+        }
+        for bad_identity in &mixed_identities {
+            let mut invalid = base.clone();
+            invalid["root_identity"] = bad_identity.clone();
+            assert_invalid(file, &invalid);
+            assert!(!validate_daemon_free_document_v1(schema, &invalid));
+        }
+    }
+
+    for argv in [
+        json!(["podway", "--json", "init", "--idempotency-key", "orig-key"]),
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--repair",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--workspace-kind",
+            "directory",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--workspace-kind",
+            "directory",
+            "--repair",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+    ] {
+        let recipe = json!({
+            "action": "resume_maintenance",
+            "command": "workspace.init",
+            "argv": argv,
+            "reason": "Resume interrupted workspace initialization with original key.",
+            "requires_explicit_authorization": true
+        });
+        assert_valid("schemas/recovery-recipe-v3.schema.json", &recipe);
+        assert!(validate_daemon_free_document_v1(
+            "podway.recovery-recipe/v3",
+            &recipe
+        ));
+        let details = json!({
+            "schema": "podway.workspace-maintenance-details/v2",
+            "boundary": "intent_marker",
+            "timeout_ms": 5000,
+            "recovery": recipe
+        });
+        assert!(validate_daemon_free_document_v1(
+            "podway.workspace-maintenance-details/v2",
+            &details
+        ));
+        let mut envelope = answers["fixtures"]["podway.error/v2"].clone();
+        envelope["code"] = json!("WORKSPACE_MAINTENANCE");
+        envelope["exit_code"] = json!(4);
+        envelope["retryable"] = json!(true);
+        envelope["details"] = details;
+        assert!(validate_daemon_free_document_v1(
+            "podway.error/v2",
+            &envelope
+        ));
+    }
+    for dir_argv in [
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--workspace-kind",
+            "directory",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--workspace-kind",
+            "directory",
+            "--repair",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+    ] {
+        let dir_recipe = json!({
+            "action": "resume_maintenance",
+            "command": "workspace.init",
+            "argv": dir_argv,
+            "reason": "Resume interrupted standalone directory init.",
+            "requires_explicit_authorization": true
+        });
+        let v1_details = json!({
+            "schema": "podway.workspace-maintenance-details/v1",
+            "boundary": "intent_marker",
+            "timeout_ms": 5000,
+            "recovery": dir_recipe
+        });
+        assert_invalid(
+            "schemas/workspace-maintenance-details-v1.schema.json",
+            &v1_details,
+        );
+        assert!(!validate_daemon_free_document_v1(
+            "podway.workspace-maintenance-details/v1",
+            &v1_details
+        ));
+        let mut envelope = answers["fixtures"]["podway.error/v2"].clone();
+        envelope["code"] = json!("WORKSPACE_MAINTENANCE");
+        envelope["exit_code"] = json!(4);
+        envelope["retryable"] = json!(true);
+        envelope["details"] = v1_details;
+        assert!(!validate_daemon_free_document_v1(
+            "podway.error/v2",
+            &envelope
+        ));
+    }
+    for bad_argv in [
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--workspace-kind",
+            "git_worktree",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+        json!([
+            "podway",
+            "--json",
+            "init",
+            "--workspace-kind",
+            "directory",
+            "--workspace",
+            "/tmp/forbidden-host-path",
+            "--idempotency-key",
+            "orig-key"
+        ]),
+    ] {
+        let bad_recipe = json!({
+            "action": "resume_maintenance",
+            "command": "workspace.init",
+            "argv": bad_argv,
+            "reason": "Bad init recipe.",
+            "requires_explicit_authorization": true
+        });
+        assert_invalid("schemas/recovery-recipe-v3.schema.json", &bad_recipe);
+        assert!(!validate_daemon_free_document_v1(
+            "podway.recovery-recipe/v3",
+            &bad_recipe
+        ));
+    }
+
+    let mut legacy_v4 =
+        answers["fixtures"]["podway.legacy-runtime-state-unsupported-details/v4"].clone();
+    for version in [1_u64, 16, 17] {
+        legacy_v4["store_schema_version"] = json!(version);
+        assert!(validate_daemon_free_document_v1(
+            "podway.legacy-runtime-state-unsupported-details/v4",
+            &legacy_v4
+        ));
+    }
+    for version in [0_u64, 18, 19] {
+        legacy_v4["store_schema_version"] = json!(version);
+        assert!(!validate_daemon_free_document_v1(
+            "podway.legacy-runtime-state-unsupported-details/v4",
+            &legacy_v4
+        ));
+    }
+
+    let mut newer_v4 =
+        answers["fixtures"]["podway.workspace-schema-unsupported-details/v4"].clone();
+    for version in [19_u64, u64::from(u32::MAX)] {
+        newer_v4["store_schema_version"] = json!(version);
+        assert!(validate_daemon_free_document_v1(
+            "podway.workspace-schema-unsupported-details/v4",
+            &newer_v4
+        ));
+    }
+    for (field, value) in [
+        ("store_schema_version", json!(18)),
+        ("supported_store_schema_version", json!(17)),
+        ("supported_store_schema_version", json!(19)),
+    ] {
+        let mut invalid = newer_v4.clone();
+        invalid[field] = value;
+        assert!(!validate_daemon_free_document_v1(
+            "podway.workspace-schema-unsupported-details/v4",
+            &invalid
+        ));
+    }
 }
 // Compare declarations before set conversion, so repeated memberships remain observable.
 type ResultMemberships = BTreeSet<(String, String)>;

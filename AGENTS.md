@@ -202,7 +202,9 @@ external consumer modification.
   for single-binary release identity and offline packaged contract verification.
 - `podway-store` owns direct SQLite persistence, atomic success outcomes, maintenance
   admission and writer-contract classification; `podway-git` owns read-only native
-  Git/worktree discovery.
+  Git/worktree discovery and standalone directory workspace discovery under
+  [ADR-0047](docs/architecture-decision-records/0047-standalone-directory-workspaces.md)
+  (directory runtime delivery tracked by DIRWS-002 through DIRWS-005).
 - `podway-presets` embeds and validates the reviewable YAML in `assets/presets/`.
 - `podway-engine` composes the typed Direct API, pure preparation/projections,
   native workspace and artifact access, and descriptor-safe maintenance protocols.
@@ -215,20 +217,25 @@ external consumer modification.
 
 #### Product and Runtime Invariants
 
-- Podway is a local procedure guard for one task in one Git worktree. It is not a
-  project manager, CI system, shell runner, Git mutation layer, arbitrary workflow
-  engine, evidence archive, AI runtime, or remote collaboration service.
+- Podway is a local procedure guard for one task in one workspace: a non-bare
+  Git worktree by default, or an explicitly opted-in standalone non-Git
+  directory workspace under
+  [ADR-0047](docs/architecture-decision-records/0047-standalone-directory-workspaces.md)
+  (contract registered in DIRWS-001; runtime delivered across DIRWS-002 through
+  DIRWS-005). It is not a project manager, CI system, shell runner, Git
+  mutation layer, arbitrary workflow engine, evidence archive, AI runtime, or
+  remote collaboration service.
 - Keep the Procedure v3 graph lifecycle ordered with one active attempt across
   the base and the selected execution group. Do not introduce parallel active
   nodes, undeclared routes, expressions, plugins, or execution hooks without
   a new accepted architecture decision and explicitly adopted work.
 - Podway enforces formal progression conditions; it does not execute the work or
   judge the semantic truth of recorded results.
-- Serialize direct mutations per worktree through the Engine and Store. Keep them
+- Serialize direct mutations per workspace through the Engine and Store. Keep them
   atomic, ordered, idempotent, and fail-closed on stale revisions, attempts,
   identities, writer contracts or unsupported state. Record only validated success
   outcomes in the same transaction as their state changes; rejections have none.
-- Keep authoritative task state and maintenance locks under the owning worktree's
+- Keep authoritative task state and maintenance locks under the owning workspace's
   `.podway/runtime/`. Podway neither reads nor creates user-global account or
   runtime state.
   [ADR-0041](docs/architecture-decision-records/0041-user-integration-settings.md)

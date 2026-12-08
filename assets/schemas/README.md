@@ -42,6 +42,26 @@ both contract generations under
 generation 17 refusal bounds alongside the retained closed `v1` and `v2`
 families.
 
+Under [ADR-0047](../../docs/architecture-decision-records/0047-standalone-directory-workspaces.md),
+`DIRWS-001` registers eight closed schemas ahead of standalone directory
+workspace runtime delivery (`DIRWS-002` through `DIRWS-005`):
+
+- `workspace-v4.schema.json` (`podway.workspace/v4`) adds required
+  `workspace_kind` (`"git_worktree"` or `"directory"`), carries forward
+  `procedure_paths`, `ui`, and `integrations.dolgorae`, and omits
+  `default_preset` and `job_queue`;
+- `workspace-reset-marker-v2.schema.json`,
+  `workspace-removal-marker-v3.schema.json`, and
+  `workspace-maintenance-intent-marker-v2.schema.json` replace the Git-only
+  `root_identity` with a closed `workspace_kind`-discriminated union;
+- `recovery-recipe-v3.schema.json` extends `workspace.init`
+  `resume_maintenance` with 7- and 8-item path-free `--workspace-kind directory`
+  `argv` forms, referenced by `workspace-maintenance-details-v2.schema.json`
+  (admitted via `oneOf` in `error-v2.schema.json`);
+- `legacy-runtime-state-unsupported-details-v4.schema.json` (`<= 17`) and
+  `workspace-schema-unsupported-details-v4.schema.json` (supported `18`, newer
+  `>= 19`) register the Store generation 18 refusal bounds ahead of `DIRWS-003`.
+
 Delegation documents, receipts, current projections and authoring views retain
 their semantic and byte bounds. `x-podway-max-utf8-bytes` records byte caps that
 JSON Schema `maxLength`, which counts Unicode characters, cannot enforce alone.

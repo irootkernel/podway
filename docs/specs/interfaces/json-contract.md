@@ -700,3 +700,38 @@ and `#/$defs/mutationObservation` in `output-v4.schema.json` for opt-in
   control scalars, 256-byte control `idempotency_key`, `warnings: []`) within
   the 1,048,576-byte output ceiling and 64-level nesting depth ceiling (inner
   stored envelope depth `<= 61`).
+
+## Standalone directory workspace contracts (`DIRWS-001`)
+
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+registers eight closed schemas ahead of standalone directory workspace runtime
+delivery (`DIRWS-002` through `DIRWS-005`) while leaving existing Git behavior,
+`podway.output/v4`, `podway.error/v2` top-level fields, and
+`assets/specifications/read-profile-v1.json` unchanged:
+
+- `podway.workspace/v4` (`assets/schemas/workspace-v4.schema.json`): closed
+  workspace configuration requiring `schema: "podway.workspace/v4"` and
+  `workspace_kind: "git_worktree" | "directory"`, carrying forward
+  `procedure_paths`, `ui`, and `integrations.dolgorae`, and omitting
+  `default_preset` and `job_queue`.
+- `podway.workspace-reset-marker/v2`, `podway.workspace-removal-marker/v3`, and
+  `podway.workspace-maintenance-intent-marker/v2`: closed maintenance markers
+  whose `root_identity` is a `oneOf` discriminated union keyed by
+  `workspace_kind` (`git_worktree` carries `common_dir_identity` and
+  `worktree_admin_identity`; `directory` carries `directory_root_identity`).
+- `podway.recovery-recipe/v3` and `podway.workspace-maintenance-details/v2`
+  (admitted alongside `v1` via `oneOf` in `error-v2.schema.json`): extends
+  `workspace.init` `resume_maintenance` with 7- and 8-item path-free `argv`
+  forms (`podway --json init --workspace-kind directory [--repair] --idempotency-key <key>`).
+- `podway.legacy-runtime-state-unsupported-details/v4` (`store_schema_version <= 17`)
+  and `podway.workspace-schema-unsupported-details/v4`
+  (`supported_store_schema_version: 18`, `store_schema_version >= 19`):
+  enrolled ahead of Store generation 18 (`DIRWS-003`).
+- Canonical `WorkspaceInitV1` wire identity (ADR-0047 D-02, wired with Store
+  generation 18 in `DIRWS-003` and `DIRWS-004`): serializes explicit
+  `{"repair": <bool>, "workspace_kind": "git_worktree" | "directory"}` in
+  `canonical_direct_slice_mutation_identity_v1`.
+- Official capability detection: orchestrators and observers detect standalone
+  directory workspace support via `podway version --json --identity` using the
+  pinned `contract_manifest_digest` or the first released Podway version
+  shipping DIRWS.

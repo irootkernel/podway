@@ -447,6 +447,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
         &["item.record_many"],
     ),
     result_schema_v2(
+        "podway.legacy-runtime-state-unsupported-details/v4",
+        "schemas/legacy-runtime-state-unsupported-details-v4.schema.json",
+        &[],
+    ),
+    result_schema_v2(
         "podway.legacy-runtime-state-unsupported-details/v3",
         "schemas/legacy-runtime-state-unsupported-details-v3.schema.json",
         &[],
@@ -527,6 +532,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
     result_schema_v2(
         "podway.recovery-recipe/v2",
         "schemas/recovery-recipe-v2.schema.json",
+        &[],
+    ),
+    result_schema_v2(
+        "podway.recovery-recipe/v3",
+        "schemas/recovery-recipe-v3.schema.json",
         &[],
     ),
     result_schema_v2(
@@ -673,8 +683,18 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
         &[],
     ),
     result_schema_v2(
+        "podway.workspace-maintenance-details/v2",
+        "schemas/workspace-maintenance-details-v2.schema.json",
+        &[],
+    ),
+    result_schema_v2(
         "podway.workspace-maintenance-intent-marker/v1",
         "schemas/workspace-maintenance-intent-marker-v1.schema.json",
+        &[],
+    ),
+    result_schema_v2(
+        "podway.workspace-maintenance-intent-marker/v2",
+        "schemas/workspace-maintenance-intent-marker-v2.schema.json",
         &[],
     ),
     result_schema_v2(
@@ -688,6 +708,11 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
         &[],
     ),
     result_schema_v2(
+        "podway.workspace-removal-marker/v3",
+        "schemas/workspace-removal-marker-v3.schema.json",
+        &[],
+    ),
+    result_schema_v2(
         "podway.workspace-removal-result/v2",
         "schemas/workspace-removal-result-v2.schema.json",
         &["workspace.remove"],
@@ -695,6 +720,16 @@ pub const DAEMON_FREE_DOCUMENT_SCHEMAS_V1: &[ResultSchemaContractV2] = &[
     result_schema_v2(
         "podway.workspace-reset-marker/v1",
         "schemas/workspace-reset-marker-v1.schema.json",
+        &[],
+    ),
+    result_schema_v2(
+        "podway.workspace-reset-marker/v2",
+        "schemas/workspace-reset-marker-v2.schema.json",
+        &[],
+    ),
+    result_schema_v2(
+        "podway.workspace-schema-unsupported-details/v4",
+        "schemas/workspace-schema-unsupported-details-v4.schema.json",
         &[],
     ),
     result_schema_v2(

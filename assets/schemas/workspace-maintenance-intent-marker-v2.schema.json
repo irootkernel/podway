@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:podway:schema:workspace-maintenance-intent-marker:v2",
+  "title": "Podway Workspace Maintenance Intent Marker v2",
+  "$comment": "Standalone directory and Git worktree maintenance contract under ADR-0047.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "operation_id",
+    "idempotency_key",
+    "request_digest",
+    "response_request_id",
+    "workspace_uuid",
+    "root_identity",
+    "contract_manifest_digest",
+    "created_at",
+    "command"
+  ],
+  "properties": {
+    "schema": {
+      "const": "podway.workspace-maintenance-intent-marker/v2"
+    },
+    "operation_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "request_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "response_request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "workspace_uuid": {
+      "oneOf": [
+        {
+          "type": "string",
+          "format": "uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workspace_uuid",
+        "force"
+      ],
+      "properties": {
+        "workspace_uuid": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "force": {
+          "type": "boolean"
+        }
+      }
+    },
+    "root_identity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workspace_kind",
+            "root_path_bytes_base64url",
+            "common_dir_identity",
+            "worktree_admin_identity"
+          ],
+          "properties": {
+            "workspace_kind": {
+              "const": "git_worktree"
+            },
+            "root_path_bytes_base64url": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 5462,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "common_dir_identity": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "worktree_admin_identity": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workspace_kind",
+            "root_path_bytes_base64url",
+            "directory_root_identity"
+          ],
+          "properties": {
+            "workspace_kind": {
+              "const": "directory"
+            },
+            "root_path_bytes_base64url": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 5462,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "directory_root_identity": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    },
+    "contract_manifest_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "command": {
+      "enum": [
+        "workspace.init",
+        "workspace.reset_all",
+        "workspace.remove",
+        "workspace.migrate"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "enum": [
+              "workspace.reset_all",
+              "workspace.remove"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "request"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "request"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "workspace.reset_all"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "properties": {
+              "force": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Superseded in part by: [ADR-0042](0042-separate-user-settings-namespace.md), only the user-settings location in decision 1.
+- Extended by: [ADR-0047](0047-standalone-directory-workspaces.md) (extends workspace-scoped integration settings resolution to exact-root standalone directory workspaces via `podway.workspace/v4`)
 - Date: 2026-11-01
 - Acceptance owner: Master, through approval of the exact INTEG design document diff
 - Supersedes in part: [ADR-0038](0038-remove-the-daemon.md), decision 7 only

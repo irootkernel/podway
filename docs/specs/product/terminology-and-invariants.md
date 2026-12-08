@@ -1,6 +1,10 @@
 # Terminology and Invariants
 
-- **Workspace:** one valid non-bare Git worktree with a stable Podway identity.
+- **Workspace:** one valid non-bare Git worktree by default, or an explicitly
+  opted-in standalone non-Git directory workspace under
+  [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+  (directory runtime to be delivered across DIRWS-002 through DIRWS-005), with a
+  stable Podway identity.
 - **Procedure:** one admitted immutable `podway.procedure/v3` base graph snapshot.
 - **Execution group:** a selected execution of an immutable
   `podway.execution-group/v1` graph, with its own run identity and retained lineage.
@@ -23,9 +27,9 @@ The implementation continuously enforces:
 - completion only after required items, blocker, evidence, and goal gates pass;
 - old-attempt values never satisfy a fresh attempt automatically;
 - exactly one session revision increment per successful state-changing mutation;
-- serialized compatible mutations per worktree, without promised FIFO order;
+- serialized compatible mutations per workspace, without promised FIFO order;
 - atomic, idempotent, fail-closed writes under explicit identity fences;
-- authoritative task state only under the owning worktree's `.podway/runtime/`;
+- authoritative task state only under the owning workspace's `.podway/runtime/`;
 - bounded input, output, collections, paths, journal and admission waits;
 - no Git mutation, network request, configured-command execution, or artifact bytes.
 

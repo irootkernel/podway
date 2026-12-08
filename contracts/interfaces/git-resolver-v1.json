@@ -1,4 +1,5 @@
 {
+  "$comment": "Preserves Git worktree resolution and registers standalone directory workspace resolution constraints under ADR-0047 (implemented in DIRWS-002).",
   "$id": "urn:podway:contract:interface:git-resolver:v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "allowed_dependencies": [
@@ -41,6 +42,8 @@
     {
       "constraints": [
         "engine_revalidates_store_binding",
+        "enumerate_intermediate_podway_candidates_nofollow_bounded",
+        "engine_owns_config_and_store_kind_conflict_classification",
         "durable_identity_defines_workspace_equality",
         "no_git_mutation_api",
         "paths_do_not_define_workspace_equality"
@@ -63,6 +66,36 @@
         "VFY-GIT-SELECTOR-REJECTION-V1",
         "VFY-GIT-WORKTREE-CONTAINMENT-V1"
       ]
+    },
+    {
+      "constraints": [
+        "exact_root_only_no_upward_walk",
+        "strict_non_git_repository_gate",
+        "reject_filesystem_root_and_symlink_leaf",
+        "reject_enclosing_bare_or_non_bare_git_including_symlinked_bare_markers",
+        "no_git_mutation_api",
+        "no_gitignore_creation_on_directory_layout",
+        "engine_owns_config_and_store_kind_conflict_classification"
+      ],
+      "error_type": "GitResolveErrorV1",
+      "inputs": [
+        {
+          "name": "selector",
+          "type": "WorktreeSelectorV1"
+        }
+      ],
+      "name": "resolve_directory",
+      "outcome_type": "Result<ValidatedDirectoryWorkspaceV1, GitResolveErrorV1>",
+      "requirement_ids": [
+        "ARC-005",
+        "SEC-002",
+        "AUT-DIRWS-002"
+      ],
+      "verification_ids": [
+        "VFY-DIRWS-EXACT-ROOT-V1",
+        "VFY-DIRWS-GIT-NESTING-V1",
+        "VFY-DIRWS-CONTAINMENT-V1"
+      ]
     }
   ],
   "owner_crate": "podway-git",
@@ -82,11 +115,41 @@
           "type": "LocalPlatformPathV1"
         }
       ],
-      "requires": "ValidatedWorktreeV1",
+      "requires": [
+        "ValidatedWorktreeV1",
+        "ValidatedDirectoryWorkspaceV1"
+      ],
       "scope": "validated_workspace_runtime"
     }
   },
   "type_definitions": {
+    "DirectoryRootIdentityV1": {
+      "domain_tag": "directory-root",
+      "encoding": "sha256_hex_prefixed",
+      "input": "lossless_canonical_root_path_bytes"
+    },
+    "DurableDirectoryIdentityV1": {
+      "fields": [
+        {
+          "name": "directory_root_identity",
+          "type": "DirectoryRootIdentityV1"
+        },
+        {
+          "name": "workspace_kind",
+          "type": "WorkspaceKindV1"
+        },
+        {
+          "name": "workspace_uuid",
+          "type": "WorkspaceUuidV1"
+        }
+      ]
+    },
+    "DurableWorkspaceIdentityV1": {
+      "one_of": [
+        "DurableWorktreeIdentityV1",
+        "DurableDirectoryIdentityV1"
+      ]
+    },
     "DurableWorktreeIdentityV1": {
       "fields": [
         {
@@ -115,6 +178,38 @@
         "non_local_input",
         "nul_byte",
         "oversize"
+      ]
+    },
+    "ValidatedDirectoryWorkspaceV1": {
+      "fields": [
+        {
+          "name": "containment_proof",
+          "type": "ContainmentProofV1"
+        },
+        {
+          "name": "directory_root_identity",
+          "type": "DirectoryRootIdentityV1"
+        },
+        {
+          "name": "durable_identity",
+          "type": "DurableDirectoryIdentityV1"
+        },
+        {
+          "name": "root_display_path",
+          "type": "DisplayPathV1"
+        },
+        {
+          "name": "root_path_bytes_base64url",
+          "type": "PathBytesBase64UrlV1"
+        },
+        {
+          "name": "workspace_kind",
+          "type": "WorkspaceKindV1"
+        },
+        {
+          "name": "workspace_runtime_paths",
+          "type": "WorkspaceRuntimePathsV1"
+        }
       ]
     },
     "ValidatedWorktreeV1": {
@@ -157,6 +252,12 @@
         }
       ]
     },
+    "WorkspaceKindV1": {
+      "variants": [
+        "git_worktree",
+        "directory"
+      ]
+    },
     "WorktreeSelectorV1": {
       "fields": [
         {
@@ -168,7 +269,7 @@
         {
           "name": "durable_identity",
           "required": false,
-          "type": "DurableWorktreeIdentityV1"
+          "type": "DurableWorkspaceIdentityV1"
         },
         {
           "name": "path_hint_bytes_base64url",
@@ -182,6 +283,9 @@
     }
   },
   "verification_ids": [
+    "VFY-DIRWS-CONTAINMENT-V1",
+    "VFY-DIRWS-EXACT-ROOT-V1",
+    "VFY-DIRWS-GIT-NESTING-V1",
     "VFY-GIT-IDENTITY-V1",
     "VFY-GIT-SELECTOR-REJECTION-V1",
     "VFY-GIT-WORKTREE-CONTAINMENT-V1"

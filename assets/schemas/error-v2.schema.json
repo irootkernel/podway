@@ -2785,7 +2785,14 @@
             "const": true
           },
           "details": {
-            "$ref": "urn:podway:schema:workspace-maintenance-details:v1"
+            "oneOf": [
+              {
+                "$ref": "urn:podway:schema:workspace-maintenance-details:v1"
+              },
+              {
+                "$ref": "urn:podway:schema:workspace-maintenance-details:v2"
+              }
+            ]
           }
         }
       }
