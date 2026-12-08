@@ -35,9 +35,16 @@ Among the two [cockpit consumer Epics](roadmap/README.md#cockpit-consumer-epics)
 the [observer consumer contract](specs/interfaces/observer-consumer-contract.md)
 and [PANEL integrated qualification](implementation-tips/testing.md#panel-integrated-qualification)
 retain the delivered read-only observer profile and verification.
-[XREFS](roadmap/README.md#xrefs-session-correlation-refs) is In Progress; it
-records correlation refs on a session at `start` and follows the
-[session correlation refs dossier](todo/TODO-podway-session-correlation-refs.md).
+[XREFS](roadmap/README.md#xrefs-session-correlation-refs) is Completed:
+[ADR-0046](architecture-decision-records/0046-record-session-correlation-refs.md),
+the [observer consumer contract](specs/interfaces/observer-consumer-contract.md),
+the [CLI specification](specs/interfaces/cli-specification.md),
+the [JSON contract](specs/interfaces/json-contract.md),
+the [SQLite model](specs/storage/sqlite-model.md), and
+[XREFS integrated qualification](implementation-tips/testing.md#xrefs-integrated-qualification)
+retain the delivered session correlation ref recording (`start --context-ref`,
+ambient `AQUARIUM_CONTEXT`), Store generation 17, and `context show` read
+contract and verification.
 [DIRWS](roadmap/README.md#dirws-standalone-directory-workspaces) is Planned
 after completed XREFS; it introduces explicitly opted-in standalone non-Git
 directory workspaces (`ADR-0047`, Store generation 18) and follows the

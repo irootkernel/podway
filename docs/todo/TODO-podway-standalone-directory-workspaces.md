@@ -429,7 +429,7 @@ unlisted combination fails closed; restoring a valid `podway.workspace/v4`
     `podway init --workspace-kind directory --workspace <dir>`.
   - Target repositories remain independent local Git worktrees (with their own
     Podway sessions) or remote SSH hosts. Because
-    [XREFS](../todo/TODO-podway-session-correlation-refs.md#42-recording-on-start)
+    [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md#recording-across-start-branches-r5-10)
     records refs immutably at `start` only, **each child sub-project session
     records the overarching initiative session's `aq:podway:session:<root-uuid>`
     (and optional caller-supplied external `root-session` / epic refs) when the
@@ -615,4 +615,4 @@ activation and any target release require separate owner authorization.
 - [Integration Settings](../specs/operations/integration-settings.md)
 - [Security and Trust](../specs/operations/security-and-trust.md)
 - [Release Upgrade QA](../implementation-tips/release-upgrade-qa.md)
-- [Session Correlation Refs Dossier](TODO-podway-session-correlation-refs.md) (temporary planning link until XREFS-006 retires the dossier and promotes durable XREFS owners)
+- [ADR-0046: Record Session Correlation Refs](../architecture-decision-records/0046-record-session-correlation-refs.md)

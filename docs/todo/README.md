@@ -107,10 +107,6 @@ must not use the release-program identifier as a synthetic epic or task prefix.
   [DIRWS](../roadmap/README.md#dirws-standalone-directory-workspaces): opt-in
   standalone non-Git directory workspaces (`ADR-0047`, Store generation 18),
   ordered after completed XREFS.
-- The [session correlation refs dossier](TODO-podway-session-correlation-refs.md)
-  records the design for
-  [XREFS](../roadmap/README.md#xrefs-session-correlation-refs): correlation refs
-  recorded on a session at `start`.
 - The [execution-group continuation dossier](TODO-podway-continuation-groups.md)
   records the shared design for
   [FRAME, GROUP, TRACE and ADOPT](../roadmap/README.md#execution-group-continuation-program).

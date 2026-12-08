@@ -2197,4 +2197,4 @@ matching `TMPDIR` when executing `e2e_xrefs006_qualification` against the
 release binary). Its local evidence records the binary SHA-256, both
 neutral-directory handshake responses, the enrolled manifest digest pin, and
 both `e2e_xrefs006_qualification` results. Independent whole-Epic validation
-and owner acceptance govern Epic closeout and retirement of the XREFS dossier.
+and owner acceptance complete Epic closeout and dossier retirement.
