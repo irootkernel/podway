@@ -578,6 +578,7 @@ fn context(command: &str) -> DirectErrorContextV1 {
         timeout_ms: 5000,
         generation: podway_protocol::ContractGenerationV1::Generation1,
         successor_store: false,
+        directory_target: false,
         maintenance: None,
     }
 }

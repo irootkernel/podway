@@ -31,19 +31,23 @@ use nix::{
     sys::stat::{Mode, SFlag},
     unistd::{UnlinkatFlags, getuid, unlinkat},
 };
-use podway_core::WorkspaceId;
+use podway_core::{WorkspaceId, WorkspaceKindV1};
 use podway_git::{
-    DiagnosticPathDisplayV1, DurableWorktreeIdentityV1 as GitWorktreeIdentityV1,
-    GitInvariantViolationV1, GitResolveErrorV1, GitResolverContractV1, LosslessPathV1,
-    NativeGitResolverV1, SelectorValidationErrorV1, ValidatedWorktreeV1, WorkspaceIdentityStateV1,
+    ContainmentMetadataV1, DiagnosticPathDisplayV1, DurableDirectoryIdentityV1,
+    DurableWorktreeIdentityV1 as GitWorktreeIdentityV1, GitInvariantViolationV1,
+    GitRepresentationProblemV1, GitResolveErrorV1, GitResolverContractV1, LocalPathPresenceV1,
+    LosslessPathV1, NativeGitResolverV1, PodwayCandidateHandleV1, SelectorValidationErrorV1,
+    ValidatedDirectoryWorkspaceV1, ValidatedWorktreeV1, WorkspaceIdentityStateV1,
     WorktreeMoveMetadataV1, WorktreeSelectorV1,
 };
 use podway_store::{
+    DurableWorkspaceIdentityV1 as StoreWorkspaceIdentityV1,
     DurableWorktreeIdentityV1 as StoreWorktreeIdentityV1, StoreValueErrorV1,
     ValidatedWorkspaceRootV1, WorkspaceBindingV1,
     direct_store::{
         DirectReadFailureV1, DirectReadSnapshotV1, DirectStoreClassificationV1, DirectStoreErrorV1,
-        DirectStoreV1, DirectWorkspaceLayoutV1, classify_direct_store_v1,
+        DirectStoreKindInspectionV1, DirectStoreV1, DirectWorkspaceLayoutV1,
+        classify_direct_store_v1, inspect_direct_store_workspace_kind_v1,
     },
 };
 
@@ -69,7 +73,7 @@ pub fn workspace_identity_fences_v1<'a>(
 ) -> impl Iterator<Item = &'a WorkspaceId> {
     expected_workspace_id.into_iter().chain(
         selector
-            .durable_identity()
+            .workspace_durable_identity()
             .map(|identity| identity.workspace_id()),
     )
 }
@@ -209,14 +213,14 @@ struct EmptyResidualPlanV1 {
 
 impl CapturedEmptyResidualV1 {
     pub(crate) fn capture(
-        worktree: &ValidatedWorktreeV1,
+        candidate: &ValidatedWorkspaceCandidateV1,
     ) -> Result<Self, WorkspaceRemovalFilesystemErrorV1> {
         #[cfg(unix)]
         {
-            let root = open_removal_root_v1(worktree)?;
+            let root = open_removal_root_v1(candidate)?;
             let device = root
                 .metadata()
-                .map_err(|source| removal_path_error("inspect worktree root", source))?
+                .map_err(|source| removal_path_error("inspect workspace root", source))?
                 .dev();
             let current_uid = getuid().as_raw();
             let podway = open_residual_child_v1(&root, ".podway", current_uid, device)?;
@@ -236,25 +240,25 @@ impl CapturedEmptyResidualV1 {
         }
         #[cfg(not(unix))]
         {
-            let _ = worktree;
+            let _ = candidate;
             Err(WorkspaceRemovalFilesystemErrorV1::UnsupportedPlatform)
         }
     }
 
     pub(crate) fn confirm_absent(
         &self,
-        worktree: &ValidatedWorktreeV1,
+        candidate: &ValidatedWorkspaceCandidateV1,
     ) -> Result<(), WorkspaceRemovalFilesystemErrorV1> {
         #[cfg(unix)]
         {
-            if !self.validate(worktree)? {
+            if !self.validate(candidate)? {
                 return Ok(());
             }
             Err(WorkspaceRemovalFilesystemErrorV1::UnsafePath)
         }
         #[cfg(not(unix))]
         {
-            let _ = worktree;
+            let _ = candidate;
             Err(WorkspaceRemovalFilesystemErrorV1::UnsupportedPlatform)
         }
     }
@@ -263,17 +267,17 @@ impl CapturedEmptyResidualV1 {
     /// of the whole original namespace permits convergence without more effects.
     pub(crate) fn remove(
         &self,
-        worktree: &ValidatedWorktreeV1,
+        candidate: &ValidatedWorkspaceCandidateV1,
         deadline: std::time::Instant,
-        revalidate_git: impl Fn() -> Result<(), WorkspaceRemovalFilesystemErrorV1>,
+        revalidate_workspace: impl Fn() -> Result<(), WorkspaceRemovalFilesystemErrorV1>,
         observer: impl Fn(crate::direct_maintenance::DirectMaintenanceBoundaryV1),
     ) -> Result<bool, WorkspaceRemovalFilesystemErrorV1> {
         #[cfg(unix)]
         {
             use crate::direct_maintenance::DirectMaintenanceBoundaryV1 as B;
             let validate = || {
-                revalidate_git()?;
-                self.validate(worktree)
+                revalidate_workspace()?;
+                self.validate(candidate)
             };
             let result = (|| {
                 if !validate()? {
@@ -365,7 +369,7 @@ impl CapturedEmptyResidualV1 {
         }
         #[cfg(not(unix))]
         {
-            let _ = (worktree, deadline, revalidate_git, observer);
+            let _ = (candidate, deadline, revalidate_workspace, observer);
             Err(WorkspaceRemovalFilesystemErrorV1::UnsupportedPlatform)
         }
     }
@@ -373,11 +377,9 @@ impl CapturedEmptyResidualV1 {
     #[cfg(unix)]
     fn validate(
         &self,
-        worktree: &ValidatedWorktreeV1,
+        candidate: &ValidatedWorkspaceCandidateV1,
     ) -> Result<bool, WorkspaceRemovalFilesystemErrorV1> {
-        NativeGitResolverV1::new()
-            .validate_open_worktree_root(worktree, &self.root)
-            .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
+        validate_open_candidate_root_v1(candidate, &self.root)?;
         let current = residual_stat_v1(&self.root, ".podway")?;
         let Some(current) = current else {
             return Ok(false);
@@ -666,9 +668,17 @@ impl ValidatedPodwayRemovalDirectoryV1 {
     pub fn open(
         worktree: &ValidatedWorktreeV1,
     ) -> Result<Option<Self>, WorkspaceRemovalFilesystemErrorV1> {
+        Self::open_candidate(&ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(
+            worktree.clone(),
+        )))
+    }
+
+    pub fn open_candidate(
+        candidate: &ValidatedWorkspaceCandidateV1,
+    ) -> Result<Option<Self>, WorkspaceRemovalFilesystemErrorV1> {
         #[cfg(unix)]
         {
-            let root = open_removal_root_v1(worktree)?;
+            let root = open_removal_root_v1(candidate)?;
             let podway = match openat(
                 &root,
                 ".podway",
@@ -686,7 +696,7 @@ impl ValidatedPodwayRemovalDirectoryV1 {
             };
             let root_metadata = root
                 .metadata()
-                .map_err(|source| removal_path_error("inspect worktree root", source))?;
+                .map_err(|source| removal_path_error("inspect workspace root", source))?;
             let podway_metadata = podway
                 .metadata()
                 .map_err(|source| removal_path_error("inspect .podway directory", source))?;
@@ -706,7 +716,69 @@ impl ValidatedPodwayRemovalDirectoryV1 {
         }
         #[cfg(not(unix))]
         {
-            let _ = worktree;
+            let _ = candidate;
+            Err(WorkspaceRemovalFilesystemErrorV1::UnsupportedPlatform)
+        }
+    }
+
+    /// Returns true if `.podway/config.yaml` is a directory (never unlinked by `reset --all`).
+    pub fn config_entry_is_directory(&self) -> Result<bool, WorkspaceRemovalFilesystemErrorV1> {
+        #[cfg(unix)]
+        {
+            validate_removal_ancestry_v1(
+                &self.root,
+                &self.podway,
+                self.podway_identity,
+                self.current_uid,
+                self.podway_identity.device,
+                &[],
+            )?;
+            match nix::sys::stat::fstatat(&self.podway, "config.yaml", AtFlags::AT_SYMLINK_NOFOLLOW)
+            {
+                Ok(stat) => {
+                    Ok((SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT) == SFlag::S_IFDIR)
+                }
+                Err(Errno::ENOENT) => Ok(false),
+                Err(source) => Err(removal_path_error(
+                    "inspect workspace configuration entry",
+                    source.into(),
+                )),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Err(WorkspaceRemovalFilesystemErrorV1::UnsupportedPlatform)
+        }
+    }
+
+    /// Removes a corrupt `.podway/config.yaml` during explicitly authorized directory
+    /// `reset --all` before writing the fresh default `podway.workspace/v4` config.
+    pub fn remove_corrupt_config_file(&self) -> Result<(), WorkspaceRemovalFilesystemErrorV1> {
+        #[cfg(unix)]
+        {
+            validate_removal_ancestry_v1(
+                &self.root,
+                &self.podway,
+                self.podway_identity,
+                self.current_uid,
+                self.podway_identity.device,
+                &[],
+            )?;
+            match unlinkat(&self.podway, "config.yaml", UnlinkatFlags::NoRemoveDir) {
+                Ok(()) | Err(Errno::ENOENT) => {}
+                Err(source) => {
+                    return Err(removal_path_error(
+                        "remove corrupt workspace configuration",
+                        source.into(),
+                    ));
+                }
+            }
+            self.podway
+                .sync_all()
+                .map_err(|source| removal_path_error("sync .podway directory", source))
+        }
+        #[cfg(not(unix))]
+        {
             Err(WorkspaceRemovalFilesystemErrorV1::UnsupportedPlatform)
         }
     }
@@ -1010,12 +1082,27 @@ impl ValidatedPodwayRemovalDirectoryV1 {
 }
 
 #[cfg(unix)]
+fn validate_open_candidate_root_v1(
+    candidate: &ValidatedWorkspaceCandidateV1,
+    root: &File,
+) -> Result<(), WorkspaceRemovalFilesystemErrorV1> {
+    let resolver = NativeGitResolverV1::new();
+    match candidate {
+        ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => resolver
+            .validate_open_worktree_root(worktree, root)
+            .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath),
+        ValidatedWorkspaceCandidateV1::Directory(directory) => resolver
+            .validate_open_directory_root(directory, root)
+            .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath),
+    }
+}
+
+#[cfg(unix)]
 fn open_removal_root_v1(
-    worktree: &ValidatedWorktreeV1,
+    candidate: &ValidatedWorkspaceCandidateV1,
 ) -> Result<File, WorkspaceRemovalFilesystemErrorV1> {
-    let root_bytes = worktree
-        .roots()
-        .worktree_root()
+    let root_bytes = candidate
+        .root()
         .decode_path_bytes()
         .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
     let root_path = PathBuf::from(OsString::from_vec(root_bytes));
@@ -1025,11 +1112,9 @@ fn open_removal_root_v1(
             OFlag::O_CLOEXEC | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_RDONLY,
             Mode::empty(),
         )
-        .map_err(|source| removal_path_error("open worktree root", source.into()))?,
+        .map_err(|source| removal_path_error("open workspace root", source.into()))?,
     );
-    NativeGitResolverV1::new()
-        .validate_open_worktree_root(worktree, &root)
-        .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
+    validate_open_candidate_root_v1(candidate, &root)?;
     Ok(root)
 }
 
@@ -1427,6 +1512,125 @@ pub enum WorkspaceGitObservationV1 {
     CandidateRevalidation,
 }
 
+/// Controls whether `check_git_directory_conflicts` inspects SQLite Store kind on
+/// intermediate `.podway` candidates and/or `G/.podway`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GitConflictStoreInspectionV1 {
+    /// Inspect both intermediate candidates (`P..G`) and `G/.podway` Stores (pre-lease paths).
+    All,
+    /// Ordinary existing-workspace resolution (`existing_store`): inspect intermediate
+    /// candidates (`P..G`) Stores always, and inspect `G/.podway` Store only when
+    /// `G/.podway/config.yaml` is absent or invalid (when `G/.podway/config.yaml` is valid
+    /// `git_worktree`, the caller's own Store open verifies `workspace_kind` without a second
+    /// SQLite open or exclusive lease).
+    OrdinaryExisting,
+    /// Pre-lease maintenance path (`reset`/`remove`): inspect intermediate candidates (`P..G`)
+    /// Stores always, and inspect `G/.podway` Store pre-lease only when its lockfiles are absent
+    /// (when both lockfiles already exist, `ExclusiveMaintenanceLeaseV1` acquires `.podway/runtime/`
+    /// first without creating files, then inspects `G/.podway` Store kind under the exclusive lease).
+    MaintenancePreLease,
+    /// Inspect only intermediate candidates (`P..G`) Stores; skip `G/.podway` Store because
+    /// the caller already holds `ExclusiveMaintenanceLeaseV1` on `G/.podway` (config and
+    /// marker checks still run on `G/.podway`).
+    IntermediateOnly,
+    /// Never open any Store or take any maintenance lease (`integration show`,
+    /// `precheck_direct_removal_v1`, `observe_maintenance_snapshot`).
+    None,
+}
+
+/// Classification of `.podway/config.yaml` on a standalone directory workspace.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DirectoryConfigStateV1 {
+    Absent,
+    ValidDirectory(podway_config::WorkspaceConfigV1),
+    WrongKindGitWorktree,
+    Corrupt,
+}
+
+/// Specific standalone directory configuration failure for ADR-0047 Settlement D-01 guidance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DirectoryConfigInvalidReasonV1 {
+    /// `v1`–`v3` or `v4` (`workspace_kind: git_worktree`) config at a non-Git directory root.
+    WrongKindGitWorktree,
+    /// Missing `.podway/config.yaml` with a valid current-generation directory Store.
+    MissingWithStore,
+    /// Missing `.podway/config.yaml` with residuals only on `reset --all`.
+    MissingForReset,
+    /// Missing or corrupt `.podway/config.yaml` paired with legacy, unreadable, or mismatched Store
+    /// on `reset --all` (requires restoring a valid `v4` directory config before resetting).
+    ConfigRequiredForReset,
+    /// Corrupt or invalid YAML `.podway/config.yaml` on a standalone directory workspace.
+    Corrupt,
+}
+
+/// A validated workspace candidate discovered before Store admission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ValidatedWorkspaceCandidateV1 {
+    GitWorktree(Box<ValidatedWorktreeV1>),
+    Directory(Box<ValidatedDirectoryWorkspaceV1>),
+}
+
+impl ValidatedWorkspaceCandidateV1 {
+    pub const fn workspace_kind(&self) -> WorkspaceKindV1 {
+        match self {
+            Self::GitWorktree(_) => WorkspaceKindV1::GitWorktree,
+            Self::Directory(_) => WorkspaceKindV1::Directory,
+        }
+    }
+
+    pub fn root(&self) -> &LosslessPathV1 {
+        match self {
+            Self::GitWorktree(worktree) => worktree.roots().worktree_root(),
+            Self::Directory(directory) => directory.root(),
+        }
+    }
+
+    pub fn containment(&self) -> &ContainmentMetadataV1 {
+        match self {
+            Self::GitWorktree(worktree) => worktree.containment(),
+            Self::Directory(directory) => directory.containment(),
+        }
+    }
+
+    pub fn as_git_worktree(&self) -> Option<&ValidatedWorktreeV1> {
+        match self {
+            Self::GitWorktree(worktree) => Some(worktree),
+            Self::Directory(_) => None,
+        }
+    }
+
+    pub fn as_directory(&self) -> Option<&ValidatedDirectoryWorkspaceV1> {
+        match self {
+            Self::GitWorktree(_) => None,
+            Self::Directory(directory) => Some(directory),
+        }
+    }
+
+    pub fn marker_root_identity(&self) -> serde_json::Value {
+        match self {
+            Self::GitWorktree(worktree) => serde_json::json!({
+                "workspace_kind": "git_worktree",
+                "root_path_bytes_base64url": worktree.roots().worktree_root().path_bytes_base64url().as_str(),
+                "common_dir_identity": worktree.identity().common_directory_fingerprint(),
+                "worktree_admin_identity": worktree.identity().worktree_administration_fingerprint(),
+            }),
+            Self::Directory(directory) => serde_json::json!({
+                "workspace_kind": "directory",
+                "root_path_bytes_base64url": directory.root().path_bytes_base64url().as_str(),
+                "directory_root_identity": directory.directory_root_identity(),
+            }),
+        }
+    }
+
+    pub fn same_transient_object_evidence(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::GitWorktree(a), Self::GitWorktree(b)) => a.same_transient_object_evidence(b),
+            (Self::Directory(a), Self::Directory(b)) => a.same_transient_object_evidence(b),
+            _ => false,
+        }
+    }
+}
+
 /// Exact failures that prevent a workspace from receiving direct execution authority.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkspaceResolutionErrorV1 {
@@ -1439,6 +1643,13 @@ pub enum WorkspaceResolutionErrorV1 {
     },
     ExistingBindingMissing,
     WorkspaceConfigInvalid,
+    DirectoryConfigInvalid(DirectoryConfigInvalidReasonV1),
+    DirectoryConfigMissingOnInit,
+    DirectoryNotInitialized,
+    AncestorGitDirectoryConflict,
+    SameRootGitDirectoryConflict,
+    IntermediatePodwayUnreadable,
+    DirectoryStoreIdentityMismatch,
     BootstrapBindingAlreadyPresent,
     ExpectedWorkspaceUuidMismatch {
         expected: WorkspaceId,
@@ -1457,8 +1668,8 @@ pub enum WorkspaceResolutionErrorV1 {
         actual: WorkspaceIdentityStateV1,
     },
     RevalidatedStoreIdentityMismatch {
-        expected: Box<StoreWorktreeIdentityV1>,
-        actual: Box<StoreWorktreeIdentityV1>,
+        expected: Box<StoreWorkspaceIdentityV1>,
+        actual: Box<StoreWorkspaceIdentityV1>,
     },
     StoredRootPathInvalid {
         source: SelectorValidationErrorV1,
@@ -1483,9 +1694,27 @@ impl fmt::Display for WorkspaceResolutionErrorV1 {
             Self::Git { observation, .. } => {
                 write!(formatter, "{observation} Git observation failed")
             }
-            Self::WorkspaceConfigInvalid => {
+            Self::WorkspaceConfigInvalid | Self::DirectoryConfigInvalid(_) => {
                 formatter.write_str("workspace configuration is invalid")
             }
+            Self::DirectoryConfigMissingOnInit => {
+                formatter.write_str("standalone directory workspace is missing .podway/config.yaml")
+            }
+            Self::DirectoryNotInitialized => {
+                formatter.write_str("standalone directory workspace is not initialized")
+            }
+            Self::AncestorGitDirectoryConflict => formatter.write_str(
+                "standalone directory workspace conflicts with an enclosing ancestor Git repository",
+            ),
+            Self::SameRootGitDirectoryConflict => formatter.write_str(
+                "workspace root contains both .git metadata and a standalone directory workspace",
+            ),
+            Self::IntermediatePodwayUnreadable => formatter.write_str(
+                "intermediate subdirectory .podway entry could not be inspected",
+            ),
+            Self::DirectoryStoreIdentityMismatch => formatter.write_str(
+                "standalone directory workspace identity conflicts with the stored root",
+            ),
             Self::ExistingBindingMissing => {
                 formatter.write_str("workspace database is missing for existing resolution")
             }
@@ -1499,12 +1728,12 @@ impl fmt::Display for WorkspaceResolutionErrorV1 {
                 "workspace database binding does not match the preliminary Git observation",
             ),
             Self::PreliminaryIdentityWasNotCandidate { .. } => formatter
-                .write_str("preliminary Git observation did not produce a candidate identity"),
+                .write_str("preliminary observation did not produce a candidate identity"),
             Self::RevalidatedIdentityStateMismatch { .. } => {
-                formatter.write_str("revalidated Git identity has an unexpected binding state")
+                formatter.write_str("revalidated workspace identity has an unexpected binding state")
             }
             Self::RevalidatedStoreIdentityMismatch { .. } => {
-                formatter.write_str("revalidated Git identity disagrees with the durable binding")
+                formatter.write_str("revalidated workspace identity disagrees with the durable binding")
             }
             Self::StoredRootPathInvalid { .. } => formatter
                 .write_str("stored validated root cannot be used as a canonical native path"),
@@ -1517,7 +1746,7 @@ impl fmt::Display for WorkspaceResolutionErrorV1 {
                 formatter.write_str("runtime database paths require Unix native path support")
             }
             Self::RuntimeDatabasePathChangedDuringResolution => {
-                formatter.write_str("runtime database path changed during Git revalidation")
+                formatter.write_str("runtime database path changed during revalidation")
             }
             Self::WorkspaceRootConversion { .. } => formatter
                 .write_str("validated workspace root cannot be converted for Store binding"),
@@ -1535,6 +1764,13 @@ impl Error for WorkspaceResolutionErrorV1 {
             | Self::WorkspaceRootPathInvalid { .. }
             | Self::RuntimeDirectoryPathInvalid { .. }
             | Self::WorkspaceConfigInvalid
+            | Self::DirectoryConfigInvalid(_)
+            | Self::DirectoryConfigMissingOnInit
+            | Self::DirectoryNotInitialized
+            | Self::AncestorGitDirectoryConflict
+            | Self::SameRootGitDirectoryConflict
+            | Self::IntermediatePodwayUnreadable
+            | Self::DirectoryStoreIdentityMismatch
             | Self::ExistingBindingMissing
             | Self::BootstrapBindingAlreadyPresent
             | Self::ExpectedWorkspaceUuidMismatch { .. }
@@ -1560,12 +1796,12 @@ impl fmt::Display for WorkspaceGitObservationV1 {
 
 /// A fully validated workspace prepared for the caller's subsequent Store open or update.
 ///
-/// Display text is never identity. Canonical Git path bytes feed the durable fingerprints, while
+/// Display text is never identity. Canonical path bytes feed the durable fingerprints, while
 /// `database_path` is only the exact local SQLite location opened after resolution succeeds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedWorkspaceV1 {
-    worktree: ValidatedWorktreeV1,
-    store_identity: StoreWorktreeIdentityV1,
+    workspace: ValidatedWorkspaceCandidateV1,
+    store_identity: StoreWorkspaceIdentityV1,
     workspace_root: ValidatedWorkspaceRootV1,
     database_path: PathBuf,
     move_metadata: WorktreeMoveMetadataV1,
@@ -1573,16 +1809,17 @@ pub struct ResolvedWorkspaceV1 {
 }
 
 impl ResolvedWorkspaceV1 {
-    fn new(
+    fn new_git(
         worktree: ValidatedWorktreeV1,
         database_path: PathBuf,
         schema_generation: u32,
     ) -> Result<Self, WorkspaceResolutionErrorV1> {
-        let store_identity = store_identity_from_git(worktree.identity());
+        let store_identity =
+            StoreWorkspaceIdentityV1::GitWorktree(store_identity_from_git(worktree.identity()));
         let workspace_root = store_root_from_worktree(&worktree)?;
         let move_metadata = worktree.move_metadata().clone();
         Ok(Self {
-            worktree,
+            workspace: ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(worktree)),
             store_identity,
             workspace_root,
             database_path,
@@ -1591,12 +1828,75 @@ impl ResolvedWorkspaceV1 {
         })
     }
 
-    pub fn worktree(&self) -> &ValidatedWorktreeV1 {
-        &self.worktree
+    fn new_directory(
+        directory: ValidatedDirectoryWorkspaceV1,
+        database_path: PathBuf,
+        schema_generation: u32,
+    ) -> Result<Self, WorkspaceResolutionErrorV1> {
+        let store_identity = StoreWorkspaceIdentityV1::Directory {
+            workspace_uuid: directory.identity().workspace_id().clone(),
+            directory_root_identity: directory.directory_root_identity().clone(),
+        };
+        let workspace_root = store_root_from_directory(&directory)?;
+        let move_metadata = WorktreeMoveMetadataV1::stationary(directory.root().clone());
+        Ok(Self {
+            workspace: ValidatedWorkspaceCandidateV1::Directory(Box::new(directory)),
+            store_identity,
+            workspace_root,
+            database_path,
+            move_metadata,
+            schema_generation,
+        })
     }
 
-    pub fn store_identity(&self) -> &StoreWorktreeIdentityV1 {
+    pub const fn workspace_kind(&self) -> WorkspaceKindV1 {
+        self.workspace.workspace_kind()
+    }
+
+    pub fn workspace(&self) -> &ValidatedWorkspaceCandidateV1 {
+        &self.workspace
+    }
+
+    pub fn root(&self) -> &LosslessPathV1 {
+        self.workspace.root()
+    }
+
+    pub fn root_display(&self) -> &str {
+        self.workspace.root().display().as_str()
+    }
+
+    pub fn workspace_uuid(&self) -> &WorkspaceId {
+        self.store_identity.workspace_uuid()
+    }
+
+    pub fn workspace_identity(&self) -> &StoreWorkspaceIdentityV1 {
         &self.store_identity
+    }
+
+    pub fn git_worktree(&self) -> Option<&ValidatedWorktreeV1> {
+        self.workspace.as_git_worktree()
+    }
+
+    pub fn directory(&self) -> Option<&ValidatedDirectoryWorkspaceV1> {
+        self.workspace.as_directory()
+    }
+
+    /// Returns the Git worktree for `git_worktree` resolutions.
+    /// Kind-safe callers should use [`Self::workspace`], [`Self::root`], [`Self::git_worktree`], or [`Self::directory`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn worktree(&self) -> &ValidatedWorktreeV1 {
+        self.workspace
+            .as_git_worktree()
+            .expect("git_worktree requested on a directory workspace resolution")
+    }
+
+    /// Returns the Git worktree store identity for `git_worktree` resolutions.
+    /// Kind-safe callers should use [`Self::workspace_identity`] or [`Self::workspace_uuid`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn store_identity(&self) -> &StoreWorktreeIdentityV1 {
+        self.store_identity
+            .git_worktree()
+            .expect("git_worktree store identity requested on a directory workspace resolution")
     }
 
     pub fn workspace_root(&self) -> &ValidatedWorkspaceRootV1 {
@@ -1687,16 +1987,29 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         self.execution_groups
     }
 
-    fn store_layout(
+    fn store_layout_for_root(
         &self,
-        worktree: &ValidatedWorktreeV1,
+        root: ValidatedWorkspaceRootV1,
     ) -> Result<DirectWorkspaceLayoutV1, DirectWorkspaceResolutionErrorV1> {
-        let root = store_root_from_worktree(worktree)?;
         #[cfg(any(test, feature = "test-support"))]
         if !self.execution_groups {
             return Ok(DirectWorkspaceLayoutV1::for_v15_fixture(root)?);
         }
         Ok(DirectWorkspaceLayoutV1::new(root)?)
+    }
+
+    fn store_layout(
+        &self,
+        worktree: &ValidatedWorktreeV1,
+    ) -> Result<DirectWorkspaceLayoutV1, DirectWorkspaceResolutionErrorV1> {
+        self.store_layout_for_root(store_root_from_worktree(worktree)?)
+    }
+
+    fn store_layout_for_directory(
+        &self,
+        directory: &ValidatedDirectoryWorkspaceV1,
+    ) -> Result<DirectWorkspaceLayoutV1, DirectWorkspaceResolutionErrorV1> {
+        self.store_layout_for_root(store_root_from_directory(directory)?)
     }
 
     pub(crate) fn initial_workspace_config(&self) -> &'static [u8] {
@@ -1705,6 +2018,20 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
             return podway_config::V15_FIXTURE_WORKSPACE_CONFIG_YAML_V1;
         }
         podway_config::DEFAULT_WORKSPACE_CONFIG_YAML_V1
+    }
+
+    /// Always renders `podway.workspace/v4` through `podway_config::render_directory_workspace_config_yaml_v4`.
+    pub(crate) fn initial_directory_workspace_config(
+        &self,
+    ) -> Result<Vec<u8>, WorkspaceResolutionErrorV1> {
+        podway_config::render_directory_workspace_config_yaml_v4(
+            &podway_config::WorkspaceConfigV1::default_directory_v4(),
+        )
+        .map_err(|_| {
+            WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                DirectoryConfigInvalidReasonV1::Corrupt,
+            )
+        })
     }
 
     /// Explicit instrumentation of actual Store boundaries; no product flags.
@@ -1764,7 +2091,9 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
                 GitResolveErrorV1::Invariant {
                     problem: podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
                 } | GitResolveErrorV1::Representation {
-                    problem: podway_git::GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+                    problem:
+                        podway_git::GitRepresentationProblemV1::UnsupportedRepositoryLayout
+                        | podway_git::GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
                 }
             );
             if !transient || retries == 0 {
@@ -1780,6 +2109,419 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         }
     }
 
+    fn resolve_directory_preliminary(
+        &self,
+        selector: &WorktreeSelectorV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, WorkspaceResolutionErrorV1> {
+        let candidate = preliminary_selector(selector)?;
+        let mut retries = 7;
+        loop {
+            let source = match self.git_resolver.resolve_directory(candidate.clone()) {
+                Ok(directory) => return Ok(directory),
+                Err(source) => source,
+            };
+            let transient = matches!(
+                source,
+                GitResolveErrorV1::Invariant {
+                    problem: podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                } | GitResolveErrorV1::Representation {
+                    problem:
+                        podway_git::GitRepresentationProblemV1::UnsupportedRepositoryLayout
+                        | podway_git::GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+                }
+            );
+            if !transient || retries == 0 {
+                return Err(WorkspaceResolutionErrorV1::Git {
+                    observation: WorkspaceGitObservationV1::Preliminary,
+                    source,
+                });
+            }
+            retries -= 1;
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+    }
+
+    fn inspect_directory_podway_stable(
+        &self,
+        directory: &ValidatedDirectoryWorkspaceV1,
+        deadline: std::time::Instant,
+        map_transient_to_maintenance: bool,
+        for_integration: bool,
+    ) -> Result<Option<PodwayCandidateHandleV1>, DirectWorkspaceResolutionErrorV1> {
+        let mut retries = 7;
+        loop {
+            let result = if for_integration {
+                NativeGitResolverV1::new().inspect_directory_podway_for_integration(directory)
+            } else {
+                NativeGitResolverV1::new().inspect_directory_podway(directory)
+            };
+            match result {
+                Ok(handle) => return Ok(handle),
+                Err(source) => {
+                    let transient = matches!(
+                        source,
+                        GitResolveErrorV1::Invariant {
+                            problem:
+                                podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                        } | GitResolveErrorV1::Representation {
+                            problem:
+                                podway_git::GitRepresentationProblemV1::UnsupportedRepositoryLayout
+                                | podway_git::GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+                        }
+                    );
+                    if transient && retries > 0 && std::time::Instant::now() < deadline {
+                        retries -= 1;
+                        std::thread::sleep(std::time::Duration::from_micros(500));
+                        continue;
+                    }
+                    if matches!(
+                        source,
+                        GitResolveErrorV1::Invariant {
+                            problem:
+                                podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                        }
+                    ) && map_transient_to_maintenance
+                    {
+                        return Err(DirectWorkspaceResolutionErrorV1::Store(
+                            DirectStoreErrorV1::Maintenance,
+                        ));
+                    }
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source,
+                    }
+                    .into());
+                }
+            }
+        }
+    }
+
+    /// ADR-0047 §4.2 conflict guard: before any file-creating lease, marker, SHM, or destructive
+    /// effect on a Git-discovered worktree `G`, inspect intermediate `.podway` candidates along
+    /// `P .. G` (excluding `G`) and `G/.podway` itself for any standalone `directory` workspace.
+    fn check_git_directory_conflicts(
+        &self,
+        selector_path: &LosslessPathV1,
+        worktree: &ValidatedWorktreeV1,
+        deadline: std::time::Instant,
+        store_inspection: GitConflictStoreInspectionV1,
+    ) -> Result<(), DirectWorkspaceResolutionErrorV1> {
+        self.check_git_directory_conflicts_inner(
+            selector_path,
+            worktree,
+            deadline,
+            store_inspection,
+            false,
+        )
+    }
+
+    fn check_git_directory_conflicts_inner(
+        &self,
+        selector_path: &LosslessPathV1,
+        worktree: &ValidatedWorktreeV1,
+        deadline: std::time::Instant,
+        store_inspection: GitConflictStoreInspectionV1,
+        for_integration: bool,
+    ) -> Result<(), DirectWorkspaceResolutionErrorV1> {
+        // Synthetic unit-test fixtures constructed via `ValidatedWorktreeV1::new` carry no
+        // request-local descriptors; real native resolutions always carry native evidence.
+        if !worktree.same_transient_object_evidence(worktree) {
+            return Ok(());
+        }
+        let inspect_intermediate_store = matches!(
+            store_inspection,
+            GitConflictStoreInspectionV1::All
+                | GitConflictStoreInspectionV1::OrdinaryExisting
+                | GitConflictStoreInspectionV1::MaintenancePreLease
+                | GitConflictStoreInspectionV1::IntermediateOnly
+        );
+        let inspect_root_store = matches!(store_inspection, GitConflictStoreInspectionV1::All);
+        let inspect_root_store_when_not_valid_git = matches!(
+            store_inspection,
+            GitConflictStoreInspectionV1::OrdinaryExisting
+        );
+        let inspect_root_store_if_locks_absent = matches!(
+            store_inspection,
+            GitConflictStoreInspectionV1::MaintenancePreLease
+        );
+        let map_candidate_error = |source: GitResolveErrorV1| -> DirectWorkspaceResolutionErrorV1 {
+            if store_inspection != GitConflictStoreInspectionV1::None
+                && matches!(
+                    source,
+                    GitResolveErrorV1::Invariant {
+                        problem:
+                            podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution
+                    }
+                )
+            {
+                return DirectWorkspaceResolutionErrorV1::Store(DirectStoreErrorV1::Maintenance);
+            }
+            WorkspaceResolutionErrorV1::Git {
+                observation: WorkspaceGitObservationV1::Preliminary,
+                source,
+            }
+            .into()
+        };
+        let mut retries = 7;
+        let inspection = loop {
+            let result = if for_integration {
+                NativeGitResolverV1::new()
+                    .inspect_worktree_podway_candidates_for_integration(selector_path, worktree)
+            } else {
+                NativeGitResolverV1::new()
+                    .inspect_worktree_podway_candidates(selector_path, worktree)
+            };
+            match result {
+                Ok(inspection) => break inspection,
+                Err(source)
+                    if matches!(
+                        source,
+                        GitResolveErrorV1::Invariant {
+                            problem:
+                                podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                        } | GitResolveErrorV1::Representation {
+                            problem:
+                                podway_git::GitRepresentationProblemV1::UnsupportedRepositoryLayout
+                                | podway_git::GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+                        }
+                    ) && retries > 0
+                        && std::time::Instant::now() < deadline =>
+                {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_micros(500));
+                }
+                Err(source) => return Err(map_candidate_error(source)),
+            }
+        };
+        for intermediate in inspection.intermediate_candidates() {
+            if self.candidate_identifies_directory(
+                intermediate,
+                deadline,
+                store_inspection,
+                inspect_intermediate_store,
+                false,
+                false,
+            )? {
+                return Err(WorkspaceResolutionErrorV1::AncestorGitDirectoryConflict.into());
+            }
+        }
+        if let Some(root_candidate) = inspection.worktree_root_candidate()
+            && self.candidate_identifies_directory(
+                root_candidate,
+                deadline,
+                store_inspection,
+                inspect_root_store,
+                inspect_root_store_when_not_valid_git,
+                inspect_root_store_if_locks_absent,
+            )?
+        {
+            return Err(WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict.into());
+        }
+        for intermediate in inspection.intermediate_candidates() {
+            intermediate
+                .validate_unchanged()
+                .map_err(map_candidate_error)?;
+        }
+        if let Some(root_candidate) = inspection.worktree_root_candidate() {
+            root_candidate
+                .validate_unchanged()
+                .map_err(map_candidate_error)?;
+        }
+        Ok(())
+    }
+
+    fn candidate_identifies_directory(
+        &self,
+        candidate: &PodwayCandidateHandleV1,
+        deadline: std::time::Instant,
+        store_inspection: GitConflictStoreInspectionV1,
+        inspect_store: bool,
+        inspect_store_when_not_valid_git: bool,
+        inspect_store_if_locks_absent: bool,
+    ) -> Result<bool, DirectWorkspaceResolutionErrorV1> {
+        let is_intermediate = !candidate.is_worktree_root();
+        let map_git_error = |source: GitResolveErrorV1| -> DirectWorkspaceResolutionErrorV1 {
+            if store_inspection != GitConflictStoreInspectionV1::None
+                && matches!(
+                    source,
+                    GitResolveErrorV1::Invariant {
+                        problem:
+                            podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                    }
+                )
+            {
+                return DirectWorkspaceResolutionErrorV1::Store(DirectStoreErrorV1::Maintenance);
+            }
+            if is_intermediate
+                && matches!(
+                    source,
+                    GitResolveErrorV1::PermissionDenied { .. } | GitResolveErrorV1::Io { .. }
+                )
+            {
+                return WorkspaceResolutionErrorV1::IntermediatePodwayUnreadable.into();
+            }
+            WorkspaceResolutionErrorV1::Git {
+                observation: WorkspaceGitObservationV1::Preliminary,
+                source,
+            }
+            .into()
+        };
+
+        // 1. Config inspection without a lease or Store open.
+        let mut has_valid_git_config = false;
+        match candidate.read_bounded_config(podway_config::MAX_WORKSPACE_CONFIG_BYTES_V1) {
+            Ok(Some(config_file)) => {
+                if let Ok(config) =
+                    podway_config::parse_workspace_config_any_kind_v1(config_file.bytes())
+                {
+                    if config.resolved_workspace_kind() == WorkspaceKindV1::Directory {
+                        return Ok(true);
+                    }
+                    has_valid_git_config = true;
+                }
+            }
+            Ok(None) => {}
+            Err(source) if is_intermediate => {
+                return Err(map_git_error(source));
+            }
+            Err(_) => {}
+        }
+
+        // 2. Maintenance marker inspection without a lease or Store open.
+        for file_name in [
+            "removal.marker",
+            "reset-all.marker",
+            "maintenance-intent.json",
+        ] {
+            match candidate.read_bounded_runtime_file(file_name, 1_048_576) {
+                Ok(Some(marker_file)) => {
+                    if let Ok(value) =
+                        serde_json::from_slice::<serde_json::Value>(marker_file.bytes())
+                        && value
+                            .get("root_identity")
+                            .and_then(|root| root.get("workspace_kind"))
+                            .and_then(serde_json::Value::as_str)
+                            == Some("directory")
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(None) => {}
+                Err(source)
+                    if is_intermediate
+                        && store_inspection != GitConflictStoreInspectionV1::None =>
+                {
+                    return Err(map_git_error(source));
+                }
+                Err(_) => {}
+            }
+        }
+
+        // 3. Non-creating read-only Store kind inspection (`create = false`), skipped for
+        // `integration show` which must never open SQLite and skipped on `G/.podway` for
+        // ordinary existing Git commands when `G/.podway/config.yaml` is already valid Git config
+        // and maintenance lockfiles are present.
+        let should_consider_store =
+            inspect_store || inspect_store_when_not_valid_git || inspect_store_if_locks_absent;
+        if should_consider_store && candidate.runtime_directory().is_some() {
+            match candidate.runtime_file_presence(STATE_DATABASE_FILE_NAME_V1) {
+                Ok(LocalPathPresenceV1::Present) => {
+                    let root = store_root_from_lossless_path(candidate.candidate_root())?;
+                    let layout = self.store_layout_for_root(root)?;
+                    let locks_present = layout.maintenance_lock().try_exists().unwrap_or(false)
+                        && layout.intent_lock().try_exists().unwrap_or(false);
+                    if inspect_store
+                        || (inspect_store_when_not_valid_git
+                            && (!has_valid_git_config || !locks_present))
+                        || (inspect_store_if_locks_absent && !locks_present)
+                    {
+                        match inspect_direct_store_workspace_kind_v1(&layout, deadline) {
+                            Ok(DirectStoreKindInspectionV1::Kind(WorkspaceKindV1::Directory)) => {
+                                return Ok(true);
+                            }
+                            Ok(
+                                DirectStoreKindInspectionV1::Kind(WorkspaceKindV1::GitWorktree)
+                                | DirectStoreKindInspectionV1::Absent
+                                | DirectStoreKindInspectionV1::Legacy { .. },
+                            ) => {}
+                            Ok(DirectStoreKindInspectionV1::Maintenance)
+                                if is_intermediate && !has_valid_git_config =>
+                            {
+                                return Err(DirectStoreErrorV1::Maintenance.into());
+                            }
+                            Ok(DirectStoreKindInspectionV1::Newer { generation })
+                                if is_intermediate && !has_valid_git_config =>
+                            {
+                                return Err(DirectStoreErrorV1::UnsupportedGeneration {
+                                    generation,
+                                }
+                                .into());
+                            }
+                            Ok(DirectStoreKindInspectionV1::Unrecognized)
+                                if is_intermediate && !has_valid_git_config =>
+                            {
+                                return Err(
+                                    WorkspaceResolutionErrorV1::IntermediatePodwayUnreadable.into(),
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(
+                                error @ (DirectStoreErrorV1::Maintenance
+                                | DirectStoreErrorV1::Busy
+                                | DirectStoreErrorV1::ConnectionBusy
+                                | DirectStoreErrorV1::ReadAdmissionBusy),
+                            ) => {
+                                return Err(error.into());
+                            }
+                            Err(_) if is_intermediate => {
+                                return Err(
+                                    WorkspaceResolutionErrorV1::IntermediatePodwayUnreadable.into(),
+                                );
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                }
+                Ok(LocalPathPresenceV1::Missing) => {}
+                Err(source) if is_intermediate => {
+                    return Err(map_git_error(source));
+                }
+                Err(_) => {}
+            }
+        }
+
+        Ok(false)
+    }
+
+    fn store_for_candidate(
+        &self,
+        candidate: &ValidatedWorkspaceCandidateV1,
+    ) -> Result<DirectStoreV1, DirectWorkspaceResolutionErrorV1> {
+        let store = match candidate {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+                let layout = self.store_layout(worktree)?;
+                DirectStoreV1::new(
+                    layout,
+                    self.manifest.clone(),
+                    worktree.identity().common_directory_fingerprint().clone(),
+                    worktree
+                        .identity()
+                        .worktree_administration_fingerprint()
+                        .clone(),
+                )
+            }
+            ValidatedWorkspaceCandidateV1::Directory(directory) => {
+                let layout = self.store_layout_for_directory(directory)?;
+                DirectStoreV1::new_directory(
+                    layout,
+                    self.manifest.clone(),
+                    directory.directory_root_identity().clone(),
+                )
+            }
+        };
+        Ok(self.observed_store(store))
+    }
+
     /// Resolve Git authority without inspecting SQLite or inventing a durable UUID.
     pub fn resolve_candidate(
         &self,
@@ -1787,17 +2529,296 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
     ) -> Result<(ValidatedWorktreeV1, DirectStoreV1), DirectWorkspaceResolutionErrorV1> {
         let worktree = self.resolve_preliminary(&selector)?;
         require_candidate_identity(&worktree)?;
-        let layout = self.store_layout(&worktree)?;
-        let store = DirectStoreV1::new(
-            layout,
-            self.manifest.clone(),
-            worktree.identity().common_directory_fingerprint().clone(),
-            worktree
-                .identity()
-                .worktree_administration_fingerprint()
-                .clone(),
-        );
-        Ok((worktree, self.observed_store(store)))
+        self.check_git_directory_conflicts(
+            selector.path(),
+            &worktree,
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+            GitConflictStoreInspectionV1::All,
+        )?;
+        let candidate = ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(worktree.clone()));
+        let store = self.store_for_candidate(&candidate)?;
+        Ok((worktree, store))
+    }
+
+    /// Resolve a candidate for `workspace.init` with explicit target `workspace_kind`.
+    /// Enforces ADR-0047 Settlement D-01 precedence: same-root and ancestor `.git` directory
+    /// conflicts (`WORKSPACE_ID_CONFLICT`) take precedence over `WORKSPACE_INIT_CONFLICT`.
+    pub(crate) fn resolve_workspace_candidate_for_init(
+        &self,
+        selector: WorktreeSelectorV1,
+        workspace_kind: WorkspaceKindV1,
+        deadline: std::time::Instant,
+        store_inspection: GitConflictStoreInspectionV1,
+    ) -> Result<(ValidatedWorkspaceCandidateV1, DirectStoreV1), DirectWorkspaceResolutionErrorV1>
+    {
+        match workspace_kind {
+            WorkspaceKindV1::GitWorktree => {
+                let worktree = self.resolve_preliminary(&selector)?;
+                require_candidate_identity(&worktree)?;
+                self.check_git_directory_conflicts(
+                    selector.path(),
+                    &worktree,
+                    deadline,
+                    store_inspection,
+                )?;
+                let candidate = ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(worktree));
+                let store = self.store_for_candidate(&candidate)?;
+                Ok((candidate, store))
+            }
+            WorkspaceKindV1::Directory => match self.resolve_directory_preliminary(&selector) {
+                Ok(directory) => {
+                    require_directory_candidate_identity(&directory)?;
+                    let candidate = ValidatedWorkspaceCandidateV1::Directory(Box::new(directory));
+                    let store = self.store_for_candidate(&candidate)?;
+                    Ok((candidate, store))
+                }
+                Err(WorkspaceResolutionErrorV1::Git {
+                    source:
+                        GitResolveErrorV1::Representation {
+                            problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                        },
+                    ..
+                }) => {
+                    // Same-root or ancestor `.git` over an existing directory workspace
+                    // takes precedence over `DirectoryInsideGitRepository` (`WORKSPACE_INIT_CONFLICT`).
+                    if let Ok(worktree) = self.resolve_preliminary(&selector) {
+                        require_candidate_identity(&worktree)?;
+                        self.check_git_directory_conflicts(
+                            selector.path(),
+                            &worktree,
+                            deadline,
+                            store_inspection,
+                        )?;
+                    }
+                    Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source: GitResolveErrorV1::Representation {
+                            problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                        },
+                    }
+                    .into())
+                }
+                Err(error) => Err(error.into()),
+            },
+        }
+    }
+
+    /// Shared candidate resolution for maintenance (`reset`, `remove`, precheck, recovery observation).
+    /// Checks native Git discovery first (with ancestor/same-root `.git` directory conflict guards),
+    /// and admits exact-root `directory` only on a clean `NonGitRepository` result.
+    pub(crate) fn resolve_workspace_candidate_existing(
+        &self,
+        selector: WorktreeSelectorV1,
+        allow_absent_directory_podway: bool,
+        deadline: std::time::Instant,
+        store_inspection: GitConflictStoreInspectionV1,
+    ) -> Result<(ValidatedWorkspaceCandidateV1, DirectStoreV1), DirectWorkspaceResolutionErrorV1>
+    {
+        match self.resolve_preliminary(&selector) {
+            Ok(worktree) => {
+                require_candidate_identity(&worktree)?;
+                self.check_git_directory_conflicts(
+                    selector.path(),
+                    &worktree,
+                    deadline,
+                    store_inspection,
+                )?;
+                let candidate = ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(worktree));
+                let store = self.store_for_candidate(&candidate)?;
+                Ok((candidate, store))
+            }
+            Err(WorkspaceResolutionErrorV1::Git {
+                source: GitResolveErrorV1::NonGitRepository,
+                ..
+            }) => {
+                let directory = self.resolve_directory_preliminary(&selector)?;
+                require_directory_candidate_identity(&directory)?;
+                let podway = self.inspect_directory_podway_stable(
+                    &directory,
+                    deadline,
+                    store_inspection != GitConflictStoreInspectionV1::None,
+                    false,
+                )?;
+                if podway.is_none() && !allow_absent_directory_podway {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source: GitResolveErrorV1::NonGitRepository,
+                    }
+                    .into());
+                }
+                let candidate = ValidatedWorkspaceCandidateV1::Directory(Box::new(directory));
+                let store = self.store_for_candidate(&candidate)?;
+                Ok((candidate, store))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Resolve either a Git worktree or exact-root standalone directory for `integration show`
+    /// without opening the Store or taking any maintenance lease.
+    pub(crate) fn resolve_for_integration_show(
+        &self,
+        selector: WorktreeSelectorV1,
+    ) -> Result<ValidatedWorkspaceCandidateV1, DirectWorkspaceResolutionErrorV1> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        match NativeGitResolverV1::new().resolve_git_only(selector.clone()) {
+            Ok(worktree) => {
+                // Config and readable marker checks only (`None`, `for_integration = true`):
+                // never open SQLite and never fail on unreadable or non-directory `.podway/runtime`.
+                self.check_git_directory_conflicts_inner(
+                    selector.path(),
+                    &worktree,
+                    deadline,
+                    GitConflictStoreInspectionV1::None,
+                    true,
+                )?;
+                Ok(ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(
+                    worktree,
+                )))
+            }
+            Err(GitResolveErrorV1::NonGitRepository) => {
+                // Skip `.podway/runtime` containment checks so `integration show` on a standalone
+                // directory workspace stays independent of unreadable or abnormal `.podway/runtime`.
+                let candidate = preliminary_selector(&selector)?;
+                let directory = NativeGitResolverV1::new()
+                    .resolve_directory_without_containment(candidate)
+                    .map_err(|source| WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source,
+                    })?;
+                require_directory_candidate_identity(&directory)?;
+                let podway =
+                    self.inspect_directory_podway_stable(&directory, deadline, false, true)?;
+                let Some(podway) = podway else {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source: GitResolveErrorV1::NonGitRepository,
+                    }
+                    .into());
+                };
+                // Check active markers without opening SQLite or taking a lease (ADR-0047 §4.2 Row 9),
+                // only when `.podway/runtime` is an accessible directory.
+                if podway.runtime_directory().is_some() {
+                    let layout = self.store_layout_for_directory(&directory)?;
+                    if podway_store::direct_store::observe_direct_maintenance_marker_state_v1(
+                        &layout,
+                    )?
+                    .is_some()
+                    {
+                        return Err(DirectStoreErrorV1::Maintenance.into());
+                    }
+                }
+                Ok(ValidatedWorkspaceCandidateV1::Directory(Box::new(
+                    directory,
+                )))
+            }
+            Err(source) => Err(WorkspaceResolutionErrorV1::Git {
+                observation: WorkspaceGitObservationV1::Preliminary,
+                source,
+            }
+            .into()),
+        }
+    }
+
+    /// Inspects `.podway/config.yaml` on a validated standalone directory workspace without
+    /// taking a lease or opening SQLite.
+    pub(crate) fn inspect_directory_config_state(
+        &self,
+        directory: &ValidatedDirectoryWorkspaceV1,
+    ) -> Result<DirectoryConfigStateV1, WorkspaceResolutionErrorV1> {
+        let mut retries = 7;
+        loop {
+            let handle = match NativeGitResolverV1::new().inspect_directory_podway(directory) {
+                Ok(Some(handle)) => handle,
+                Ok(None) => return Ok(DirectoryConfigStateV1::Absent),
+                Err(source)
+                    if matches!(
+                        source,
+                        GitResolveErrorV1::Invariant {
+                            problem:
+                                podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                        }
+                    ) && retries > 0 =>
+                {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_micros(500));
+                    continue;
+                }
+                Err(source) => {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source,
+                    });
+                }
+            };
+            let file = match handle
+                .read_bounded_config(podway_config::MAX_WORKSPACE_CONFIG_BYTES_V1)
+            {
+                Ok(Some(file)) => file,
+                Ok(None) => return Ok(DirectoryConfigStateV1::Absent),
+                Err(
+                    GitResolveErrorV1::Representation {
+                        problem:
+                            GitRepresentationProblemV1::LocalFileTooLarge
+                            | GitRepresentationProblemV1::NonRegularArtifact,
+                    }
+                    | GitResolveErrorV1::SymlinkEscape { .. },
+                ) => return Ok(DirectoryConfigStateV1::Corrupt),
+                Err(source)
+                    if matches!(
+                        source,
+                        GitResolveErrorV1::Invariant {
+                            problem:
+                                podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                        }
+                    ) && retries > 0 =>
+                {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_micros(500));
+                    continue;
+                }
+                Err(source) => {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source,
+                    });
+                }
+            };
+            let state = match podway_config::parse_workspace_config_any_kind_v1(file.bytes()) {
+                Ok(config)
+                    if config.schema == podway_config::WORKSPACE_SCHEMA_V4
+                        && config.resolved_workspace_kind() == WorkspaceKindV1::Directory =>
+                {
+                    DirectoryConfigStateV1::ValidDirectory(config)
+                }
+                Ok(config) if config.resolved_workspace_kind() == WorkspaceKindV1::GitWorktree => {
+                    DirectoryConfigStateV1::WrongKindGitWorktree
+                }
+                Ok(_) | Err(_) => DirectoryConfigStateV1::Corrupt,
+            };
+            match handle.validate_unchanged() {
+                Ok(()) => return Ok(state),
+                Err(source)
+                    if matches!(
+                        source,
+                        GitResolveErrorV1::Invariant {
+                            problem:
+                                podway_git::GitInvariantViolationV1::MetadataChangedDuringResolution,
+                        }
+                    ) && retries > 0 =>
+                {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_micros(500));
+                    continue;
+                }
+                Err(source) => {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source,
+                    });
+                }
+            }
+        }
     }
 
     /// Existing configuration is admitted before opening SQLite. Missing configuration retains
@@ -1837,9 +2858,42 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         if source.canonical_path() != &path {
             return Err(WorkspaceResolutionErrorV1::WorkspaceConfigInvalid);
         }
-        podway_config::parse_workspace_config_v1(source.bytes())
-            .map_err(|_| WorkspaceResolutionErrorV1::WorkspaceConfigInvalid)?;
-        Ok(())
+        match podway_config::parse_workspace_config_v1(source.bytes()) {
+            Ok(_) => Ok(()),
+            Err(_) => {
+                if let Ok(config) =
+                    podway_config::parse_workspace_config_any_kind_v1(source.bytes())
+                    && config.resolved_workspace_kind() == WorkspaceKindV1::Directory
+                {
+                    return Err(WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict);
+                }
+                Err(WorkspaceResolutionErrorV1::WorkspaceConfigInvalid)
+            }
+        }
+    }
+
+    fn validate_directory_workspace_config(
+        &self,
+        directory: &ValidatedDirectoryWorkspaceV1,
+    ) -> Result<(), WorkspaceResolutionErrorV1> {
+        match self.inspect_directory_config_state(directory)? {
+            DirectoryConfigStateV1::ValidDirectory(_) => Ok(()),
+            DirectoryConfigStateV1::WrongKindGitWorktree => {
+                Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                ))
+            }
+            DirectoryConfigStateV1::Absent => {
+                Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::MissingWithStore,
+                ))
+            }
+            DirectoryConfigStateV1::Corrupt => {
+                Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::Corrupt,
+                ))
+            }
+        }
     }
 
     pub fn manifest(&self) -> &podway_core::Sha256Digest {
@@ -1851,33 +2905,132 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         &self,
         worktree: &ValidatedWorktreeV1,
     ) -> Result<(), WorkspaceResolutionErrorV1> {
-        let selector = WorktreeSelectorV1::new(
+        self.revalidate_workspace_candidate(&ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(
+            worktree.clone(),
+        )))
+    }
+
+    /// Revalidate either a Git worktree or standalone directory candidate (TOCTOU precommit
+    /// guard: re-verifies no enclosing or same-root `.git` appeared concurrently on directories).
+    pub(crate) fn revalidate_workspace_candidate(
+        &self,
+        candidate: &ValidatedWorkspaceCandidateV1,
+    ) -> Result<(), WorkspaceResolutionErrorV1> {
+        match candidate {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+                let selector = WorktreeSelectorV1::new(
+                    podway_git::WORKTREE_SELECTOR_VERSION_V1,
+                    None,
+                    worktree.roots().worktree_root().clone(),
+                )
+                .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
+                let actual = self.git_resolver.resolve(selector).map_err(|source| {
+                    WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::CandidateRevalidation,
+                        source,
+                    }
+                })?;
+                require_candidate_identity(&actual)?;
+                if worktree.identity().common_directory_fingerprint()
+                    != actual.identity().common_directory_fingerprint()
+                    || worktree.identity().worktree_administration_fingerprint()
+                        != actual.identity().worktree_administration_fingerprint()
+                {
+                    return Err(
+                        WorkspaceResolutionErrorV1::RuntimeDatabasePathChangedDuringResolution,
+                    );
+                }
+                require_same_transient_objects(
+                    worktree,
+                    &actual,
+                    WorkspaceGitObservationV1::CandidateRevalidation,
+                )?;
+                require_stable_database_path(
+                    &database_path_from_containment(worktree.containment())?,
+                    actual.containment(),
+                )?;
+                Ok(())
+            }
+            ValidatedWorkspaceCandidateV1::Directory(directory) => {
+                let selector = WorktreeSelectorV1::new_directory(
+                    podway_git::WORKTREE_SELECTOR_VERSION_V1,
+                    None,
+                    directory.root().clone(),
+                )
+                .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
+                let actual = match self.git_resolver.resolve_directory(selector) {
+                    Ok(actual) => actual,
+                    Err(GitResolveErrorV1::Representation {
+                        problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                    }) => {
+                        return Err(self.classify_concurrent_git_conflict(directory.root()));
+                    }
+                    Err(source) => {
+                        return Err(WorkspaceResolutionErrorV1::Git {
+                            observation: WorkspaceGitObservationV1::CandidateRevalidation,
+                            source,
+                        });
+                    }
+                };
+                require_directory_candidate_identity(&actual)?;
+                if directory.directory_root_identity() != actual.directory_root_identity() {
+                    return Err(
+                        WorkspaceResolutionErrorV1::RuntimeDatabasePathChangedDuringResolution,
+                    );
+                }
+                require_same_directory_transient_objects(
+                    directory,
+                    &actual,
+                    WorkspaceGitObservationV1::CandidateRevalidation,
+                )?;
+                if let Err(error) = NativeGitResolverV1::new().verify_no_enclosing_git(&actual) {
+                    return Err(match error {
+                        GitResolveErrorV1::Representation {
+                            problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                        } => self.classify_concurrent_git_conflict(directory.root()),
+                        source => WorkspaceResolutionErrorV1::Git {
+                            observation: WorkspaceGitObservationV1::CandidateRevalidation,
+                            source,
+                        },
+                    });
+                }
+                require_stable_database_path(
+                    &database_path_from_containment(directory.containment())?,
+                    actual.containment(),
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    fn classify_concurrent_git_conflict(
+        &self,
+        directory_root: &LosslessPathV1,
+    ) -> WorkspaceResolutionErrorV1 {
+        let Ok(selector) = WorktreeSelectorV1::new(
             podway_git::WORKTREE_SELECTOR_VERSION_V1,
             None,
-            worktree.roots().worktree_root().clone(),
-        )
-        .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
-        let actual = self.git_resolver.resolve(selector).map_err(|source| {
-            WorkspaceResolutionErrorV1::Git {
-                observation: WorkspaceGitObservationV1::CandidateRevalidation,
-                source,
+            directory_root.clone(),
+        ) else {
+            return WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict;
+        };
+        match NativeGitResolverV1::new().resolve_git_only(selector) {
+            Ok(worktree) if worktree.roots().worktree_root() != directory_root => {
+                WorkspaceResolutionErrorV1::AncestorGitDirectoryConflict
             }
-        })?;
-        require_candidate_identity(&actual)?;
-        if worktree.identity().common_directory_fingerprint()
-            != actual.identity().common_directory_fingerprint()
-            || worktree.identity().worktree_administration_fingerprint()
-                != actual.identity().worktree_administration_fingerprint()
-        {
-            return Err(WorkspaceResolutionErrorV1::RuntimeDatabasePathChangedDuringResolution);
+            _ => WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict,
         }
-        require_same_transient_objects(
-            worktree,
-            &actual,
-            WorkspaceGitObservationV1::CandidateRevalidation,
-        )?;
-        require_stable_database_path(&database_path_from_worktree(worktree)?, &actual)?;
-        Ok(())
+    }
+
+    /// Lightweight read-only hint for error rendering (`WORKSPACE_ID_CONFLICT` guidance on moved/copied directory).
+    pub(crate) fn selector_is_non_git_directory(&self, selector: &WorktreeSelectorV1) -> bool {
+        matches!(
+            self.resolve_preliminary(selector),
+            Err(WorkspaceResolutionErrorV1::Git {
+                source: GitResolveErrorV1::NonGitRepository,
+                ..
+            })
+        )
     }
 
     pub fn resolve_existing(
@@ -1900,7 +3053,35 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         (ResolvedWorkspaceV1, DirectStoreV1, WorkspaceBindingV1),
         DirectWorkspaceResolutionErrorV1,
     > {
-        let (preliminary, store, database_path) = self.existing_store(&selector)?;
+        self.resolve_existing_with_binding_inner(selector, expected_workspace_id, deadline, false)
+    }
+
+    /// Used by `init --workspace-kind directory --repair` to verify an existing `Current`
+    /// directory Store binding before reconstructing a missing default `podway.workspace/v4`.
+    pub(crate) fn resolve_existing_for_directory_repair(
+        &self,
+        selector: WorktreeSelectorV1,
+        expected_workspace_id: Option<&WorkspaceId>,
+        deadline: std::time::Instant,
+    ) -> Result<
+        (ResolvedWorkspaceV1, DirectStoreV1, WorkspaceBindingV1),
+        DirectWorkspaceResolutionErrorV1,
+    > {
+        self.resolve_existing_with_binding_inner(selector, expected_workspace_id, deadline, true)
+    }
+
+    fn resolve_existing_with_binding_inner(
+        &self,
+        selector: WorktreeSelectorV1,
+        expected_workspace_id: Option<&WorkspaceId>,
+        deadline: std::time::Instant,
+        allow_missing_directory_config: bool,
+    ) -> Result<
+        (ResolvedWorkspaceV1, DirectStoreV1, WorkspaceBindingV1),
+        DirectWorkspaceResolutionErrorV1,
+    > {
+        let (preliminary, store, database_path) =
+            self.existing_store(&selector, allow_missing_directory_config, deadline)?;
         let binding = store.read(deadline, |snapshot| Ok(snapshot.binding().clone()))?;
         let resolved = self.resolve_admitted_binding(
             &preliminary,
@@ -1923,7 +3104,8 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
     where
         E: From<DirectWorkspaceResolutionErrorV1> + From<DirectStoreErrorV1>,
     {
-        let (preliminary, store, database_path) = self.existing_store(&selector)?;
+        let (preliminary, store, database_path) =
+            self.existing_store(&selector, false, deadline)?;
         match store.read_admitting_typed(
             deadline,
             |binding| {
@@ -1949,72 +3131,221 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
     fn existing_store(
         &self,
         selector: &WorktreeSelectorV1,
-    ) -> Result<(ValidatedWorktreeV1, DirectStoreV1, PathBuf), DirectWorkspaceResolutionErrorV1>
-    {
-        let preliminary = self.resolve_preliminary(selector).map_err(|mut error| {
-            // Preliminary discovery must not trust a supplied UUID. On failure,
-            // retain the native deletion classification for a previously bound
-            // selector without treating that selector as Store authority.
-            if selector.durable_identity().is_some()
-                && matches!(
-                    self.git_resolver.resolve(selector.clone()),
-                    Err(GitResolveErrorV1::WorktreeDeleted)
-                )
-            {
-                error = WorkspaceResolutionErrorV1::Git {
-                    observation: WorkspaceGitObservationV1::Preliminary,
-                    source: GitResolveErrorV1::WorktreeDeleted,
-                };
+        allow_missing_directory_config: bool,
+        deadline: std::time::Instant,
+    ) -> Result<
+        (ValidatedWorkspaceCandidateV1, DirectStoreV1, PathBuf),
+        DirectWorkspaceResolutionErrorV1,
+    > {
+        match self.resolve_preliminary(selector) {
+            Ok(preliminary) => {
+                require_candidate_identity(&preliminary)?;
+                self.check_git_directory_conflicts(
+                    selector.path(),
+                    &preliminary,
+                    deadline,
+                    GitConflictStoreInspectionV1::OrdinaryExisting,
+                )?;
+                let layout = self.store_layout(&preliminary)?;
+                if let Err(error) = self.validate_workspace_config(&preliminary) {
+                    // Removal can invalidate a config read while its marker still owns admission.
+                    // Classify without opening SQLite; unmarked invalid config remains rejected.
+                    if let Some(compatibility) = classify_direct_store_v1(&layout)
+                        .ok()
+                        .and_then(invalid_config_store_error)
+                    {
+                        return Err(compatibility.into());
+                    }
+                    return Err(error.into());
+                }
+                let database_path = database_path_from_containment(preliminary.containment())?;
+                let candidate = ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(preliminary));
+                let store = self.store_for_candidate(&candidate)?;
+                Ok((candidate, store, database_path))
             }
-            error
-        })?;
-        require_candidate_identity(&preliminary)?;
-        let layout = self.store_layout(&preliminary)?;
-        if let Err(error) = self.validate_workspace_config(&preliminary) {
-            // Removal can invalidate a config read while its marker still owns admission.
-            // Classify without opening SQLite; unmarked invalid config remains rejected.
-            if let Some(compatibility) = classify_direct_store_v1(&layout)
-                .ok()
-                .and_then(invalid_config_store_error)
-            {
-                return Err(compatibility.into());
+            Err(WorkspaceResolutionErrorV1::Git {
+                source: GitResolveErrorV1::NonGitRepository,
+                ..
+            }) => {
+                // Retain native deletion classification for a previously bound Git selector.
+                if selector.durable_identity().is_some()
+                    && matches!(
+                        self.git_resolver.resolve(selector.clone()),
+                        Err(GitResolveErrorV1::WorktreeDeleted)
+                    )
+                {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source: GitResolveErrorV1::WorktreeDeleted,
+                    }
+                    .into());
+                }
+                let directory = self.resolve_directory_preliminary(selector)?;
+                require_directory_candidate_identity(&directory)?;
+                let podway =
+                    self.inspect_directory_podway_stable(&directory, deadline, true, false)?;
+                if podway.is_none() {
+                    return Err(WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source: GitResolveErrorV1::NonGitRepository,
+                    }
+                    .into());
+                }
+                let layout = self.store_layout_for_directory(&directory)?;
+                let classification = classify_direct_store_v1(&layout)?;
+                // Existing generation and marker refusals take precedence over every matrix cell.
+                match classification {
+                    DirectStoreClassificationV1::Newer { generation } => {
+                        return Err(DirectStoreErrorV1::UnsupportedGeneration { generation }.into());
+                    }
+                    DirectStoreClassificationV1::Legacy { generation, marker } => {
+                        return Err(DirectStoreErrorV1::Legacy { generation, marker }.into());
+                    }
+                    DirectStoreClassificationV1::Maintenance => {
+                        return Err(DirectStoreErrorV1::Maintenance.into());
+                    }
+                    DirectStoreClassificationV1::Missing
+                    | DirectStoreClassificationV1::Current
+                    | DirectStoreClassificationV1::Unrecognized => {}
+                }
+                match self.inspect_directory_config_state(&directory)? {
+                    DirectoryConfigStateV1::ValidDirectory(_) => {
+                        if classification == DirectStoreClassificationV1::Missing {
+                            return Err(WorkspaceResolutionErrorV1::DirectoryNotInitialized.into());
+                        }
+                    }
+                    DirectoryConfigStateV1::WrongKindGitWorktree => {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                            DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                        )
+                        .into());
+                    }
+                    DirectoryConfigStateV1::Corrupt => {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                            DirectoryConfigInvalidReasonV1::Corrupt,
+                        )
+                        .into());
+                    }
+                    DirectoryConfigStateV1::Absent => {
+                        if classification == DirectStoreClassificationV1::Missing {
+                            return Err(WorkspaceResolutionErrorV1::DirectoryNotInitialized.into());
+                        }
+                        if classification == DirectStoreClassificationV1::Unrecognized {
+                            return Err(DirectStoreErrorV1::Unreadable.into());
+                        }
+                        if classification == DirectStoreClassificationV1::Current {
+                            match inspect_direct_store_workspace_kind_v1(&layout, deadline) {
+                                Ok(DirectStoreKindInspectionV1::Kind(
+                                    WorkspaceKindV1::GitWorktree,
+                                )) => {
+                                    return Err(DirectStoreErrorV1::KindConflict {
+                                        expected: WorkspaceKindV1::Directory,
+                                        actual: WorkspaceKindV1::GitWorktree,
+                                    }
+                                    .into());
+                                }
+                                Ok(DirectStoreKindInspectionV1::Kind(
+                                    WorkspaceKindV1::Directory,
+                                )) => {}
+                                Ok(DirectStoreKindInspectionV1::Maintenance) => {
+                                    return Err(DirectStoreErrorV1::Maintenance.into());
+                                }
+                                Ok(DirectStoreKindInspectionV1::Absent) => {
+                                    return Err(
+                                        WorkspaceResolutionErrorV1::DirectoryNotInitialized.into(),
+                                    );
+                                }
+                                Ok(DirectStoreKindInspectionV1::Legacy { generation, marker }) => {
+                                    return Err(
+                                        DirectStoreErrorV1::Legacy { generation, marker }.into()
+                                    );
+                                }
+                                Ok(DirectStoreKindInspectionV1::Newer { generation }) => {
+                                    return Err(DirectStoreErrorV1::UnsupportedGeneration {
+                                        generation,
+                                    }
+                                    .into());
+                                }
+                                Ok(DirectStoreKindInspectionV1::Unrecognized) => {
+                                    return Err(DirectStoreErrorV1::Unreadable.into());
+                                }
+                                Err(error) => return Err(error.into()),
+                            }
+                        }
+                        if !(allow_missing_directory_config
+                            && classification == DirectStoreClassificationV1::Current)
+                        {
+                            return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                                DirectoryConfigInvalidReasonV1::MissingWithStore,
+                            )
+                            .into());
+                        }
+                    }
+                }
+                let database_path = database_path_from_containment(directory.containment())?;
+                let candidate = ValidatedWorkspaceCandidateV1::Directory(Box::new(directory));
+                let store = self.store_for_candidate(&candidate)?;
+                Ok((candidate, store, database_path))
             }
-            return Err(error.into());
+            Err(mut error) => {
+                if selector.durable_identity().is_some()
+                    && matches!(
+                        self.git_resolver.resolve(selector.clone()),
+                        Err(GitResolveErrorV1::WorktreeDeleted)
+                    )
+                {
+                    error = WorkspaceResolutionErrorV1::Git {
+                        observation: WorkspaceGitObservationV1::Preliminary,
+                        source: GitResolveErrorV1::WorktreeDeleted,
+                    };
+                }
+                Err(error.into())
+            }
         }
-        let database_path = database_path_from_worktree(&preliminary)?;
-        let store = DirectStoreV1::new(
-            layout,
-            self.manifest.clone(),
-            preliminary
-                .identity()
-                .common_directory_fingerprint()
-                .clone(),
-            preliminary
-                .identity()
-                .worktree_administration_fingerprint()
-                .clone(),
-        );
-        Ok((preliminary, self.observed_store(store), database_path))
     }
 
     fn resolve_admitted_binding(
         &self,
-        preliminary: &ValidatedWorktreeV1,
+        preliminary: &ValidatedWorkspaceCandidateV1,
         database_path: &Path,
         selector: &WorktreeSelectorV1,
         expected_workspace_id: Option<&WorkspaceId>,
         binding: &WorkspaceBindingV1,
     ) -> Result<ResolvedWorkspaceV1, DirectWorkspaceResolutionErrorV1> {
         for expected in workspace_identity_fences_v1(expected_workspace_id, selector) {
-            check_workspace_uuid_v1(expected, binding.identity().workspace_uuid())?;
+            check_workspace_uuid_v1(expected, binding.workspace_uuid())?;
         }
-        let revalidated = self.revalidate_worktree(preliminary, binding, selector)?;
-        let path = require_stable_database_path(database_path, &revalidated)?;
-        Ok(ResolvedWorkspaceV1::new(
-            revalidated,
-            path,
-            binding.schema_version(),
-        )?)
+        match (preliminary, binding.workspace_identity()) {
+            (
+                ValidatedWorkspaceCandidateV1::GitWorktree(worktree),
+                StoreWorkspaceIdentityV1::GitWorktree(_),
+            ) => {
+                let revalidated = self.revalidate_worktree(worktree, binding, selector)?;
+                let path = require_stable_database_path(database_path, revalidated.containment())?;
+                Ok(ResolvedWorkspaceV1::new_git(
+                    revalidated,
+                    path,
+                    binding.schema_version(),
+                )?)
+            }
+            (
+                ValidatedWorkspaceCandidateV1::Directory(directory),
+                StoreWorkspaceIdentityV1::Directory { .. },
+            ) => {
+                let revalidated = self.revalidate_directory(directory, binding, selector)?;
+                let path = require_stable_database_path(database_path, revalidated.containment())?;
+                Ok(ResolvedWorkspaceV1::new_directory(
+                    revalidated,
+                    path,
+                    binding.schema_version(),
+                )?)
+            }
+            _ => Err(DirectStoreErrorV1::KindConflict {
+                expected: preliminary.workspace_kind(),
+                actual: binding.workspace_kind(),
+            }
+            .into()),
+        }
     }
 
     /// The caller supplies its transaction's validated binding. No nested Store open occurs.
@@ -2023,25 +3354,112 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         resolved: &ResolvedWorkspaceV1,
         binding: &WorkspaceBindingV1,
     ) -> Result<(), WorkspaceResolutionErrorV1> {
-        if resolved.store_identity() != binding.identity() {
+        if resolved.workspace_identity() != binding.workspace_identity() {
             return Err(
                 WorkspaceResolutionErrorV1::RevalidatedStoreIdentityMismatch {
-                    expected: Box::new(resolved.store_identity().clone()),
-                    actual: Box::new(binding.identity().clone()),
+                    expected: Box::new(resolved.workspace_identity().clone()),
+                    actual: Box::new(binding.workspace_identity().clone()),
                 },
             );
         }
-        let worktree = resolved.worktree();
-        let selector = WorktreeSelectorV1::new(
+        match resolved.workspace() {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+                let selector = WorktreeSelectorV1::new(
+                    podway_git::WORKTREE_SELECTOR_VERSION_V1,
+                    Some(worktree.identity().clone()),
+                    worktree.roots().worktree_root().clone(),
+                )
+                .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
+                let revalidated = self.revalidate_worktree(worktree, binding, &selector)?;
+                require_stable_database_path(resolved.database_path(), revalidated.containment())?;
+                self.validate_workspace_config(&revalidated)?;
+                Ok(())
+            }
+            ValidatedWorkspaceCandidateV1::Directory(directory) => {
+                let selector = WorktreeSelectorV1::new_directory(
+                    podway_git::WORKTREE_SELECTOR_VERSION_V1,
+                    Some(directory.identity().clone()),
+                    directory.root().clone(),
+                )
+                .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
+                let revalidated = self.revalidate_directory(directory, binding, &selector)?;
+                if let Err(error) = NativeGitResolverV1::new().verify_no_enclosing_git(&revalidated)
+                {
+                    return Err(match error {
+                        GitResolveErrorV1::Representation {
+                            problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                        } => self.classify_concurrent_git_conflict(directory.root()),
+                        source => WorkspaceResolutionErrorV1::Git {
+                            observation: WorkspaceGitObservationV1::BoundRevalidation,
+                            source,
+                        },
+                    });
+                }
+                require_stable_database_path(resolved.database_path(), revalidated.containment())?;
+                self.validate_directory_workspace_config(&revalidated)?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Transaction-time revalidation for `init --workspace-kind directory --repair` before layout
+    /// reconstruction: verifies identity, enclosing-Git absence, database path stability, and
+    /// refuses wrong-kind or corrupt configs while allowing absent or valid `v4` configs.
+    pub(crate) fn revalidate_for_directory_repair(
+        &self,
+        resolved: &ResolvedWorkspaceV1,
+        binding: &WorkspaceBindingV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, WorkspaceResolutionErrorV1> {
+        if resolved.workspace_identity() != binding.workspace_identity() {
+            return Err(
+                WorkspaceResolutionErrorV1::RevalidatedStoreIdentityMismatch {
+                    expected: Box::new(resolved.workspace_identity().clone()),
+                    actual: Box::new(binding.workspace_identity().clone()),
+                },
+            );
+        }
+        let Some(directory) = resolved.directory() else {
+            return Err(
+                WorkspaceResolutionErrorV1::RevalidatedStoreIdentityMismatch {
+                    expected: Box::new(resolved.workspace_identity().clone()),
+                    actual: Box::new(binding.workspace_identity().clone()),
+                },
+            );
+        };
+        let selector = WorktreeSelectorV1::new_directory(
             podway_git::WORKTREE_SELECTOR_VERSION_V1,
-            Some(worktree.identity().clone()),
-            worktree.roots().worktree_root().clone(),
+            Some(directory.identity().clone()),
+            directory.root().clone(),
         )
         .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
-        let revalidated = self.revalidate_worktree(worktree, binding, &selector)?;
-        require_stable_database_path(resolved.database_path(), &revalidated)?;
-        self.validate_workspace_config(&revalidated)?;
-        Ok(())
+        let revalidated = self.revalidate_directory(directory, binding, &selector)?;
+        if let Err(error) = NativeGitResolverV1::new().verify_no_enclosing_git(&revalidated) {
+            return Err(match error {
+                GitResolveErrorV1::Representation {
+                    problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                } => self.classify_concurrent_git_conflict(directory.root()),
+                source => WorkspaceResolutionErrorV1::Git {
+                    observation: WorkspaceGitObservationV1::BoundRevalidation,
+                    source,
+                },
+            });
+        }
+        require_stable_database_path(resolved.database_path(), revalidated.containment())?;
+        match self.inspect_directory_config_state(&revalidated)? {
+            DirectoryConfigStateV1::Absent | DirectoryConfigStateV1::ValidDirectory(_) => {
+                Ok(revalidated)
+            }
+            DirectoryConfigStateV1::WrongKindGitWorktree => {
+                Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                ))
+            }
+            DirectoryConfigStateV1::Corrupt => {
+                Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::Corrupt,
+                ))
+            }
+        }
     }
 
     fn revalidate_worktree(
@@ -2066,9 +3484,84 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         require_revalidated_identity(
             &revalidated,
             WorkspaceIdentityStateV1::Bound,
-            binding.identity(),
+            binding.workspace_identity(),
         )?;
         require_same_transient_objects(
+            preliminary,
+            &revalidated,
+            WorkspaceGitObservationV1::BoundRevalidation,
+        )?;
+        Ok(revalidated)
+    }
+
+    fn revalidate_directory(
+        &self,
+        preliminary: &ValidatedDirectoryWorkspaceV1,
+        binding: &WorkspaceBindingV1,
+        selector: &WorktreeSelectorV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, WorkspaceResolutionErrorV1> {
+        let Some(stored_root_fp) = binding.directory_root_identity() else {
+            return Err(WorkspaceResolutionErrorV1::DirectoryStoreIdentityMismatch);
+        };
+        let current_root = store_root_from_directory(preliminary)?;
+        if preliminary.directory_root_identity() != stored_root_fp
+            || binding.last_validated_root() != &current_root
+        {
+            return Err(WorkspaceResolutionErrorV1::DirectoryStoreIdentityMismatch);
+        }
+        let prior_root = LosslessPathV1::from_raw_bytes(
+            binding.last_validated_root().unix_bytes(),
+            DiagnosticPathDisplayV1::new(STORED_ROOT_DIAGNOSTIC_V1)
+                .expect("fixed stored-root diagnostic is valid"),
+        )
+        .map_err(|source| WorkspaceResolutionErrorV1::StoredRootPathInvalid { source })?;
+        let bound_identity = DurableDirectoryIdentityV1::new(
+            binding.workspace_uuid().clone(),
+            stored_root_fp.clone(),
+            prior_root,
+        );
+        let bound_selector = WorktreeSelectorV1::new_directory(
+            selector.version(),
+            Some(bound_identity),
+            selector.path().clone(),
+        )
+        .map_err(|source| WorkspaceResolutionErrorV1::Selector { source })?;
+        let revalidated = match self.git_resolver.resolve_directory(bound_selector) {
+            Ok(revalidated) => revalidated,
+            Err(GitResolveErrorV1::Representation {
+                problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+            }) => {
+                return Err(self.classify_concurrent_git_conflict(preliminary.root()));
+            }
+            Err(source) => {
+                return Err(WorkspaceResolutionErrorV1::Git {
+                    observation: WorkspaceGitObservationV1::BoundRevalidation,
+                    source,
+                });
+            }
+        };
+        let actual_state = revalidated.identity().state();
+        if actual_state != &WorkspaceIdentityStateV1::Bound {
+            return Err(
+                WorkspaceResolutionErrorV1::RevalidatedIdentityStateMismatch {
+                    expected: WorkspaceIdentityStateV1::Bound,
+                    actual: actual_state.clone(),
+                },
+            );
+        }
+        let actual_identity = StoreWorkspaceIdentityV1::Directory {
+            workspace_uuid: revalidated.identity().workspace_id().clone(),
+            directory_root_identity: revalidated.directory_root_identity().clone(),
+        };
+        if &actual_identity != binding.workspace_identity() {
+            return Err(
+                WorkspaceResolutionErrorV1::RevalidatedStoreIdentityMismatch {
+                    expected: Box::new(binding.workspace_identity().clone()),
+                    actual: Box::new(actual_identity),
+                },
+            );
+        }
+        require_same_directory_transient_objects(
             preliminary,
             &revalidated,
             WorkspaceGitObservationV1::BoundRevalidation,
@@ -2097,11 +3590,26 @@ fn require_candidate_identity(
     Ok(())
 }
 
+fn require_directory_candidate_identity(
+    directory: &ValidatedDirectoryWorkspaceV1,
+) -> Result<(), WorkspaceResolutionErrorV1> {
+    if directory.identity().state() != &WorkspaceIdentityStateV1::Candidate {
+        return Err(
+            WorkspaceResolutionErrorV1::PreliminaryIdentityWasNotCandidate {
+                state: directory.identity().state().clone(),
+            },
+        );
+    }
+    Ok(())
+}
+
 fn require_matching_git_fingerprints(
     preliminary: &ValidatedWorktreeV1,
     binding: &WorkspaceBindingV1,
 ) -> Result<(), WorkspaceResolutionErrorV1> {
-    let stored = binding.identity();
+    let Some(stored) = binding.git_identity() else {
+        return Err(WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict);
+    };
     if preliminary.identity().common_directory_fingerprint() != stored.common_dir_identity()
         || preliminary.identity().worktree_administration_fingerprint()
             != stored.worktree_admin_identity()
@@ -2138,7 +3646,7 @@ fn bound_git_identity(
         .clone();
 
     Ok(GitWorktreeIdentityV1::new_with_root_directory_fingerprint(
-        binding.identity().workspace_uuid().clone(),
+        binding.workspace_uuid().clone(),
         preliminary
             .identity()
             .common_directory_fingerprint()
@@ -2155,7 +3663,7 @@ fn bound_git_identity(
 fn require_revalidated_identity(
     revalidated: &ValidatedWorktreeV1,
     expected_state: WorkspaceIdentityStateV1,
-    expected_store_identity: &StoreWorktreeIdentityV1,
+    expected_store_identity: &StoreWorkspaceIdentityV1,
 ) -> Result<(), WorkspaceResolutionErrorV1> {
     let actual_state = revalidated.identity().state();
     if actual_state != &expected_state {
@@ -2167,7 +3675,8 @@ fn require_revalidated_identity(
         );
     }
 
-    let actual_store_identity = store_identity_from_git(revalidated.identity());
+    let actual_store_identity =
+        StoreWorkspaceIdentityV1::GitWorktree(store_identity_from_git(revalidated.identity()));
     if &actual_store_identity != expected_store_identity {
         return Err(
             WorkspaceResolutionErrorV1::RevalidatedStoreIdentityMismatch {
@@ -2195,6 +3704,22 @@ fn require_same_transient_objects(
     })
 }
 
+fn require_same_directory_transient_objects(
+    preliminary: &ValidatedDirectoryWorkspaceV1,
+    revalidated: &ValidatedDirectoryWorkspaceV1,
+    observation: WorkspaceGitObservationV1,
+) -> Result<(), WorkspaceResolutionErrorV1> {
+    if preliminary.same_transient_object_evidence(revalidated) {
+        return Ok(());
+    }
+    Err(WorkspaceResolutionErrorV1::Git {
+        observation,
+        source: GitResolveErrorV1::Invariant {
+            problem: GitInvariantViolationV1::MetadataChangedDuringResolution,
+        },
+    })
+}
+
 fn store_identity_from_git(identity: &GitWorktreeIdentityV1) -> StoreWorktreeIdentityV1 {
     StoreWorktreeIdentityV1::new(
         identity.common_directory_fingerprint().clone(),
@@ -2203,33 +3728,43 @@ fn store_identity_from_git(identity: &GitWorktreeIdentityV1) -> StoreWorktreeIde
     )
 }
 
-fn store_root_from_worktree(
-    worktree: &ValidatedWorktreeV1,
+fn store_root_from_lossless_path(
+    path: &LosslessPathV1,
 ) -> Result<ValidatedWorkspaceRootV1, WorkspaceResolutionErrorV1> {
-    let bytes = worktree
-        .roots()
-        .worktree_root()
+    let bytes = path
         .decode_path_bytes()
         .map_err(|source| WorkspaceResolutionErrorV1::WorkspaceRootPathInvalid { source })?;
     validated_store_root_from_unix_bytes(bytes)
         .map_err(|source| WorkspaceResolutionErrorV1::WorkspaceRootConversion { source })
 }
 
-fn database_path_from_worktree(
+fn store_root_from_worktree(
     worktree: &ValidatedWorktreeV1,
+) -> Result<ValidatedWorkspaceRootV1, WorkspaceResolutionErrorV1> {
+    store_root_from_lossless_path(worktree.roots().worktree_root())
+}
+
+fn store_root_from_directory(
+    directory: &ValidatedDirectoryWorkspaceV1,
+) -> Result<ValidatedWorkspaceRootV1, WorkspaceResolutionErrorV1> {
+    store_root_from_lossless_path(directory.root())
+}
+
+fn database_path_from_containment(
+    containment: &ContainmentMetadataV1,
 ) -> Result<PathBuf, WorkspaceResolutionErrorV1> {
-    let runtime_bytes = worktree
-        .containment()
+    let runtime_bytes = containment
         .runtime_directory()
         .decode_path_bytes()
         .map_err(|source| WorkspaceResolutionErrorV1::RuntimeDirectoryPathInvalid { source })?;
     database_path_from_unix_bytes(runtime_bytes)
 }
+
 fn require_stable_database_path(
     preliminary_database_path: &Path,
-    revalidated: &ValidatedWorktreeV1,
+    revalidated_containment: &ContainmentMetadataV1,
 ) -> Result<PathBuf, WorkspaceResolutionErrorV1> {
-    let revalidated_database_path = database_path_from_worktree(revalidated)?;
+    let revalidated_database_path = database_path_from_containment(revalidated_containment)?;
     if preliminary_database_path != revalidated_database_path {
         return Err(WorkspaceResolutionErrorV1::RuntimeDatabasePathChangedDuringResolution);
     }

@@ -4,13 +4,14 @@ use crate::{
     direct_workspace::DirectWorkspaceErrorV1,
     execution::ExecutionClockV1,
     workspace::{
-        CapturedEmptyResidualV1, DirectWorkspaceResolverV1, ValidatedPodwayRemovalDirectoryV1,
-        WorkspaceRemovalFilesystemErrorV1, workspace_identity_fences_v1,
-        workspace_request_is_fenced_v1,
+        CapturedEmptyResidualV1, DirectWorkspaceResolverV1, DirectoryConfigInvalidReasonV1,
+        DirectoryConfigStateV1, ValidatedPodwayRemovalDirectoryV1, ValidatedWorkspaceCandidateV1,
+        WorkspaceRemovalFilesystemErrorV1, WorkspaceResolutionErrorV1,
+        workspace_identity_fences_v1, workspace_request_is_fenced_v1,
     },
 };
 use podway_core::{Sha256Digest, UnixMillis, WorkspaceId, canonicalize_json_v1};
-use podway_git::{GitResolverContractV1, ValidatedWorktreeV1, WorktreeSelectorV1};
+use podway_git::{GitResolverContractV1, WorktreeSelectorV1};
 use podway_protocol::{
     CommandNameV1, OutputEnvelopeInputV4, OutputEnvelopeV4, RequestIdV1, Rfc3339MillisV1,
     WorkspaceOutputV1, validate_daemon_free_document_v1,
@@ -37,6 +38,7 @@ pub struct DirectMaintenanceRequestV1 {
     pub key: IdempotencyKeyV1,
     pub confirmed: bool,
     pub force: bool,
+    pub explicit_target: bool,
     pub deadline: Instant,
 }
 #[derive(Debug)]
@@ -193,7 +195,12 @@ fn reset_inner<R: GitResolverContractV1>(
         }
         .into());
     }
-    let (_, store) = resolver.resolve_candidate(request.selector.clone())?;
+    let (initial_candidate, store) = resolver.resolve_workspace_candidate_existing(
+        request.selector.clone(),
+        false,
+        request.deadline,
+        crate::workspace::GitConflictStoreInspectionV1::MaintenancePreLease,
+    )?;
     let store = match observer.as_ref() {
         Some(observer) => {
             let observer = observer.clone();
@@ -204,11 +211,39 @@ fn reset_inner<R: GitResolverContractV1>(
         None => store,
     };
     require_destructive_generation_v1(store.layout())?;
-    if matches!(
-        observe_direct_maintenance_marker_state_v1(store.layout())?,
-        Some(ObservedDirectMaintenanceMarkerV1::PriorSchema { .. })
-    ) {
-        return Err(DirectStoreErrorV1::Maintenance.into());
+    if let ValidatedWorkspaceCandidateV1::Directory(directory) = &initial_candidate {
+        let pre_class = classify_direct_store_v1(store.layout())?;
+        if pre_class != Classification::Maintenance {
+            match resolver.inspect_directory_config_state(directory)? {
+                DirectoryConfigStateV1::WrongKindGitWorktree => {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Corrupt if pre_class == Classification::Missing => {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::Corrupt,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Absent if pre_class == Classification::Missing => {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::MissingForReset,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Absent | DirectoryConfigStateV1::Corrupt
+                    if pre_class != Classification::Current =>
+                {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::ConfigRequiredForReset,
+                    )
+                    .into());
+                }
+                _ => {}
+            }
+        }
     }
     notify(
         &observer,
@@ -226,13 +261,43 @@ fn reset_inner<R: GitResolverContractV1>(
             &lease,
         );
     }
-    let (worktree, _) = resolver.resolve_candidate(request.selector.clone())?;
-    resolver.revalidate_candidate(&worktree)?;
+    let (candidate, _) = resolver.resolve_workspace_candidate_existing(
+        request.selector.clone(),
+        false,
+        request.deadline,
+        crate::workspace::GitConflictStoreInspectionV1::IntermediateOnly,
+    )?;
+    if candidate.workspace_kind() != initial_candidate.workspace_kind()
+        || candidate.root() != initial_candidate.root()
+    {
+        return Err(DirectStoreErrorV1::Maintenance.into());
+    }
+    resolver.revalidate_workspace_candidate(&candidate)?;
+    if matches!(candidate, ValidatedWorkspaceCandidateV1::GitWorktree(_)) {
+        match podway_store::direct_store::inspect_direct_store_workspace_kind_under_exclusive_lease_v1(
+            &lease,
+            store.layout(),
+            request.deadline,
+        ) {
+            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Kind(
+                podway_core::WorkspaceKindV1::Directory,
+            )) => {
+                return Err(WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict.into());
+            }
+            Err(
+                error @ (DirectStoreErrorV1::Maintenance
+                | DirectStoreErrorV1::Busy
+                | DirectStoreErrorV1::ConnectionBusy
+                | DirectStoreErrorV1::ReadAdmissionBusy),
+            ) => return Err(error.into()),
+            _ => {}
+        }
+    }
     require_destructive_generation_v1(store.layout())?;
     if lease.read_marker(store.layout(), Kind::Removal)?.is_some() {
         return Err(DirectStoreErrorV1::Maintenance.into());
     }
-    let digest = identity("workspace.reset_all", &request, &worktree)?;
+    let digest = identity("workspace.reset_all", &request, &candidate)?;
     let existing_intent = lease.read_marker(store.layout(), Kind::Intent)?;
     let existing_reset = lease.read_marker(store.layout(), Kind::Reset)?;
     let (intent, target, now, response) = if let Some(intent) = existing_intent {
@@ -240,7 +305,7 @@ fn reset_inner<R: GitResolverContractV1>(
             &intent,
             "workspace.reset_all",
             &request,
-            &worktree,
+            &candidate,
             resolver.manifest(),
             &digest,
         )?;
@@ -256,7 +321,60 @@ fn reset_inner<R: GitResolverContractV1>(
         if existing_reset.is_some() {
             return Err(DirectStoreErrorV1::Maintenance.into());
         }
-        match classify_direct_store_v1(store.layout())? {
+        let classification = classify_direct_store_v1(store.layout())?;
+        let directory_config_state = if let ValidatedWorkspaceCandidateV1::Directory(directory) =
+            &candidate
+        {
+            let state = resolver.inspect_directory_config_state(directory)?;
+            match &state {
+                DirectoryConfigStateV1::WrongKindGitWorktree => {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Corrupt if classification == Classification::Missing => {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::Corrupt,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Absent if classification == Classification::Missing => {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::MissingForReset,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Absent | DirectoryConfigStateV1::Corrupt
+                    if classification != Classification::Current =>
+                {
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::ConfigRequiredForReset,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Corrupt => {
+                    if let Some(removal) =
+                        ValidatedPodwayRemovalDirectoryV1::open_candidate(&candidate)?
+                        && removal.config_entry_is_directory()?
+                    {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                            DirectoryConfigInvalidReasonV1::Corrupt,
+                        )
+                        .into());
+                    }
+                }
+                _ => {}
+            }
+            Some(state)
+        } else {
+            None
+        };
+        let allow_invalid_current_recovery = !matches!(
+            directory_config_state,
+            Some(DirectoryConfigStateV1::Absent | DirectoryConfigStateV1::Corrupt)
+        );
+        match classification {
             Classification::Current => {
                 let observed =
                     store.read_under_exclusive_lease(&lease, request.deadline, |snapshot| {
@@ -266,7 +384,7 @@ fn reset_inner<R: GitResolverContractV1>(
                                 || request
                                     .expected_workspace_id
                                     .as_ref()
-                                    .zip(request.selector.durable_identity())
+                                    .zip(request.selector.workspace_durable_identity())
                                     .is_some_and(|(expected, selected)| {
                                         expected != selected.workspace_id()
                                     })
@@ -275,14 +393,26 @@ fn reset_inner<R: GitResolverContractV1>(
                             }
                             return Ok(Some(outcome));
                         }
-                        guard_workspace(&request, snapshot.binding().identity().workspace_uuid())?;
+                        guard_workspace(&request, snapshot.binding().workspace_uuid())?;
                         Ok(None)
                     });
                 let observed = match observed {
                     Ok(value) => value,
-                    Err(error) if unfenced_invalid_current_store(&request, &error) => {
+                    Err(error)
+                        if allow_invalid_current_recovery
+                            && unfenced_invalid_current_store(&request, &error) =>
+                    {
                         require_destructive_generation_v1(store.layout())?;
                         None
+                    }
+                    Err(error)
+                        if !allow_invalid_current_recovery
+                            && unfenced_invalid_current_store(&request, &error) =>
+                    {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                            DirectoryConfigInvalidReasonV1::ConfigRequiredForReset,
+                        )
+                        .into());
                     }
                     Err(error) => return Err(error.into()),
                 };
@@ -311,7 +441,7 @@ fn reset_inner<R: GitResolverContractV1>(
             Kind::Intent,
             "workspace.reset_all",
             &request,
-            &worktree,
+            &candidate,
             resolver.manifest(),
             &digest,
             Some(&target),
@@ -319,6 +449,7 @@ fn reset_inner<R: GitResolverContractV1>(
             &request.request_id,
             None,
         )?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &intent, None)?;
         notify(&observer, DirectMaintenanceBoundaryV1::IntentPublished);
         (intent, target, now, request.request_id.clone())
@@ -341,7 +472,7 @@ fn reset_inner<R: GitResolverContractV1>(
                 &marker,
                 "workspace.reset_all",
                 &request,
-                &worktree,
+                &candidate,
                 resolver.manifest(),
                 &digest,
             )?;
@@ -358,7 +489,7 @@ fn reset_inner<R: GitResolverContractV1>(
             {
                 let observed =
                     store.read_under_exclusive_lease(&lease, request.deadline, |snapshot| {
-                        if snapshot.binding().identity().workspace_uuid() != &target {
+                        if snapshot.binding().workspace_uuid() != &target {
                             return Ok(None);
                         }
                         snapshot.outcome(&request.key)
@@ -386,7 +517,7 @@ fn reset_inner<R: GitResolverContractV1>(
                 Kind::Reset,
                 "workspace.reset_all",
                 &request,
-                &worktree,
+                &candidate,
                 resolver.manifest(),
                 &digest,
                 Some(&target),
@@ -394,23 +525,59 @@ fn reset_inner<R: GitResolverContractV1>(
                 &response,
                 Some("prepared"),
             )?;
+            resolver.revalidate_workspace_candidate(&candidate)?;
             lease.write_marker(store.layout(), &marker, None)?;
             notify(&observer, DirectMaintenanceBoundaryV1::MarkerPublished);
             marker
         }
     };
     if phase(&marker)? == "prepared" {
-        podway_git::WorkspaceLayoutInitializerV1::new()
-            .initialize_with_config(&worktree, resolver.initial_workspace_config())
-            .map_err(DirectWorkspaceErrorV1::Layout)?;
+        match &candidate {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+                podway_git::WorkspaceLayoutInitializerV1::new()
+                    .initialize_with_config(worktree, resolver.initial_workspace_config())
+                    .map_err(DirectWorkspaceErrorV1::Layout)?;
+            }
+            ValidatedWorkspaceCandidateV1::Directory(directory) => {
+                match resolver.inspect_directory_config_state(directory)? {
+                    DirectoryConfigStateV1::WrongKindGitWorktree => {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                            DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                        )
+                        .into());
+                    }
+                    DirectoryConfigStateV1::Corrupt => {
+                        let removal =
+                            ValidatedPodwayRemovalDirectoryV1::open_candidate(&candidate)?
+                                .ok_or(WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
+                        removal.remove_corrupt_config_file()?;
+                    }
+                    DirectoryConfigStateV1::Absent | DirectoryConfigStateV1::ValidDirectory(_) => {}
+                }
+                let v4_bytes = resolver.initial_directory_workspace_config()?;
+                podway_git::WorkspaceLayoutInitializerV1::new()
+                    .initialize_directory_with_config(directory, &v4_bytes)
+                    .map_err(DirectWorkspaceErrorV1::Layout)?;
+            }
+        }
     }
-    let (worktree, _) = resolver.resolve_candidate(request.selector.clone())?;
-    resolver.revalidate_candidate(&worktree)?;
-    let removal = ValidatedPodwayRemovalDirectoryV1::open(&worktree)?
+    let (candidate, _) = resolver.resolve_workspace_candidate_existing(
+        request.selector.clone(),
+        false,
+        request.deadline,
+        crate::workspace::GitConflictStoreInspectionV1::IntermediateOnly,
+    )?;
+    if candidate.workspace_kind() != initial_candidate.workspace_kind()
+        || candidate.root() != initial_candidate.root()
+    {
+        return Err(DirectStoreErrorV1::Maintenance.into());
+    }
+    resolver.revalidate_workspace_candidate(&candidate)?;
+    let removal = ValidatedPodwayRemovalDirectoryV1::open_candidate(&candidate)?
         .ok_or(WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
     if phase(&marker)? == "prepared" {
         lease.revalidate(store.layout())?;
-        resolver.revalidate_candidate(&worktree)?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         notify_lease(
             &lease_observer,
             DirectMaintenanceBoundaryV1::BeforeRuntimeDestruction,
@@ -422,6 +589,7 @@ fn reset_inner<R: GitResolverContractV1>(
         removal.remove_direct_legacy_configuration_marker()?;
         notify(&observer, DirectMaintenanceBoundaryV1::RuntimeCleared);
         let next = with_phase(&marker, "runtime_removed")?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &next, Some(&marker))?;
         marker = next;
         notify(&observer, DirectMaintenanceBoundaryV1::PhaseAdvanced);
@@ -433,7 +601,7 @@ fn reset_inner<R: GitResolverContractV1>(
         .map_err(DirectStoreErrorV1::from)?
     {
         store.read_under_exclusive_lease(&lease, request.deadline, |snapshot| {
-            if snapshot.binding().identity().workspace_uuid() != &target {
+            if snapshot.binding().workspace_uuid() != &target {
                 return Err(DirectStoreErrorV1::BindingMismatch);
             }
             let outcome = snapshot
@@ -453,30 +621,36 @@ fn reset_inner<R: GitResolverContractV1>(
     )? {
         outcome
     } else {
-        store
-            .bootstrap(
-                &lease,
-                target.clone(),
-                generation,
-                &mutation,
-                request.deadline,
-                || now,
-                |transaction| {
-                    let output = envelope(
-                        &response,
-                        "workspace.reset_all",
-                        transaction.now(),
-                        Some((&target, &worktree, transaction.next_workspace_sequence()?)),
-                        serde_json::json!({"reset":true,"revision":0,"workspace_uuid":target}),
-                    )
-                    .map_err(|_| DirectStoreErrorV1::InvalidInput {
-                        reason: "invalid reset-all success",
-                    })?;
-                    canonical(output)
-                },
-            )?
-            .outcome()
-            .clone()
+        let mut precommit_error: Option<WorkspaceResolutionErrorV1> = None;
+        let outcome = store.bootstrap(
+            &lease,
+            target.clone(),
+            generation,
+            &mutation,
+            request.deadline,
+            || now,
+            |transaction| {
+                if let Err(error) = resolver.revalidate_workspace_candidate(&candidate) {
+                    precommit_error = Some(error);
+                    return Err(DirectStoreErrorV1::BindingMismatch);
+                }
+                let output = envelope(
+                    &response,
+                    "workspace.reset_all",
+                    transaction.now(),
+                    Some((&target, &candidate, transaction.next_workspace_sequence()?)),
+                    serde_json::json!({"reset":true,"revision":0,"workspace_uuid":target}),
+                )
+                .map_err(|_| DirectStoreErrorV1::InvalidInput {
+                    reason: "invalid reset-all success",
+                })?;
+                canonical(output)
+            },
+        );
+        if let Some(error) = precommit_error {
+            return Err(error.into());
+        }
+        outcome?.outcome().clone()
     };
     let output = decode(outcome.response())?;
     if phase(&marker)? != "store_created" {
@@ -541,7 +715,12 @@ fn remove_inner<R: GitResolverContractV1>(
     if !request.confirmed {
         return Err(DirectMaintenanceErrorV1::ConfirmationRequired);
     }
-    let (initial, store) = resolver.resolve_candidate(request.selector.clone())?;
+    let (initial, store) = resolver.resolve_workspace_candidate_existing(
+        request.selector.clone(),
+        request.explicit_target,
+        request.deadline,
+        crate::workspace::GitConflictStoreInspectionV1::MaintenancePreLease,
+    )?;
     // Capture before preflight, but preserve its error precedence: only the
     // absent/Missing branches consume this read-only residual authority.
     let residual = CapturedEmptyResidualV1::capture(&initial);
@@ -551,7 +730,7 @@ fn remove_inner<R: GitResolverContractV1>(
         .try_exists()
         .map_err(DirectStoreErrorV1::from)?
     {
-        resolver.revalidate_candidate(&initial)?;
+        resolver.revalidate_workspace_candidate(&initial)?;
         residual?.confirm_absent(&initial)?;
         return removal_result(
             &request.request_id,
@@ -563,6 +742,8 @@ fn remove_inner<R: GitResolverContractV1>(
         );
     }
     require_destructive_generation_v1(store.layout())?;
+    let fenced =
+        workspace_request_is_fenced_v1(request.expected_workspace_id.as_ref(), &request.selector);
     match classify_direct_store_v1(store.layout())? {
         Classification::Legacy { generation, marker } => {
             return Err(DirectStoreErrorV1::Legacy { generation, marker }.into());
@@ -572,21 +753,48 @@ fn remove_inner<R: GitResolverContractV1>(
         }
         Classification::Unrecognized => return Err(DirectStoreErrorV1::Unreadable.into()),
         Classification::Missing => {
+            if let ValidatedWorkspaceCandidateV1::Directory(directory) = &initial
+                && fenced
+                && resolver.inspect_directory_config_state(directory)?
+                    == DirectoryConfigStateV1::WrongKindGitWorktree
+            {
+                return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                )
+                .into());
+            }
             // Without a Store or recovery marker, no file is deletion authority.
             // The descriptor traversal accepts directories only and revalidates
             // their ancestry before removing an empty residual.
             notify(&observer, DirectMaintenanceBoundaryV1::ResidualClassified);
-            resolver.revalidate_candidate(&initial)?;
-            let removed = residual?.remove(
+            resolver.revalidate_workspace_candidate(&initial)?;
+            let revalidation_error: std::cell::RefCell<Option<WorkspaceResolutionErrorV1>> =
+                std::cell::RefCell::new(None);
+            let removed = match residual?.remove(
                 &initial,
                 request.deadline,
-                || {
-                    resolver
-                        .revalidate_candidate(&initial)
-                        .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath)
+                || match resolver.revalidate_workspace_candidate(&initial) {
+                    Ok(()) => Ok(()),
+                    Err(
+                        error @ (WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict
+                        | WorkspaceResolutionErrorV1::AncestorGitDirectoryConflict),
+                    ) => {
+                        *revalidation_error.borrow_mut() = Some(error);
+                        Err(WorkspaceRemovalFilesystemErrorV1::UnsafePath)
+                    }
+                    Err(_) => Err(WorkspaceRemovalFilesystemErrorV1::UnsafePath),
                 },
                 |boundary| notify(&observer, boundary),
-            )?;
+            ) {
+                Ok(removed) => removed,
+                Err(_) if revalidation_error.borrow().is_some() => {
+                    return Err(revalidation_error
+                        .into_inner()
+                        .expect("captured error")
+                        .into());
+                }
+                Err(error) => return Err(error.into()),
+            };
             notify(&observer, DirectMaintenanceBoundaryV1::DirectoriesRemoved);
             return removal_result(
                 &request.request_id,
@@ -622,7 +830,19 @@ fn remove_inner<R: GitResolverContractV1>(
                 None => {}
             }
         }
-        Classification::Current => {}
+        Classification::Current => {
+            // Matrix Row 10: fenced remove refuses `git_worktree`/v1-v3 config at a non-Git root.
+            if let ValidatedWorkspaceCandidateV1::Directory(directory) = &initial
+                && fenced
+                && resolver.inspect_directory_config_state(directory)?
+                    == DirectoryConfigStateV1::WrongKindGitWorktree
+            {
+                return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                )
+                .into());
+            }
+        }
     }
     notify(
         &observer,
@@ -640,15 +860,57 @@ fn remove_inner<R: GitResolverContractV1>(
             &lease,
         );
     }
-    let (worktree, _) = resolver.resolve_candidate(request.selector.clone())?;
-    resolver.revalidate_candidate(&worktree)?;
+    let (candidate, _) = resolver.resolve_workspace_candidate_existing(
+        request.selector.clone(),
+        request.explicit_target,
+        request.deadline,
+        crate::workspace::GitConflictStoreInspectionV1::IntermediateOnly,
+    )?;
+    if candidate.workspace_kind() != initial.workspace_kind() || candidate.root() != initial.root()
+    {
+        return Err(DirectStoreErrorV1::Maintenance.into());
+    }
+    resolver.revalidate_workspace_candidate(&candidate)?;
+    if matches!(candidate, ValidatedWorkspaceCandidateV1::GitWorktree(_)) {
+        match podway_store::direct_store::inspect_direct_store_workspace_kind_under_exclusive_lease_v1(
+            &lease,
+            store.layout(),
+            request.deadline,
+        ) {
+            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Kind(
+                podway_core::WorkspaceKindV1::Directory,
+            )) => {
+                return Err(WorkspaceResolutionErrorV1::SameRootGitDirectoryConflict.into());
+            }
+            Err(
+                error @ (DirectStoreErrorV1::Maintenance
+                | DirectStoreErrorV1::Busy
+                | DirectStoreErrorV1::ConnectionBusy
+                | DirectStoreErrorV1::ReadAdmissionBusy),
+            ) => return Err(error.into()),
+            _ => {}
+        }
+    }
     require_destructive_generation_v1(store.layout())?;
     if lease.read_marker(store.layout(), Kind::Reset)?.is_some() {
         return Err(DirectStoreErrorV1::Maintenance.into());
     }
-    let digest = identity("workspace.remove", &request, &worktree)?;
+    let digest = identity("workspace.remove", &request, &candidate)?;
     let mut existing_intent = lease.read_marker(store.layout(), Kind::Intent)?;
     let existing_removal = lease.read_marker(store.layout(), Kind::Removal)?;
+    if existing_intent.is_none()
+        && existing_removal.is_none()
+        && fenced
+        && let ValidatedWorkspaceCandidateV1::Directory(directory) = &candidate
+        && classify_direct_store_v1(store.layout())? == Classification::Current
+        && resolver.inspect_directory_config_state(directory)?
+            == DirectoryConfigStateV1::WrongKindGitWorktree
+    {
+        return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+            DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+        )
+        .into());
+    }
     if existing_intent.is_none()
         && let Some(marker) = existing_removal.as_ref()
     {
@@ -656,7 +918,7 @@ fn remove_inner<R: GitResolverContractV1>(
             marker,
             "workspace.remove",
             &request,
-            &worktree,
+            &candidate,
             resolver.manifest(),
             &digest,
         )?;
@@ -674,6 +936,7 @@ fn remove_inner<R: GitResolverContractV1>(
             return Err(DirectStoreErrorV1::Unreadable.into());
         }
         let intent = marker_from_validated_value(Kind::Intent, &value)?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &intent, None)?;
         existing_intent = Some(intent);
     }
@@ -682,7 +945,7 @@ fn remove_inner<R: GitResolverContractV1>(
             &intent,
             "workspace.remove",
             &request,
-            &worktree,
+            &candidate,
             resolver.manifest(),
             &digest,
         )?;
@@ -705,7 +968,7 @@ fn remove_inner<R: GitResolverContractV1>(
             Classification::Current => {
                 let observed =
                     store.read_under_exclusive_lease(&lease, request.deadline, |snapshot| {
-                        guard_workspace(&request, snapshot.binding().identity().workspace_uuid())?;
+                        guard_workspace(&request, snapshot.binding().workspace_uuid())?;
                         let current = if resolver.uses_execution_groups() {
                             snapshot
                                 .successor_state(
@@ -725,16 +988,49 @@ fn remove_inner<R: GitResolverContractV1>(
                                     | podway_core::SessionLifecycle::Running
                             )
                         );
-                        Ok((
-                            snapshot.binding().identity().workspace_uuid().clone(),
-                            active,
-                        ))
+                        Ok((snapshot.binding().workspace_uuid().clone(), active))
                     });
                 let (uuid, active) = match observed {
                     Ok(value) => (Some(value.0), value.1),
                     Err(error) if unfenced_invalid_current_store(&request, &error) => {
                         require_destructive_generation_v1(store.layout())?;
                         (None, false)
+                    }
+                    Err(DirectStoreErrorV1::KindConflict {
+                        expected: podway_core::WorkspaceKindV1::Directory,
+                        actual: podway_core::WorkspaceKindV1::GitWorktree,
+                    }) if !fenced => {
+                        // ADR-0047 D-01 Row 96 / TODO §4.2 Row 10: unfenced interactive removal
+                        // of a `git_worktree`-kind `.podway/` at a non-Git root is permitted only
+                        // when `.podway/config.yaml` declares Git-kind config (`v1`-`v3` or
+                        // `v4(git_worktree)`), and still enforces `--force` on active sessions.
+                        let ValidatedWorkspaceCandidateV1::Directory(directory) = &candidate else {
+                            return Err(DirectStoreErrorV1::KindConflict {
+                                expected: podway_core::WorkspaceKindV1::Directory,
+                                actual: podway_core::WorkspaceKindV1::GitWorktree,
+                            }
+                            .into());
+                        };
+                        if resolver.inspect_directory_config_state(directory)?
+                            != DirectoryConfigStateV1::WrongKindGitWorktree
+                        {
+                            return Err(DirectStoreErrorV1::KindConflict {
+                                expected: podway_core::WorkspaceKindV1::Directory,
+                                actual: podway_core::WorkspaceKindV1::GitWorktree,
+                            }
+                            .into());
+                        }
+                        require_destructive_generation_v1(store.layout())?;
+                        let active = match podway_store::direct_store::inspect_direct_store_has_active_session_under_exclusive_lease_v1(
+                            &lease,
+                            store.layout(),
+                            request.deadline,
+                        ) {
+                            Ok(active) => active,
+                            Err(err) if err.is_invalid_current_state() => false,
+                            Err(err) => return Err(err.into()),
+                        };
+                        (None, active)
                     }
                     Err(error) => return Err(error.into()),
                 };
@@ -758,7 +1054,7 @@ fn remove_inner<R: GitResolverContractV1>(
             Kind::Intent,
             "workspace.remove",
             &request,
-            &worktree,
+            &candidate,
             resolver.manifest(),
             &digest,
             uuid.as_ref(),
@@ -766,6 +1062,7 @@ fn remove_inner<R: GitResolverContractV1>(
             &request.request_id,
             None,
         )?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &intent, None)?;
         notify(&observer, DirectMaintenanceBoundaryV1::IntentPublished);
         (intent, uuid, now, request.request_id.clone())
@@ -776,7 +1073,7 @@ fn remove_inner<R: GitResolverContractV1>(
                 &marker,
                 "workspace.remove",
                 &request,
-                &worktree,
+                &candidate,
                 resolver.manifest(),
                 &digest,
             )?;
@@ -788,7 +1085,7 @@ fn remove_inner<R: GitResolverContractV1>(
                 Kind::Removal,
                 "workspace.remove",
                 &request,
-                &worktree,
+                &candidate,
                 resolver.manifest(),
                 &digest,
                 uuid.as_ref(),
@@ -796,16 +1093,17 @@ fn remove_inner<R: GitResolverContractV1>(
                 &response,
                 Some("prepared"),
             )?;
+            resolver.revalidate_workspace_candidate(&candidate)?;
             lease.write_marker(store.layout(), &marker, None)?;
             notify(&observer, DirectMaintenanceBoundaryV1::MarkerPublished);
             marker
         }
     };
-    let removal = ValidatedPodwayRemovalDirectoryV1::open(&worktree)?
+    let removal = ValidatedPodwayRemovalDirectoryV1::open_candidate(&candidate)?
         .ok_or(WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
     if phase(&marker)? == "prepared" {
         lease.revalidate(store.layout())?;
-        resolver.revalidate_candidate(&worktree)?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         notify_lease(
             &lease_observer,
             DirectMaintenanceBoundaryV1::BeforeRuntimeDestruction,
@@ -816,23 +1114,30 @@ fn remove_inner<R: GitResolverContractV1>(
         removal.clear_direct_contents(false)?;
         notify(&observer, DirectMaintenanceBoundaryV1::RuntimeCleared);
         let next = with_phase(&marker, "runtime_removed")?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &next, Some(&marker))?;
         marker = next;
         notify(&observer, DirectMaintenanceBoundaryV1::PhaseAdvanced);
     }
     if phase(&marker)? == "runtime_removed" {
         lease.revalidate(store.layout())?;
-        resolver.revalidate_candidate(&worktree)?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         removal.clear_direct_contents(true)?;
         let next = with_phase(&marker, "configuration_removed")?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &next, Some(&marker))?;
         marker = next;
         notify(&observer, DirectMaintenanceBoundaryV1::PhaseAdvanced);
     }
     // Prepare the complete response before namespace deletion destroys retention.
-    let output = removal_result(&response, now, &worktree, uuid.as_ref(), false, true)?;
-    removal.finish_direct_removal(
+    let output = removal_result(&response, now, &candidate, uuid.as_ref(), false, true)?;
+    let mut precommit_error: Option<WorkspaceResolutionErrorV1> = None;
+    let finish = removal.finish_direct_removal(
         || {
+            if let Err(error) = resolver.revalidate_workspace_candidate(&candidate) {
+                precommit_error = Some(error);
+                return Err(WorkspaceRemovalFilesystemErrorV1::UnsafePath);
+            }
             lease
                 .revalidate(store.layout())
                 .map_err(|_| WorkspaceRemovalFilesystemErrorV1::UnsafePath)?;
@@ -870,7 +1175,11 @@ fn remove_inner<R: GitResolverContractV1>(
                 DirectMaintenanceBoundaryV1::AfterRuntimeDirectoryRemoval,
             )
         },
-    )?;
+    );
+    if let Some(error) = precommit_error {
+        return Err(error.into());
+    }
+    finish?;
     notify(&observer, DirectMaintenanceBoundaryV1::DirectoriesRemoved);
     Ok(output)
 }
@@ -891,19 +1200,13 @@ fn guard_workspace(
     }
     Ok(())
 }
-fn root_identity(worktree: &ValidatedWorktreeV1) -> serde_json::Value {
-    serde_json::json!({"workspace_kind":"git_worktree",
-        "root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
-        "common_dir_identity":worktree.identity().common_directory_fingerprint(),
-        "worktree_admin_identity":worktree.identity().worktree_administration_fingerprint()})
-}
 fn identity(
     command: &str,
     request: &DirectMaintenanceRequestV1,
-    worktree: &ValidatedWorktreeV1,
+    candidate: &ValidatedWorkspaceCandidateV1,
 ) -> Result<Sha256Digest, DirectStoreErrorV1> {
     marker_request_digest_v1(&serde_json::json!({"command":command,
-        "root_identity":root_identity(worktree),"request":request_parameters(request)}))
+        "root_identity":candidate.marker_root_identity(),"request":request_parameters(request)}))
 }
 
 fn request_parameters(request: &DirectMaintenanceRequestV1) -> serde_json::Value {
@@ -932,7 +1235,7 @@ fn make_marker(
     kind: Kind,
     command: &str,
     request: &DirectMaintenanceRequestV1,
-    worktree: &ValidatedWorktreeV1,
+    candidate: &ValidatedWorkspaceCandidateV1,
     manifest: &Sha256Digest,
     digest: &Sha256Digest,
     uuid: Option<&WorkspaceId>,
@@ -948,7 +1251,7 @@ fn make_marker(
     let mut value = serde_json::json!({"schema":schema,"operation_id":response,"idempotency_key":request.key.as_str(),
         "request_digest":digest,"response_request_id":response,"workspace_uuid":uuid,
         "request":request_parameters(request),
-        "root_identity":root_identity(worktree),"contract_manifest_digest":manifest,
+        "root_identity":candidate.marker_root_identity(),"contract_manifest_digest":manifest,
         "created_at":Rfc3339MillisV1::from_unix_millis(now.get())?,"command":command});
     if let Some(phase) = phase {
         value["phase"] = serde_json::json!(phase);
@@ -976,7 +1279,7 @@ fn validate_marker(
     marker: &Marker,
     command: &str,
     request: &DirectMaintenanceRequestV1,
-    worktree: &ValidatedWorktreeV1,
+    candidate: &ValidatedWorkspaceCandidateV1,
     manifest: &Sha256Digest,
     digest: &Sha256Digest,
 ) -> Result<serde_json::Value, DirectMaintenanceErrorV1> {
@@ -987,7 +1290,7 @@ fn validate_marker(
         .ok_or(DirectStoreErrorV1::Unreadable)?;
     if !validate_daemon_free_document_v1(schema, &value)
         || value["command"] != command
-        || value["root_identity"] != root_identity(worktree)
+        || value["root_identity"] != candidate.marker_root_identity()
         || value["contract_manifest_digest"] != manifest.as_str()
         || value["idempotency_key"] != request.key.as_str()
     {
@@ -1106,7 +1409,7 @@ fn envelope(
     response: &RequestIdV1,
     command: &str,
     now: UnixMillis,
-    workspace: Option<(&WorkspaceId, &ValidatedWorktreeV1, u64)>,
+    workspace: Option<(&WorkspaceId, &ValidatedWorkspaceCandidateV1, u64)>,
     result: serde_json::Value,
 ) -> Result<OutputEnvelopeV4, DirectMaintenanceErrorV1> {
     Ok(OutputEnvelopeV4::new(OutputEnvelopeInputV4 {
@@ -1114,12 +1417,8 @@ fn envelope(
         command: CommandNameV1::new(command)?,
         generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
         workspace: workspace
-            .map(|(uuid, worktree, sequence)| {
-                WorkspaceOutputV1::new(
-                    uuid.clone(),
-                    worktree.roots().worktree_root().display().as_str(),
-                    sequence,
-                )
+            .map(|(uuid, candidate, sequence)| {
+                WorkspaceOutputV1::new(uuid.clone(), candidate.root().display().as_str(), sequence)
             })
             .transpose()?,
         session: None,
@@ -1141,7 +1440,7 @@ fn unfenced_invalid_current_store(
 fn removal_result(
     response: &RequestIdV1,
     now: UnixMillis,
-    worktree: &ValidatedWorktreeV1,
+    candidate: &ValidatedWorkspaceCandidateV1,
     uuid: Option<&WorkspaceId>,
     absent: bool,
     removed: bool,
@@ -1152,7 +1451,7 @@ fn removal_result(
         now,
         None,
         serde_json::json!({"schema":"podway.workspace-removal-result/v2",
-        "worktree_root":worktree.roots().worktree_root().display().as_str(),"workspace_uuid":uuid,
+        "worktree_root":candidate.root().display().as_str(),"workspace_uuid":uuid,
         "podway_directory_removed":removed,"already_absent":absent}),
     )
 }

@@ -576,6 +576,7 @@ pub(crate) struct OpenedPodwayCandidate {
     podway_path: LosslessPathV1,
     runtime_path: Option<LosslessPathV1>,
     is_worktree_root: bool,
+    ignore_missing_runtime: bool,
 }
 
 impl std::fmt::Debug for OpenedPodwayCandidate {
@@ -613,6 +614,7 @@ impl OpenedPodwayCandidate {
         self.podway.verify(invariant.clone())?;
         match &self.runtime {
             Some(runtime) => runtime.verify(invariant)?,
+            None if self.ignore_missing_runtime => {}
             None => ensure_child_missing(&self.podway, OsStr::new("runtime"), invariant)?,
         }
         Ok(())
@@ -792,44 +794,102 @@ pub(crate) fn inspect_podway_candidate_at(
     is_worktree_root: bool,
     skip_non_directory_podway: bool,
 ) -> Result<Option<OpenedPodwayCandidate>, GitResolverErrorV1> {
+    inspect_podway_candidate_inner(
+        root,
+        is_worktree_root,
+        skip_non_directory_podway,
+        false,
+        false,
+    )
+}
+
+pub(crate) fn inspect_podway_candidate_for_integration_at(
+    root: &OpenedDirectory,
+    is_worktree_root: bool,
+    skip_symlink_podway: bool,
+) -> Result<Option<OpenedPodwayCandidate>, GitResolverErrorV1> {
+    inspect_podway_candidate_inner(root, is_worktree_root, true, skip_symlink_podway, true)
+}
+
+fn inspect_podway_candidate_inner(
+    root: &OpenedDirectory,
+    is_worktree_root: bool,
+    skip_non_directory_podway: bool,
+    skip_symlink_podway: bool,
+    best_effort_runtime: bool,
+) -> Result<Option<OpenedPodwayCandidate>, GitResolverErrorV1> {
     let operation = GitReadOperationV1::InspectPodwayCandidate;
-    let podway = match entry_stat_if_exists(root, OsStr::new(".podway"), operation.clone())? {
-        None => return Ok(None),
-        Some(stat) if file_type(&stat) == FileType::Symlink => {
+    let podway = match entry_stat_if_exists(root, OsStr::new(".podway"), operation.clone()) {
+        Ok(None) => return Ok(None),
+        Ok(Some(stat)) if file_type(&stat) == FileType::Symlink => {
+            if skip_symlink_podway {
+                return Ok(None);
+            }
             return Err(GitResolverErrorV1::SymlinkEscape {
                 path: lossless_path(&root.path.join(".podway"))?,
             });
         }
-        Some(stat) if file_type(&stat) == FileType::Directory => open_directory_at(
-            root,
-            OsStr::new(".podway"),
-            operation.clone(),
-            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
-        )?,
-        Some(_) if skip_non_directory_podway => return Ok(None),
-        Some(_) => {
+        Ok(Some(stat)) if file_type(&stat) == FileType::Directory => {
+            match open_directory_at(
+                root,
+                OsStr::new(".podway"),
+                operation.clone(),
+                GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+            ) {
+                Ok(dir) => dir,
+                Err(GitResolverErrorV1::PermissionDenied { .. })
+                    if best_effort_runtime && is_worktree_root =>
+                {
+                    // Let `read_integration_settings_v1` map unreadable `G/.podway` to
+                    // `WORKSPACE_CONFIG_INVALID` (`details: {}`) without legacy reset advice.
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(_)) if skip_non_directory_podway => return Ok(None),
+        Ok(Some(_)) => {
             return Err(GitResolverErrorV1::Representation {
-                problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+                problem: GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
             });
         }
+        Err(GitResolverErrorV1::PermissionDenied { .. })
+            if best_effort_runtime && is_worktree_root =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
     };
-    let runtime = match entry_stat_if_exists(&podway, OsStr::new("runtime"), operation.clone())? {
-        None => None,
-        Some(stat) if file_type(&stat) == FileType::Symlink => {
-            return Err(GitResolverErrorV1::Invariant {
-                problem: GitInvariantViolationV1::RuntimeDirectoryIsSymlink,
-            });
+    let runtime = if best_effort_runtime {
+        match entry_stat_if_exists(&podway, OsStr::new("runtime"), operation.clone()) {
+            Ok(Some(stat)) if file_type(&stat) == FileType::Directory => open_directory_at(
+                &podway,
+                OsStr::new("runtime"),
+                operation.clone(),
+                GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+            )
+            .ok(),
+            _ => None,
         }
-        Some(stat) if file_type(&stat) == FileType::Directory => Some(open_directory_at(
-            &podway,
-            OsStr::new("runtime"),
-            operation.clone(),
-            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
-        )?),
-        Some(_) => {
-            return Err(GitResolverErrorV1::Representation {
-                problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
-            });
+    } else {
+        match entry_stat_if_exists(&podway, OsStr::new("runtime"), operation.clone())? {
+            None => None,
+            Some(stat) if file_type(&stat) == FileType::Symlink => {
+                return Err(GitResolverErrorV1::Invariant {
+                    problem: GitInvariantViolationV1::RuntimeDirectoryIsSymlink,
+                });
+            }
+            Some(stat) if file_type(&stat) == FileType::Directory => Some(open_directory_at(
+                &podway,
+                OsStr::new("runtime"),
+                operation.clone(),
+                GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+            )?),
+            Some(_) => {
+                return Err(GitResolverErrorV1::Representation {
+                    problem: GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+                });
+            }
         }
     };
     let candidate_root = duplicate_directory_with_invariant(
@@ -851,6 +911,7 @@ pub(crate) fn inspect_podway_candidate_at(
         podway_path,
         runtime_path,
         is_worktree_root,
+        ignore_missing_runtime: best_effort_runtime,
     };
     opened.validate()?;
     Ok(Some(opened))
@@ -2332,7 +2393,7 @@ pub(crate) fn discover_directory_root(
     let root = open_absolute_directory_for_directory(
         &start,
         GitReadOperationV1::CanonicalizePath,
-        GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        GitRepresentationProblemV1::TargetNotDirectory,
     )?;
     let mut current = duplicate_directory_with_invariant(
         &root,
@@ -2471,7 +2532,7 @@ fn inspect_raw_directory_leaf(stripped_path: &Path) -> Result<Metadata, GitResol
     }
     if !metadata.file_type().is_dir() {
         return Err(GitResolverErrorV1::Representation {
-            problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            problem: GitRepresentationProblemV1::TargetNotDirectory,
         });
     }
     Ok(metadata)
@@ -2506,7 +2567,7 @@ fn map_directory_selector_io(path: &Path, error: std::io::Error) -> GitResolverE
             problem: GitRepresentationProblemV1::DirectoryTargetNotFound,
         },
         std::io::ErrorKind::NotADirectory => GitResolverErrorV1::Representation {
-            problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            problem: GitRepresentationProblemV1::TargetNotDirectory,
         },
         std::io::ErrorKind::PermissionDenied => {
             if let Ok(lossless) = symlink_leaf_lossless_path(path) {
@@ -2527,7 +2588,7 @@ pub(crate) fn discover_worktree(start: PathBuf) -> Result<DiscoveredLayout, GitR
     let mut root = open_absolute_directory(
         &start,
         GitReadOperationV1::CanonicalizePath,
-        GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        GitRepresentationProblemV1::TargetNotDirectory,
     )?;
     let mut discovery_candidates = Vec::new();
     loop {
@@ -2630,6 +2691,51 @@ fn discover_linked_worktree(
         GitReadOperationV1::ValidateWorktreeAdministration,
         GitRepresentationProblemV1::MalformedGitFile,
     )?;
+
+    if entry_stat_if_exists(
+        &administration,
+        OsStr::new("commondir"),
+        GitReadOperationV1::ReadGitFile,
+    )?
+    .is_none()
+    {
+        // Real `git submodule` (`.git/modules/<sub_name>`) and `git init --separate-git-dir`
+        // checkouts point `.git` at a standalone Git directory (regular `HEAD`, `objects/`,
+        // `refs/`) without a `commondir` file. Classify them as an unsupported administration
+        // relationship rather than malformed `.git` metadata.
+        let head_is_regular = matches!(
+            entry_stat_if_exists(
+                &administration,
+                OsStr::new("HEAD"),
+                GitReadOperationV1::ValidateWorktreeAdministration,
+            )?,
+            Some(stat) if file_type(&stat) == FileType::RegularFile
+        );
+        let objects_is_dir = matches!(
+            entry_stat_if_exists(
+                &administration,
+                OsStr::new("objects"),
+                GitReadOperationV1::ValidateWorktreeAdministration,
+            )?,
+            Some(stat) if file_type(&stat) == FileType::Directory
+        );
+        let refs_is_dir = matches!(
+            entry_stat_if_exists(
+                &administration,
+                OsStr::new("refs"),
+                GitReadOperationV1::ValidateWorktreeAdministration,
+            )?,
+            Some(stat) if file_type(&stat) == FileType::Directory
+        );
+        if head_is_regular && objects_is_dir && refs_is_dir {
+            return Err(GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::UnsupportedAdministrationRelationship,
+            });
+        }
+        return Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::MalformedCommonDirectory,
+        });
+    }
 
     let mut common_record = open_regular_file_at(
         &administration,
@@ -3052,11 +3158,11 @@ pub(crate) fn inspect_containment(
             root,
             OsStr::new(".podway"),
             GitReadOperationV1::InspectRuntimeDirectory,
-            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
         )?),
         Some(_) => {
             return Err(GitResolverErrorV1::Representation {
-                problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+                problem: GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
             });
         }
     };
@@ -3077,11 +3183,11 @@ pub(crate) fn inspect_containment(
                 podway,
                 OsStr::new("runtime"),
                 GitReadOperationV1::InspectRuntimeDirectory,
-                GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+                GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
             )?),
             Some(_) => {
                 return Err(GitResolverErrorV1::Representation {
-                    problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+                    problem: GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
                 });
             }
         },

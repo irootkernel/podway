@@ -832,7 +832,7 @@ fn successor_activation_checks_the_exact_required_artifact_after_admission() {
     let (resolved, store, binding) = resolver
         .resolve_existing_with_binding(selector(root.path()), None, deadline())
         .unwrap();
-    let workspace = binding.identity().workspace_uuid();
+    let workspace = binding.workspace_uuid();
     let native = NativeDirectWorkspaceV1::new(resolved);
     let mut base = base_document();
     base["node_definitions"]["design"]["items"]
@@ -1217,7 +1217,7 @@ fn bounded_preliminary_retries_preserve_native_static_layout_and_durable_binding
             error,
             DirectWorkspaceResolutionErrorV1::Resolution(WorkspaceResolutionErrorV1::Git {
                 source: GitResolveErrorV1::Representation {
-                    problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout
+                    problem: GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory
                 },
                 ..
             })
@@ -2050,7 +2050,10 @@ fn direct_config_admission_rejects_nonprod_and_invalid_bytes_before_store_or_eff
         for (index, command) in [
             DirectCommandV1::WorkspaceShow,
             DirectCommandV1::WorkspaceRepair,
-            DirectCommandV1::WorkspaceInit { repair: false },
+            DirectCommandV1::WorkspaceInit {
+                repair: false,
+                workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+            },
         ]
         .into_iter()
         .enumerate()
@@ -2140,6 +2143,7 @@ fn direct_config_admission_rejects_nonprod_and_invalid_bytes_before_store_or_eff
         key: IdempotencyKeyV1::new("invalid-config-reset").unwrap(),
         confirmed: true,
         force: false,
+        explicit_target: false,
         deadline: deadline(),
     };
     podway_engine::direct_maintenance::reset_all_v1(
@@ -2156,6 +2160,7 @@ fn direct_config_admission_rejects_nonprod_and_invalid_bytes_before_store_or_eff
         key: IdempotencyKeyV1::new("invalid-config-remove").unwrap(),
         confirmed: true,
         force: true,
+        explicit_target: false,
         deadline: deadline(),
     };
     podway_engine::direct_maintenance::remove_workspace_v1(

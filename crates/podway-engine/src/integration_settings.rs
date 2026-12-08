@@ -7,10 +7,13 @@ use std::{
 };
 
 use podway_config::{
-    MAX_WORKSPACE_CONFIG_BYTES_V1, ResolvedIntegrationSettingsV1, parse_user_config_v1,
-    parse_workspace_config_v1, resolve_integration_settings_v1,
+    MAX_WORKSPACE_CONFIG_BYTES_V1, ResolvedIntegrationSettingsV1,
+    parse_directory_workspace_config_v4, parse_user_config_v1, parse_workspace_config_v1,
+    resolve_integration_settings_v1,
 };
-use podway_git::{NativeGitResolverV1, ValidatedWorktreeV1};
+use podway_git::{NativeGitResolverV1, ValidatedDirectoryWorkspaceV1, ValidatedWorktreeV1};
+
+use crate::workspace::ValidatedWorkspaceCandidateV1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntegrationSettingsReadErrorV1 {
@@ -38,30 +41,61 @@ pub fn read_integration_settings_v1(
     read_integration_settings_with_home_v1(worktree, || home.map(OsStr::to_os_string))
 }
 
+/// Read exact-root standalone directory `podway.workspace/v4` configuration over HOME
+/// without opening the Store or taking any maintenance lease (ADR-0047).
+pub fn read_directory_integration_settings_v1(
+    directory: &ValidatedDirectoryWorkspaceV1,
+    home: Option<&OsStr>,
+) -> Result<ResolvedIntegrationSettingsV1, IntegrationSettingsReadErrorV1> {
+    read_candidate_integration_settings_with_home_v1(
+        &ValidatedWorkspaceCandidateV1::Directory(Box::new(directory.clone())),
+        || home.map(OsStr::to_os_string),
+    )
+}
+
 /// Select HOME only after project validation, preserving validation precedence.
 pub(crate) fn read_integration_settings_with_home_v1(
     worktree: &ValidatedWorktreeV1,
     select_home: impl FnOnce() -> Option<OsString>,
 ) -> Result<ResolvedIntegrationSettingsV1, IntegrationSettingsReadErrorV1> {
+    read_candidate_integration_settings_with_home_v1(
+        &ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(worktree.clone())),
+        select_home,
+    )
+}
+
+pub(crate) fn read_candidate_integration_settings_with_home_v1(
+    candidate: &ValidatedWorkspaceCandidateV1,
+    select_home: impl FnOnce() -> Option<OsString>,
+) -> Result<ResolvedIntegrationSettingsV1, IntegrationSettingsReadErrorV1> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let root = worktree
-            .roots()
-            .worktree_root()
+        let root = candidate
+            .root()
             .decode_path_bytes()
             .map_err(|_| IntegrationSettingsReadErrorV1::ProjectConfigInvalid)?;
         let project = read_optional_file(
             Path::new(OsStr::from_bytes(&root)),
             &[".podway", "config.yaml"],
-            Some(worktree),
+            Some(candidate),
             || {},
         )
         .map_err(|_| IntegrationSettingsReadErrorV1::ProjectConfigInvalid)?;
-        let project = project
-            .map(parse_workspace_config_v1)
-            .transpose()
-            .map_err(|_| IntegrationSettingsReadErrorV1::ProjectConfigInvalid)?;
+        let project = match candidate {
+            ValidatedWorkspaceCandidateV1::GitWorktree(_) => project
+                .map(parse_workspace_config_v1)
+                .transpose()
+                .map_err(|_| IntegrationSettingsReadErrorV1::ProjectConfigInvalid)?,
+            ValidatedWorkspaceCandidateV1::Directory(_) => {
+                // Directory workspaces require a valid exact-root `podway.workspace/v4` config.
+                let bytes = project.ok_or(IntegrationSettingsReadErrorV1::ProjectConfigInvalid)?;
+                Some(
+                    parse_directory_workspace_config_v4(bytes)
+                        .map_err(|_| IntegrationSettingsReadErrorV1::ProjectConfigInvalid)?,
+                )
+            }
+        };
         let home = select_home()
             .filter(|home| !home.is_empty())
             .ok_or(IntegrationSettingsReadErrorV1::UserConfigInvalid)?;
@@ -88,7 +122,7 @@ pub(crate) fn read_integration_settings_with_home_v1(
     }
     #[cfg(not(unix))]
     {
-        let _ = (worktree, select_home);
+        let _ = (candidate, select_home);
         Err(IntegrationSettingsReadErrorV1::UserConfigInvalid)
     }
 }
@@ -97,7 +131,7 @@ pub(crate) fn read_integration_settings_with_home_v1(
 fn read_optional_file(
     selected_root: &Path,
     components: &[&str],
-    expected_worktree: Option<&ValidatedWorktreeV1>,
+    expected_workspace: Option<&ValidatedWorkspaceCandidateV1>,
     after_read: impl FnOnce(),
 ) -> Result<Option<Vec<u8>>, ()> {
     use nix::{
@@ -118,10 +152,21 @@ fn read_optional_file(
         )
         .map_err(|_| ())?,
     );
-    if let Some(worktree) = expected_worktree {
-        NativeGitResolverV1::new()
-            .validate_open_worktree_root(worktree, &root_file)
-            .map_err(|_| ())?;
+    if let Some(workspace) = expected_workspace {
+        let resolver = NativeGitResolverV1::new();
+        match workspace {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => resolver
+                .validate_open_worktree_root(worktree, &root_file)
+                .map_err(|_| ())?,
+            ValidatedWorkspaceCandidateV1::Directory(directory) => {
+                resolver
+                    .validate_open_directory_root(directory, &root_file)
+                    .map_err(|_| ())?;
+                resolver
+                    .verify_no_enclosing_git(directory)
+                    .map_err(|_| ())?;
+            }
+        }
     }
     let mut directories = vec![root_file];
     let (leaf, ancestors) = components.split_last().ok_or(())?;

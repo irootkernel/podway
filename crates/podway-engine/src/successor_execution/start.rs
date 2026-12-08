@@ -83,7 +83,7 @@ pub(crate) fn start_native_successor_with_response<R: GitResolverContractV1>(
     let native = resolver.native_workspace(resolved.clone());
     let input = request.command.input();
     let source = prepare(&native, &binding, &input.source);
-    let workspace = resolved.store_identity().workspace_uuid();
+    let workspace = resolved.workspace_uuid();
     let command = request.command.slice();
 
     if input.dry_run {
@@ -569,12 +569,7 @@ fn start_response(
         generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
         workspace: Some(WorkspaceOutputV1::new(
             workspace.clone(),
-            resolved
-                .worktree()
-                .roots()
-                .worktree_root()
-                .display()
-                .as_str(),
+            resolved.root_display(),
             sequence,
         )?),
         session,

@@ -289,17 +289,6 @@ impl WorkspaceBindingV1 {
         self.workspace_identity.directory_root_identity()
     }
 
-    /// Returns the Git worktree durable identity for `git_worktree` bindings.
-    ///
-    /// Callers handling both `git_worktree` and `directory` bindings should use
-    /// [`Self::workspace_identity`], [`Self::workspace_uuid`], [`Self::git_identity`],
-    /// or [`Self::directory_root_identity`].
-    pub fn identity(&self) -> &DurableWorktreeIdentityV1 {
-        self.workspace_identity
-            .git_worktree()
-            .expect("git_worktree identity requested on a directory workspace binding")
-    }
-
     pub fn last_validated_root(&self) -> &ValidatedWorkspaceRootV1 {
         &self.last_validated_root
     }

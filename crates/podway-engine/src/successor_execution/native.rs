@@ -119,7 +119,7 @@ pub(crate) fn dispatch_successor_observation<R: GitResolverContractV1>(
             let (state, sources) =
                 current.ok_or(crate::v2_read_service::GraphViewErrorV2::MissingGraphSession)?;
             let fence = state.fence();
-            let workspace = snapshot.binding().identity().workspace_uuid();
+            let workspace = snapshot.binding().workspace_uuid();
             let title = snapshot
                 .successor_metadata(&fence.session)
                 .map_err(SuccessorExecutionError::from)?
@@ -229,7 +229,7 @@ pub(crate) fn preflight_successor_facts<R: GitResolverContractV1>(
                 .unwrap_or_default();
 
             Ok(crate::direct_execution::DirectPreflightFactsV1 {
-                workspace_id: snapshot.binding().identity().workspace_uuid().clone(),
+                workspace_id: snapshot.binding().workspace_uuid().clone(),
                 successor_cursor: Some(Box::new(SuccessorCursor::from_state(&state))),
                 session_id: cursor.session,
                 session_revision: cursor.revision,
@@ -265,10 +265,13 @@ pub(crate) fn dispatch_successor_mutation<R: GitResolverContractV1>(
         request.deadline,
     )?;
     let native = resolver.native_workspace(resolved.clone());
+    let admit_resolution_error: RefCell<Option<crate::workspace::WorkspaceResolutionErrorV1>> =
+        RefCell::new(None);
     let admit = |binding: &WorkspaceBindingV1| {
-        resolver
-            .revalidate(&resolved, binding)
-            .map_err(|_| CandidateStoreError::from(DirectStoreErrorV1::BindingMismatch))
+        resolver.revalidate(&resolved, binding).map_err(|error| {
+            *admit_resolution_error.borrow_mut() = Some(error);
+            CandidateStoreError::from(DirectStoreErrorV1::BindingMismatch)
+        })
     };
     let mut adapter = NativeSuccessorStore::new(&store, request.deadline, admit);
     let cursor = request.operation.cursor();
@@ -333,7 +336,21 @@ pub(crate) fn dispatch_successor_mutation<R: GitResolverContractV1>(
         DirectSuccessorMutationV1::Replan { feedback, .. } => {
             replan_group(&mut adapter, mutation, feedback, || clock.now(), ids)
         }
-    }?;
+    };
+    let result = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Some(resolution_error) = admit_resolution_error.borrow_mut().take() {
+                return Err(
+                    crate::workspace::DirectWorkspaceResolutionErrorV1::Resolution(
+                        resolution_error,
+                    )
+                    .into(),
+                );
+            }
+            return Err(error.into());
+        }
+    };
     Ok(result.outcome().response().clone())
 }
 

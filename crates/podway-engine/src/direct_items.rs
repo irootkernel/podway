@@ -117,7 +117,7 @@ pub(crate) fn record_many_with_observation_v1<R: GitResolverContractV1>(
         request.expected_workspace_id.as_ref(),
         request.deadline,
     )?;
-    validate_record_many_input_bound(&request, resolved.store_identity().workspace_uuid())?;
+    validate_record_many_input_bound(&request, resolved.workspace_uuid())?;
     if request.input.operations.is_empty() || request.input.operations.len() > 128 {
         return Err(DirectStoreErrorV1::InvalidInput {
             reason: "batch requires 1 through 128 operations",
@@ -140,7 +140,7 @@ pub(crate) fn record_many_with_observation_v1<R: GitResolverContractV1>(
     let command = SliceCommandV1::ItemRecordMany(request.input.clone());
     let digest = canonical_direct_slice_mutation_digest_with_observation_v1(
         &command,
-        resolved.store_identity().workspace_uuid(),
+        resolved.workspace_uuid(),
         return_observation,
     )
     .map_err(|_| DirectStoreErrorV1::InvalidInput {
@@ -336,13 +336,12 @@ pub(crate) fn execute_item_with_context_v1<R: GitResolverContractV1>(
         request.deadline,
     )?;
     let command = request.command.slice_command();
-    let canonical = canonical_direct_slice_mutation_identity_v1(
-        &command,
-        resolved.store_identity().workspace_uuid(),
-    )
-    .map_err(|_| DirectStoreErrorV1::InvalidInput {
-        reason: "invalid item semantic identity",
-    })?;
+    let canonical =
+        canonical_direct_slice_mutation_identity_v1(&command, resolved.workspace_uuid()).map_err(
+            |_| DirectStoreErrorV1::InvalidInput {
+                reason: "invalid item semantic identity",
+            },
+        )?;
     let digest = Sha256Digest::new(format!("sha256:{:x}", Sha256::digest(canonical.as_bytes())))
         .expect("SHA-256 produces a canonical digest");
     let fences = request.command.preconditions();

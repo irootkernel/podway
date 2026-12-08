@@ -63,7 +63,7 @@ pub(crate) fn dispatch_successor_session<R: GitResolverContractV1>(
         request.expected_workspace_id.as_ref(),
         request.deadline,
     )?;
-    let workspace = resolved.store_identity().workspace_uuid();
+    let workspace = resolved.workspace_uuid();
     let key = request.key.ok_or(DirectExecutionErrorV1::InvalidRequest)?;
     let command = request.command.slice();
     let canonical = canonical_direct_slice_mutation_identity_v1(&command, workspace)
@@ -163,11 +163,8 @@ pub(crate) fn dispatch_successor_disposition<R: GitResolverContractV1>(
     )?;
     let command = ProcedureV2MutationCommandV1::SessionTerminalDisposition(request.input);
     let name = command.command_name();
-    let identity = canonical_procedure_v2_command_identity_v1(
-        &command,
-        resolved.store_identity().workspace_uuid(),
-    )
-    .map_err(|_| DirectExecutionErrorV1::InvalidRequest)?;
+    let identity = canonical_procedure_v2_command_identity_v1(&command, resolved.workspace_uuid())
+        .map_err(|_| DirectExecutionErrorV1::InvalidRequest)?;
     let ProcedureV2MutationCommandV1::SessionTerminalDisposition(input) = command else {
         unreachable!("disposition request creates a disposition command");
     };
@@ -319,13 +316,8 @@ pub(super) fn lifecycle_output(
         command: CommandNameV1::new(command)?,
         generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
         workspace: Some(WorkspaceOutputV1::new(
-            resolved.store_identity().workspace_uuid().clone(),
-            resolved
-                .worktree()
-                .roots()
-                .worktree_root()
-                .display()
-                .as_str(),
+            resolved.workspace_uuid().clone(),
+            resolved.root_display(),
             sequence,
         )?),
         session,
@@ -371,7 +363,7 @@ pub(crate) fn dispatch_successor_archive_read<R: GitResolverContractV1>(
         request.deadline,
         |resolved, snapshot| {
             resolver.revalidate(resolved, snapshot.binding()).map_err(DirectWorkspaceResolutionErrorV1::from)?;
-            let workspace_uuid = snapshot.binding().identity().workspace_uuid();
+            let workspace_uuid = snapshot.binding().workspace_uuid();
             if let DirectReadCommandV1::ArchiveListPaged { token: Some(token), .. } = &request.command
                 && token.workspace_uuid() != workspace_uuid
             {
@@ -419,7 +411,7 @@ pub(crate) fn dispatch_successor_archive_read<R: GitResolverContractV1>(
                     let title = metadata.task_title.clone();
                     let disposition = snapshot.successor_disposition(&fence.session, fence.revision)?.ok_or(DirectStoreErrorV1::Unreadable)?;
                     let observation = super::presentation::public_observation(
-                        snapshot.binding().identity().workspace_uuid(), &title, &state, &sources,
+                        snapshot.binding().workspace_uuid(), &title, &state, &sources,
                         sequence, podway_protocol::ContractGenerationV1::Generation2,
                         super::presentation::ObservationActivityV1::Archived,
                     )?;
@@ -543,7 +535,7 @@ pub(crate) fn dispatch_successor_context_read<R: GitResolverContractV1>(
             };
 
             let refs = snapshot.successor_context_refs(&session)?;
-            let workspace_uuid = snapshot.binding().identity().workspace_uuid();
+            let workspace_uuid = snapshot.binding().workspace_uuid();
             let session_ref = podway_core::ContextRefV1::for_session(&session);
             let context_refs: Vec<&str> = refs
                 .as_slice()

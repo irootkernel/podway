@@ -1898,7 +1898,8 @@ mod tests {
             .unwrap(),
             DirectCommandV1::WorkspaceRemove {
                 confirmed: true,
-                force: true
+                force: true,
+                explicit_target: false,
             }
         ));
 

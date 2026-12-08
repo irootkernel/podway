@@ -41,6 +41,8 @@ pub use classification::{
 pub use connection::{
     DirectPreparedGraphV1, DirectReadFailureV1, DirectReadSnapshotV1, DirectStoreIdentityV1,
     DirectStoreKindInspectionV1, DirectStoreV1, DirectWorkspaceViewV1,
+    inspect_direct_store_has_active_session_under_exclusive_lease_v1,
+    inspect_direct_store_workspace_kind_under_exclusive_lease_v1,
     inspect_direct_store_workspace_kind_v1,
 };
 pub use maintenance::{ExclusiveMaintenanceLeaseV1, SharedMaintenanceLeaseV1};

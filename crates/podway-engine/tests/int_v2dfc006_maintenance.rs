@@ -346,7 +346,7 @@ fn qualified_retirement_observer_reads_the_actual_generation_under_its_native_le
                             assert!(matches!(snapshot.retained_outcome_keys_for_qualification_v1(1),
                                 Err(podway_store::direct_store::DirectStoreErrorV1::InvalidInput {..})));
                         }
-                        Ok(snapshot.binding().identity().workspace_uuid().clone())
+                        Ok(snapshot.binding().workspace_uuid().clone())
                     }).unwrap();
                     retired.lock().unwrap().push(uuid);
                 }
@@ -474,6 +474,7 @@ fn request(root: &std::path::Path, key: &str, expected: Option<WorkspaceId>) -> 
         key: IdempotencyKeyV1::new(key).unwrap(),
         confirmed: true,
         force: false,
+        explicit_target: false,
         deadline: deadline(),
     }
 }
@@ -1392,6 +1393,7 @@ fn fresh_init_before_old_parent_cleanup_survives_removal_failure_and_old_uuid_re
             timeout_ms: 10_000,
             generation: podway_protocol::ContractGenerationV1::Generation1,
             successor_store: false,
+            directory_target: false,
             maintenance: None,
         },
     )

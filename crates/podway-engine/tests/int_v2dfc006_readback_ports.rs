@@ -1032,7 +1032,7 @@ mod decisions {
             let actual = engine
                 .store
                 .read(deadline(), |snapshot| {
-                    Ok(snapshot.binding().identity().workspace_uuid().clone())
+                    Ok(snapshot.binding().workspace_uuid().clone())
                 })
                 .unwrap();
             let wrong = WorkspaceId::new("00000000-0000-4000-8000-0000000000fd").unwrap();

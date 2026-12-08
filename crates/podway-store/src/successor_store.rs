@@ -493,6 +493,17 @@ fn load_candidate_content(
     load_execution(transaction, session_id, admit_definition, checksums)
 }
 
+pub(crate) fn current_session_is_active(
+    connection: &Connection,
+) -> crate::direct_store::DirectStoreResultV1<bool> {
+    let header = current_session_header(connection)
+        .map_err(|_| crate::direct_store::DirectStoreErrorV1::Unreadable)?;
+    Ok(matches!(
+        header.map(|session| session.lifecycle),
+        Some(SessionLifecycle::Prepared | SessionLifecycle::Running)
+    ))
+}
+
 fn current_session_header(connection: &Connection) -> Result<Option<Session>> {
     let mut statement = connection.prepare(
         "SELECT session_id, record_json, record_digest FROM successor_sessions WHERE archived = 0",

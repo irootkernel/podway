@@ -160,7 +160,7 @@ pub(crate) fn dispatch_successor_history<R: GitResolverContractV1>(
             resolver
                 .revalidate(resolved, snapshot.binding())
                 .map_err(DirectWorkspaceResolutionErrorV1::from)?;
-            let workspace = snapshot.binding().identity().workspace_uuid();
+            let workspace = snapshot.binding().workspace_uuid();
             let name = command.command_name();
             let mut output = OutputEnvelopeInputV4 {
                 request_id: request.request_id,
@@ -168,12 +168,7 @@ pub(crate) fn dispatch_successor_history<R: GitResolverContractV1>(
                 generated_at: Rfc3339MillisV1::from_unix_millis(clock.now().get())?,
                 workspace: Some(WorkspaceOutputV1::new(
                     workspace.clone(),
-                    resolved
-                        .worktree()
-                        .roots()
-                        .worktree_root()
-                        .display()
-                        .as_str(),
+                    resolved.root_display(),
                     snapshot.committed_sequence()?,
                 )?),
                 session: None,
@@ -244,7 +239,7 @@ struct PinnedSuccessorRead<'snapshot, 'connection> {
 
 impl PinnedSuccessorRead<'_, '_> {
     fn admit(&self, workspace: &WorkspaceId) -> std::result::Result<(), CandidateStoreError> {
-        let actual = self.snapshot.binding().identity().workspace_uuid();
+        let actual = self.snapshot.binding().workspace_uuid();
         if workspace != actual {
             return Err(DirectStoreErrorV1::ExpectedWorkspaceUuidMismatch {
                 expected: workspace.clone(),

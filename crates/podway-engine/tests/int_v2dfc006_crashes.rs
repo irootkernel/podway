@@ -118,6 +118,7 @@ fn reset_request(input: &Value) -> DirectMaintenanceRequestV1 {
         key: IdempotencyKeyV1::new("killed-engine-reset").unwrap(),
         confirmed: true,
         force: false,
+        explicit_target: false,
         deadline: deadline(),
     }
 }
@@ -236,7 +237,7 @@ fn input(engine: &Engine, boundary: u64, binary: &FrozenBinary) -> Value {
     let graph = engine.graph();
     json!({"root":engine.temporary.path(),"session":graph.trace().session_id(),
         "attempt":graph.trace().active_attempt().unwrap().attempt_id(),
-        "workspace":engine.store.read(deadline(),|snapshot|Ok(snapshot.binding().identity().workspace_uuid().clone())).unwrap(),
+        "workspace":engine.store.read(deadline(),|snapshot|Ok(snapshot.binding().workspace_uuid().clone())).unwrap(),
         "binary":binary.path,"boundary":boundary,"ready":engine.temporary.path().join("child-ready"),"timing":engine.temporary.path().join("child-timing")})
 }
 fn wait_ready(child: &mut OwnedChild, input: &Value) {

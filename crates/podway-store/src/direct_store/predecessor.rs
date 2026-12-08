@@ -67,6 +67,23 @@ impl DirectStoreV1 {
             .transaction_with_behavior(TransactionBehavior::Deferred)
             .map_err(DirectStoreErrorV1::from)
             .map_err(super::connection::read_admission_error)?;
+        // Enforce workspace_kind admission before writer-digest checks (sqlite-model.md).
+        let stored_generation: u32 = snapshot
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(DirectStoreErrorV1::from)
+            .map_err(super::connection::read_admission_error)?;
+        let stored_kind = if stored_generation >= super::DIRECT_SCHEMA_GENERATION_V1 {
+            super::connection::read_workspace_kind(&snapshot)
+                .map_err(super::connection::read_admission_error)?
+        } else {
+            podway_core::WorkspaceKindV1::GitWorktree
+        };
+        if stored_kind != self.workspace_kind() {
+            return Err(DirectStoreErrorV1::KindConflict {
+                expected: self.workspace_kind(),
+                actual: stored_kind,
+            });
+        }
         let actual: String = snapshot
             .query_row(
                 "SELECT contract_manifest_digest FROM writer_contract WHERE singleton=1",
@@ -212,6 +229,17 @@ impl DirectStoreV1 {
         }
         let generation: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let mode: String = connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        let stored_kind = if generation >= super::DIRECT_SCHEMA_GENERATION_V1 {
+            super::connection::read_workspace_kind(connection)?
+        } else {
+            podway_core::WorkspaceKindV1::GitWorktree
+        };
+        if stored_kind != self.workspace_kind() {
+            return Err(DirectStoreErrorV1::KindConflict {
+                expected: self.workspace_kind(),
+                actual: stored_kind,
+            });
+        }
         let (manifest,id,time):(String,String,i64)=connection.query_row(
             "SELECT contract_manifest_digest,generation_id,recorded_at_ms FROM writer_contract WHERE singleton=1",[],
             |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;

@@ -775,7 +775,7 @@ fn in_transaction_workspace_revalidation_keeps_typed_errors_and_exact_retry() {
         assert_eq!(
             error["details"],
             if unsafe_git {
-                json!({})
+                json!({"guidance":"Malformed or unreadable .git metadata prevents workspace resolution; Podway never falls back to directory mode. Repair or remove the invalid .git entry before retrying."})
             } else {
                 json!({"guidance":"Remove any non-prod mode from .podway/config.yaml, then run podway reset --all with explicit authorization."})
             },
@@ -962,7 +962,7 @@ fn typed_revalidation_command(
             );
             let workspace = store
                 .read(deadline(), |snapshot| {
-                    Ok(snapshot.binding().identity().workspace_uuid().clone())
+                    Ok(snapshot.binding().workspace_uuid().clone())
                 })
                 .unwrap();
             DirectCommandV1::DelegationAccept(DelegationAcceptV1 {

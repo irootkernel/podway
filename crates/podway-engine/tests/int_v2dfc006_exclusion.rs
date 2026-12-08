@@ -109,6 +109,7 @@ fn maintenance(input: &Value) -> DirectMaintenanceRequestV1 {
         key: IdempotencyKeyV1::new(input["key"].as_str().unwrap()).unwrap(),
         confirmed: true,
         force: input["kind"] == "remove",
+        explicit_target: false,
         deadline: Instant::now() + Duration::from_secs(30),
     }
 }
@@ -324,7 +325,7 @@ fn maintenance_exclusion_child() {
                     }
                     Boundary::BeforeRuntimeDestruction => {
                         let snapshot=store.read_under_exclusive_lease(lease,Instant::now()+Duration::from_secs(30),|snapshot|{
-                    let uuid=snapshot.binding().identity().workspace_uuid().as_str().to_owned();
+                    let uuid=snapshot.binding().workspace_uuid().as_str().to_owned();
                     let mut outcomes=Vec::new();
                     for key in snapshot.retained_outcome_keys_for_qualification_v1(10_000)? {
                         let outcome=snapshot.outcome(&key)?.expect("qualified listed outcome disappeared");
@@ -509,7 +510,7 @@ fn operation(
     let uuid = engine
         .store
         .read(deadline(), |snapshot| {
-            Ok(snapshot.binding().identity().workspace_uuid().clone())
+            Ok(snapshot.binding().workspace_uuid().clone())
         })
         .unwrap();
     let key = format!("g5-{kind}-{cycle}");
@@ -678,7 +679,10 @@ fn g5_100_reset_remove_cycles_preserve_all_acknowledged_namespaces_with_four_wri
         operation(&engine, directory, "remove", cycle, &mut acquisitions);
         quiesce_writers(directory, "recreating", &format!("remove-{cycle}"));
         engine.success(
-            DirectCommandV1::WorkspaceInit { repair: false },
+            DirectCommandV1::WorkspaceInit {
+                repair: false,
+                workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+            },
             &format!("g5-init-{cycle}"),
         );
         phase(directory, "seeding");
@@ -719,12 +723,7 @@ fn g5_100_reset_remove_cycles_preserve_all_acknowledged_namespaces_with_four_wri
     let current = engine
         .store
         .read(deadline(), |snapshot| {
-            let uuid = snapshot
-                .binding()
-                .identity()
-                .workspace_uuid()
-                .as_str()
-                .to_owned();
+            let uuid = snapshot.binding().workspace_uuid().as_str().to_owned();
             let mut outcomes = BTreeMap::new();
             for key in snapshot.retained_outcome_keys_for_qualification_v1(10_000)? {
                 outcomes.insert(

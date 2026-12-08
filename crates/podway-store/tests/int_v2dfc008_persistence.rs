@@ -34,7 +34,7 @@ pub(super) fn fixture(identity: &DurableWorktreeIdentityV1) -> (TempDir, DirectS
     drop(lease);
     direct
         .read(deadline(), |snapshot| {
-            assert_eq!(snapshot.binding().identity(), identity);
+            assert_eq!(snapshot.binding().git_identity(), Some(identity));
             assert_eq!(
                 snapshot.binding().schema_version(),
                 super::int_v2dfc005_direct_store::FIXTURE_SCHEMA_GENERATION

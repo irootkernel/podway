@@ -87,7 +87,10 @@ impl Xrefs005Engine {
             workspace_id: WorkspaceId::new("00000000-0000-4000-8000-000000000001").unwrap(),
         };
         let init = engine.expect_ok(
-            DirectCommandV1::WorkspaceInit { repair: false },
+            DirectCommandV1::WorkspaceInit {
+                repair: false,
+                workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+            },
             Some("init-xrefs005"),
             None,
             ContractGenerationV1::Generation1,

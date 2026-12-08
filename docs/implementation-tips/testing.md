@@ -1570,7 +1570,7 @@ gaori --json run --tag rust --tag unit -- cargo test --locked -p podway-engine -
 gaori --json run --tag rust --tag unit -- cargo test --locked -p podway-engine --features test-support --test int_suite int_group004_fences::
 ```
 
-The suites drive the typed Engine issuer against owned generation-17 SQLite
+The suites drive the typed Engine issuer against owned generation-18 SQLite
 fixtures. The activation and return suite checks one success-only commit per operation,
 exact replay after the cursor advances, current plan and retained provenance,
 and unchanged state, sequence and outcomes on failure. Dense admitted
@@ -1957,7 +1957,7 @@ admits and projects the attainable 8,184-edge composition below the separate
 ## Execution-group candidate persistence checks
 
 Run `int_group001_store` through the Engine's registered `int_suite`. It uses
-Config-admitted canonical definitions and isolated generation-17 fixture files
+Config-admitted canonical definitions and isolated generation-18 fixture files
 adapted to the [candidate Store layout](../specs/storage/sqlite-model.md#execution-group-candidate-store).
 The checks compare the complete Core state across cold reopen, proceed from the
 restored cursor, and retain completed and abandoned group state through goal
@@ -2047,6 +2047,44 @@ keeps public v2 schema dispatch closed. Existing offline-registry and current-v2
 conformance checks remain part of `make test`. These results do not prove group
 persistence, concurrent activation, process recovery, history paging or product
 CLI availability.
+
+## Standalone directory Engine and Store hardening checks (`DIRWS-004`)
+
+`DIRWS-004` wires standalone directory workspaces (`workspace_kind: directory`)
+through `podway-engine` and resolves `DF-058` through `DF-061`, the `R3-N1`
+predecessor check, and removal of the panicking `WorkspaceBindingV1::identity()`
+accessor without adding CLI flags yet (`DIRWS-005`).
+
+- Engine `int_dirws004_directory_engine` (registered in `podway-engine::int_suite`)
+  exercises full standalone directory lifecycle (`init` via
+  `render_directory_workspace_config_yaml_v4` without `.podway/.gitignore`,
+  pre-populated `.podway/procedures/`, custom `v4` config preservation, and
+  lock-file residual preservation; `workspace show` additive `workspace_kind`,
+  `workspace repair` idempotency, local Procedure start + `context_refs`,
+  local directory artifact hashing and revalidation, `doctor [--deep]`,
+  `observe`, `context show`, `group activate`/`return`, goal assessment,
+  `complete`, and `start --replace` / explicit archival), `init --repair`
+  `Current`-Store `v4` reconstruction, ADR-0047 §4.2 config × Store matrix
+  transitions (including absent/corrupt config refusal on Legacy/Unrecognized/
+  invalid Stores, unfenced interactive removal of a `git_worktree`-kind
+  `.podway/` at a non-Git root, unreadable Store recovery, explicit-target
+  absent-`.podway` removal convergence and precheck vs implicit non-Git refusal),
+  same-root and intermediate-`.podway` ancestor `.git` conflict refusal before
+  any file-creating lease/marker/SHM (including lock-absent Store-only fixtures
+  and exact ADR-0047 Settlement D-01 guidance), precommit TOCTOU aborts across
+  `init`, `init --repair`, `start`, `SuccessorMutation::Begin`, `reset`, and
+  residual `remove`, move/copy refusal and unfenced recovery, interrupted
+  directory `init`/`reset`/`remove` `podway.workspace-maintenance-details/v2` +
+  `podway.recovery-recipe/v3` recovery (including absent/corrupt config resume
+  and exact recipe `argv`/UUID checks), isolated-`HOME` `integration show
+  dolgorae` on standalone directories and Git worktrees (including mode `000`
+  `.podway/runtime` and non-directory intermediate `P/.podway/runtime`), and
+  `DF-058` pre-lease directory-churn and lease-contention retries.
+- Store `int_dirws003_store_v18` (registered in `podway-store::int_suite`)
+  adds `dirws004_kind_inspection_acquires_lease_before_connection_gate_and_rejects_exclusive_holder`
+  (`DF-059`/`DF-060`), `dirws004_migrate_declared_writer_checks_workspace_kind_before_writer_digest`
+  (`R3-N1`), and updates the >1 MiB marker-cap test to a padded prior-schema `v1`
+  payload (`DF-061`).
 
 ## Store generation 18 and frozen generation-17 checks (`DIRWS-003`)
 

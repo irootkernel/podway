@@ -113,13 +113,8 @@ pub(crate) fn execute_session_with_context_v1<R: GitResolverContractV1>(
                     command: CommandNameV1::new(command.command_name())?,
                     generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
                     workspace: Some(WorkspaceOutputV1::new(
-                        snapshot.binding().identity().workspace_uuid().clone(),
-                        resolved
-                            .worktree()
-                            .roots()
-                            .worktree_root()
-                            .display()
-                            .as_str(),
+                        snapshot.binding().workspace_uuid().clone(),
+                        resolved.root_display(),
                         view.sequence(),
                     )?),
                     session: None,
@@ -138,13 +133,12 @@ pub(crate) fn execute_session_with_context_v1<R: GitResolverContractV1>(
     let key = request.key.ok_or(DirectStoreErrorV1::InvalidInput {
         reason: "mutation requires an idempotency key",
     })?;
-    let canonical = canonical_direct_slice_mutation_identity_v1(
-        &command,
-        resolved.store_identity().workspace_uuid(),
-    )
-    .map_err(|_| DirectStoreErrorV1::InvalidInput {
-        reason: "invalid session semantic identity",
-    })?;
+    let canonical =
+        canonical_direct_slice_mutation_identity_v1(&command, resolved.workspace_uuid()).map_err(
+            |_| DirectStoreErrorV1::InvalidInput {
+                reason: "invalid session semantic identity",
+            },
+        )?;
     let digest = Sha256Digest::new(format!("sha256:{:x}", Sha256::digest(canonical.as_bytes())))
         .expect("SHA-256 produces a canonical digest");
     let scope = match &request.command {
@@ -215,8 +209,8 @@ pub(crate) fn execute_session_with_context_v1<R: GitResolverContractV1>(
             command: CommandNameV1::new(command.command_name()).expect("static command"),
             generated_at: Rfc3339MillisV1::from_unix_millis(transaction.now().get())
                 .map_err(|_| DirectStoreErrorV1::InvalidInput { reason: "clock exceeds the public timestamp range" })?,
-            workspace: Some(WorkspaceOutputV1::new(transaction.binding().identity().workspace_uuid().clone(),
-                resolved.worktree().roots().worktree_root().display().as_str(), transaction.next_workspace_sequence()?)
+            workspace: Some(WorkspaceOutputV1::new(transaction.binding().workspace_uuid().clone(),
+                resolved.root_display(), transaction.next_workspace_sequence()?)
                 .map_err(|_| DirectStoreErrorV1::BindingMismatch)?), session: None,
             result: body.as_object().expect("session result is an object").clone(), warnings: Vec::new() })
                 .map_err(|_| DirectStoreErrorV1::InvalidInput { reason: "session success violates the canonical envelope" })?;

@@ -466,6 +466,7 @@ fn marked_reads_return_the_original_maintenance_key_without_resuming_or_writing(
             key: IdempotencyKeyV1::new("original-maintenance-key").unwrap(),
             confirmed: true,
             force: remove,
+            explicit_target: false,
             deadline: deadline(),
         };
         let observer = |point| {
@@ -1809,6 +1810,7 @@ fn record_many_enforces_aggregate_encoded_input_bound_without_effects_and_preser
                     timeout_ms: 5000,
                     generation: podway_protocol::ContractGenerationV1::Generation1,
                     successor_store: false,
+                    directory_target: false,
                     maintenance: None,
                 };
                 match record_many_v1(

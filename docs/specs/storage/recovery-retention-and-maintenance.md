@@ -103,20 +103,28 @@ witnesses and foreign markers remain excluded.
 
 The error boundary follows the observed marker kind: an intent-only window
 reports `intent_marker`, independently of the requested command. Interrupted
-initialization gives its original-key `init` recipe, preserving `--repair`. Current
-generation-18 maintenance markers (`workspace-maintenance-intent-marker/v2`,
+initialization gives its original-key `init` recipe, preserving `--repair`; for
+standalone directory workspaces (`workspace_kind: directory`), interrupted `init`,
+`reset --all`, and `workspace remove` emit `podway.workspace-maintenance-details/v2`
+with `podway.recovery-recipe/v3` (`resume_maintenance`, with a 7- or 8-item
+path-free `--workspace-kind directory [--repair] --idempotency-key <key>` argv
+for `init` and a `--workspace <PATH>` target reminder). Current generation-18
+maintenance markers (`workspace-maintenance-intent-marker/v2`,
 `workspace-reset-marker/v2`, and `workspace-removal-marker/v3`) replace the
 Git-only `root_identity` object with a closed `workspace_kind`-discriminated
-`root_identity` union. A foreign writer or root remains `WORKSPACE_MAINTENANCE`;
-its nonrecursive `version --json --identity` recipe identifies the current
-writer and directs recovery to the owning writer and worktree. A prior-schema
-maintenance marker (`workspace-maintenance-intent-marker/v1`,
-`workspace-reset-marker/v1`, `workspace-removal-marker/v2`) receives that
-`diagnose_writer` diagnosis using `podway.workspace-maintenance-details/v2`
-before any lease acquisition because this writer declares no production
-predecessor; any declared predecessor-migration intent uses `WriterIdentity`
-(`podway.workspace-maintenance-details/v1`). Neither case authorizes the current
-writer to adopt or remove the marker.
+`root_identity` union. Pre-lease prior-schema marker detection inside
+`ExclusiveMaintenanceLeaseV1::acquire` retries transient concurrent directory
+mutation within the caller's wait deadline before returning `WORKSPACE_MAINTENANCE`
+and re-checks under the exclusive runtime directory lock before creating any
+lockfile. A foreign writer or root remains `WORKSPACE_MAINTENANCE`; its
+nonrecursive `version --json --identity` recipe identifies the current writer and
+directs recovery to the owning writer and worktree. A prior-schema maintenance
+marker (`workspace-maintenance-intent-marker/v1`, `workspace-reset-marker/v1`,
+`workspace-removal-marker/v2`) receives that `diagnose_writer` diagnosis using
+`podway.workspace-maintenance-details/v2` before any lease acquisition because
+this writer declares no production predecessor; any declared predecessor-migration
+intent uses `WriterIdentity` (`podway.workspace-maintenance-details/v1`). Neither
+case authorizes the current writer to adopt or remove the marker.
 
 An exact supported retry resumes its own published operation. Another request,
 key, digest, writer, root, Git identity or UUID cannot adopt it. Ordinary commands
@@ -130,7 +138,12 @@ manual marker deletion or editing a database.
 
 A cold hot-WAL/no-SHM read also temporarily drains managed readers under an
 exclusive lease to build a write-free heap WAL index. It is not destructive
-maintenance and publishes no operation marker. See [SQLite Model](sqlite-model.md).
+maintenance and publishes no operation marker. Non-creating read-only Store kind
+inspection (`inspect_direct_store_workspace_kind_v1`) enforces the same canonical
+`lease -> connection_gate` order and runs `heap_snapshot` only under an exclusive
+native lease or non-creating runtime-directory exclusive guard (retrying under
+exclusive exclusion on `SQLITE_READONLY_RECOVERY` rather than opening a heap
+snapshot under a shared lease). See [SQLite Model](sqlite-model.md).
 
 ## Invalid configuration and compatibility
 
@@ -201,22 +214,43 @@ performs no task-state conversion. A newer unsupported Store is refused.
 7. Remove the phase marker, then the durable intent after success is verified.
 
 A crash after phase-marker removal still leaves intent and the new success for
-exact retry. Reset preserves tracked Procedure files, `.podway/.gitignore`,
-configuration unrelated to legacy mode, and Git worktree/index/ref state. All
-current and inactive runtime sessions, attempts and old outcomes are discarded.
-It creates a new workspace UUID rather than adopting unsupported old state.
-Recovery of invalid current state retains all path, descriptor, exclusive lease
-and exact-marker checks, including database inode revalidation when admission
-fails. Contention, I/O failures, changed ancestry and foreign maintenance markers
-do not qualify as invalid-state recovery authority.
+exact retry. Reset preserves tracked Procedure files, `.podway/.gitignore` (on Git
+worktrees; standalone directories omit `.podway/.gitignore`), configuration
+unrelated to legacy mode, and Git worktree/index/ref state. On standalone directory
+workspaces, `reset --all` honors the ADR-0047 §4.2 config × Store matrix: valid
+`v4` directory config is preserved; absent or corrupt config paired with a valid
+admitted `Current` generation-18 `directory` Store is replaced with freshly
+rendered `podway.workspace/v4` (via `render_directory_workspace_config_yaml_v4`);
+absent/corrupt config paired with `Missing`, `Legacy`, `Unrecognized`, or
+invalid/wrong-kind Store state (as well as `v1`–`v3`/`v4(git_worktree)` config)
+fails closed so legacy or Git-kind state is never retyped into `directory`;
+and same-root or ancestor `.git` conflicts are refused with `WORKSPACE_ID_CONFLICT`
+before any file-creating lease, marker, or SHM, with an additional TOCTOU ancestor `.git`
+re-check right before committing Store or marker mutations. All current and
+inactive runtime sessions, attempts and old outcomes are discarded. It creates a
+new workspace UUID rather than adopting unsupported old state. Recovery of invalid
+current state retains all path, descriptor, exclusive lease and exact-marker
+checks, including database inode revalidation when admission fails. Contention,
+I/O failures, changed ancestry and foreign maintenance markers do not qualify as
+invalid-state recovery authority.
 
 ## Workspace removal
 
-Explicit removal binds the same root, Git identity, writer, key and workspace
-fences under exclusive maintenance authority. A prepared or running session
-requires the explicit force policy in addition to removal confirmation. Runtime and
-configuration deletion proceed through the recorded phases; the full response
-is prepared before namespace deletion destroys retention.
+Explicit removal binds the same root, durable workspace identity (`git_worktree`
+or `directory`), writer, key and workspace fences under exclusive maintenance
+authority. On standalone directory workspaces, removal deletes only `.podway/`
+while preserving all unrelated directory files; at the Direct Engine boundary
+(CLI `--workspace` targeting arrives in `DIRWS-005`), an explicit target path on a
+non-Git directory with no `.podway/` converges idempotently with
+`already_absent=true`, `workspace_uuid=null`, `podway_directory_removed=false`
+and zero filesystem writes, whereas an implicit non-Git working directory remains
+refused with `NOT_A_GIT_WORKTREE`. Same-root and ancestor `.git` conflicts refuse
+both fenced and unfenced removal with `WORKSPACE_ID_CONFLICT` before any
+file-creating lease, marker, or SHM. A prepared or
+running session requires the explicit force policy in addition to removal
+confirmation. Runtime and configuration deletion proceed through the recorded
+phases; the full response is prepared before namespace deletion destroys
+retention.
 An unfenced confirmed removal can discard invalid current-generation state,
 including copied or rebound runtime, under the same safety checks. It does not
 adopt the invalid Store's UUID, graph or outcomes; fenced requests refuse it.

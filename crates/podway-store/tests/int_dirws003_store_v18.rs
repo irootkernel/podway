@@ -714,12 +714,27 @@ fn dirws003_kind_tagged_markers_and_frozen_prior_schema_markers_refused_before_l
     }
 
     // 3. Oversized marker exceeding 1_048_576 bytes fails closed as Unreadable.
+    // Using a padded prior-schema `v1` payload makes the 1 MiB cap uniquely falsifiable:
+    // without `bytes.len() > 1_048_576` in `read_marker_text`, serde_json accepts the
+    // trailing whitespace and classifies it as `PriorSchema` instead of `Unreadable`.
     {
         let root = TempDir::new().unwrap();
         let layout = layout_for(root.path());
         fs::create_dir_all(layout.runtime_directory()).unwrap();
-        let mut oversized =
-            br#"{"schema":"podway.workspace-maintenance-intent-marker/v2"}"#.to_vec();
+        let prefix = br#"{"schema":"podway.workspace-maintenance-intent-marker/v1"}"#;
+
+        let mut at_limit = prefix.to_vec();
+        at_limit.resize(1_048_576, b' ');
+        fs::write(layout.intent_marker(), &at_limit).unwrap();
+        assert_eq!(
+            observe_direct_maintenance_marker_state_v1(&layout).unwrap(),
+            Some(ObservedDirectMaintenanceMarkerV1::PriorSchema {
+                kind: DirectMaintenanceMarkerKindV1::Intent,
+                schema: "podway.workspace-maintenance-intent-marker/v1",
+            })
+        );
+
+        let mut oversized = prefix.to_vec();
         oversized.resize(1_048_577, b' ');
         fs::write(layout.intent_marker(), &oversized).unwrap();
         assert!(matches!(
@@ -819,4 +834,118 @@ fn dirws003_non_creating_store_kind_inspection_respects_markers_and_short_main_d
     assert_eq!(fs::read(wal_layout.wal()).unwrap(), wal_before);
     assert!(!wal_layout.shm().exists());
     assert!(!wal_layout.maintenance_lock().exists());
+}
+
+#[test]
+fn dirws004_kind_inspection_acquires_lease_before_connection_gate_and_rejects_exclusive_holder() {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let dir_root = TempDir::new().unwrap();
+    let store = dir_store_for(dir_root.path(), digest('c'), digest('f'));
+    let workspace = WorkspaceId::new("00000000-0000-4000-8000-000000000010").unwrap();
+    bootstrap_store(&store, &workspace);
+
+    // Ensure WAL + SHM + lockfiles are present (active Store path using SharedMaintenanceLeaseV1).
+    store.read(deadline(), |_| Ok(())).unwrap();
+    assert!(store.layout().maintenance_lock().exists());
+    assert!(store.layout().intent_lock().exists());
+
+    // 1. While an exclusive maintenance lease is held, `inspect_direct_store_workspace_kind_v1`
+    // rejects before opening SQLite and returns Maintenance once the deadline expires.
+    let lease = ExclusiveMaintenanceLeaseV1::acquire(store.layout(), deadline(), false).unwrap();
+    let short_deadline = Instant::now() + Duration::from_millis(25);
+    assert!(matches!(
+        inspect_direct_store_workspace_kind_v1(store.layout(), short_deadline),
+        Err(DirectStoreErrorV1::Maintenance)
+    ));
+
+    // 2. Lock-order proof (`lease -> connection_gate`):
+    // Thread A holds ExclusiveMaintenanceLeaseV1 and calls `read_under_exclusive_lease` (which
+    // acquires `connection_gate`), while Thread B concurrently calls
+    // `inspect_direct_store_workspace_kind_v1`. If kind inspection acquired `connection_gate`
+    // before acquiring the maintenance lease, this would deadlock.
+    let entered = Arc::new(Barrier::new(2));
+    let entered_b = Arc::clone(&entered);
+    let layout_b = store.layout().clone();
+    let inspector = thread::spawn(move || {
+        entered_b.wait();
+        inspect_direct_store_workspace_kind_v1(&layout_b, Instant::now() + Duration::from_secs(5))
+    });
+
+    entered.wait();
+    // Give Thread B time to enter lease acquisition, then acquire connection_gate under our lease.
+    thread::sleep(Duration::from_millis(15));
+    let observed_uuid = store
+        .read_under_exclusive_lease(&lease, deadline(), |snapshot| {
+            Ok(snapshot.binding().workspace_uuid().clone())
+        })
+        .unwrap();
+    assert_eq!(observed_uuid, workspace);
+    drop(lease);
+
+    assert_eq!(
+        inspector.join().unwrap().unwrap(),
+        DirectStoreKindInspectionV1::Kind(WorkspaceKindV1::Directory)
+    );
+
+    // 3. Cold Store path (no SHM, lockfiles present): exclusive lease holder still blocks
+    // kind inspection cleanly without creating SHM.
+    if store.layout().shm().exists() {
+        fs::remove_file(store.layout().shm()).unwrap();
+    }
+    let cold_lease =
+        ExclusiveMaintenanceLeaseV1::acquire(store.layout(), deadline(), false).unwrap();
+    assert!(matches!(
+        inspect_direct_store_workspace_kind_v1(
+            store.layout(),
+            Instant::now() + Duration::from_millis(25)
+        ),
+        Err(DirectStoreErrorV1::Maintenance)
+    ));
+    assert!(!store.layout().shm().exists());
+    drop(cold_lease);
+    assert_eq!(
+        inspect_direct_store_workspace_kind_v1(store.layout(), deadline()).unwrap(),
+        DirectStoreKindInspectionV1::Kind(WorkspaceKindV1::Directory)
+    );
+    assert!(!store.layout().shm().exists());
+}
+
+#[test]
+fn dirws004_migrate_declared_writer_checks_workspace_kind_before_writer_digest() {
+    // R3-N1: `sqlite-model.md` requires workspace_kind refusal before writer-digest checks
+    // on every Store admission path, including `migrate_declared_writer`.
+    let dir_root = TempDir::new().unwrap();
+    let dir_store = dir_store_for(dir_root.path(), digest('c'), digest('f'));
+    let workspace = WorkspaceId::new("00000000-0000-4000-8000-000000000010").unwrap();
+    bootstrap_store(&dir_store, &workspace);
+
+    let git_different_writer = git_store_for(dir_root.path(), digest('e'));
+    let err = git_different_writer
+        .migrate_declared_writer(deadline(), || UnixMillis::new(1_700_000_000_100))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        DirectStoreErrorV1::KindConflict {
+            expected: WorkspaceKindV1::GitWorktree,
+            actual: WorkspaceKindV1::Directory,
+        }
+    ));
+
+    // And the symmetric direction: Directory writer with a different manifest against a Git Store.
+    let git_root = TempDir::new().unwrap();
+    let git_store = git_store_for(git_root.path(), digest('c'));
+    bootstrap_store(&git_store, &workspace);
+    let dir_different_writer = dir_store_for(git_root.path(), digest('e'), digest('f'));
+    let err = dir_different_writer
+        .migrate_declared_writer(deadline(), || UnixMillis::new(1_700_000_000_100))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        DirectStoreErrorV1::KindConflict {
+            expected: WorkspaceKindV1::Directory,
+            actual: WorkspaceKindV1::GitWorktree,
+        }
+    ));
 }

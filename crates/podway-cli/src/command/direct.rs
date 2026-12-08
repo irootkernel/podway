@@ -362,6 +362,7 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
                 request_id: RequestIdV1::new(Uuid::new_v4().to_string())
                     .map_err(invalid_v2_value)?,
                 selector: invocation.selector.clone(),
+                explicit_target: false,
                 observed_at: invocation.observed_at.clone(),
                 timeout_ms: invocation.timeout_ms,
                 generation: invocation.generation,
@@ -702,7 +703,10 @@ pub(super) fn typed_command(
             command:
                 GroupCommand::List(_) | GroupCommand::Show { .. } | GroupCommand::PriorWork { .. },
         } => Direct::SuccessorHistory(super::successor_history::query(&cli.command)?),
-        Command::Init { repair } => Direct::WorkspaceInit { repair: *repair },
+        Command::Init { repair } => Direct::WorkspaceInit {
+            repair: *repair,
+            workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+        },
         Command::Doctor { deep } => Direct::WorkspaceDoctor { deep: *deep },
         Command::Workspace {
             command: WorkspaceCommand::Show,
@@ -715,6 +719,7 @@ pub(super) fn typed_command(
         } => Direct::WorkspaceRemove {
             confirmed: true,
             force: *force,
+            explicit_target: false,
         },
         Command::Reset(args) if args.all => Direct::WorkspaceResetAll { confirmed: true },
         Command::Start(args) => {
@@ -1198,7 +1203,10 @@ mod admit003_tests {
         assert!(matches!(
             invocation
                 .execute(
-                    Direct::WorkspaceInit { repair: false },
+                    Direct::WorkspaceInit {
+                        repair: false,
+                        workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+                    },
                     None,
                     key("init"),
                     false

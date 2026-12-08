@@ -285,21 +285,50 @@ impl NativeGitResolverV1 {
         selector_path: &LosslessPathV1,
         worktree: &ValidatedWorktreeV1,
     ) -> Result<WorktreePodwayInspectionV1, GitResolverErrorV1> {
+        self.inspect_worktree_podway_candidates_inner(selector_path, worktree, false)
+    }
+
+    /// Enumerates `.podway` candidates along `P .. G` and at `G` for `integration show`
+    /// without failing on unreadable, symlinked, or non-directory `.podway/runtime` entries.
+    pub fn inspect_worktree_podway_candidates_for_integration(
+        &self,
+        selector_path: &LosslessPathV1,
+        worktree: &ValidatedWorktreeV1,
+    ) -> Result<WorktreePodwayInspectionV1, GitResolverErrorV1> {
+        self.inspect_worktree_podway_candidates_inner(selector_path, worktree, true)
+    }
+
+    fn inspect_worktree_podway_candidates_inner(
+        &self,
+        selector_path: &LosslessPathV1,
+        worktree: &ValidatedWorktreeV1,
+        for_integration: bool,
+    ) -> Result<WorktreePodwayInspectionV1, GitResolverErrorV1> {
         let selected = native::decode_lossless_path(selector_path)?;
         let layout = native::discover_worktree(selected)?;
         self.ensure_resolution_layout_matches(worktree, &layout)?;
 
         let mut intermediate_candidates = Vec::new();
         for candidate in &layout.discovery_candidates {
-            if let Some(opened) =
+            let opened = if for_integration {
+                native::inspect_podway_candidate_for_integration_at(
+                    &candidate.directory,
+                    false,
+                    true,
+                )?
+            } else {
                 native::inspect_podway_candidate_at(&candidate.directory, false, true)?
-            {
+            };
+            if let Some(opened) = opened {
                 intermediate_candidates.push(PodwayCandidateHandleV1::new(opened));
             }
         }
-        let worktree_root_candidate =
+        let worktree_root_candidate = if for_integration {
+            native::inspect_podway_candidate_for_integration_at(&layout.worktree_root, true, true)?
+        } else {
             native::inspect_podway_candidate_at(&layout.worktree_root, true, false)?
-                .map(PodwayCandidateHandleV1::new);
+        }
+        .map(PodwayCandidateHandleV1::new);
 
         layout.validate_resolution()?;
         for candidate in &intermediate_candidates {
@@ -320,12 +349,33 @@ impl NativeGitResolverV1 {
         &self,
         workspace: &ValidatedDirectoryWorkspaceV1,
     ) -> Result<Option<PodwayCandidateHandleV1>, GitResolverErrorV1> {
+        self.inspect_directory_podway_inner(workspace, false)
+    }
+
+    /// Inspects a validated standalone directory workspace's `.podway` directory for
+    /// `integration show` without failing on unreadable or non-directory `.podway/runtime`.
+    pub fn inspect_directory_podway_for_integration(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+    ) -> Result<Option<PodwayCandidateHandleV1>, GitResolverErrorV1> {
+        self.inspect_directory_podway_inner(workspace, true)
+    }
+
+    fn inspect_directory_podway_inner(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        for_integration: bool,
+    ) -> Result<Option<PodwayCandidateHandleV1>, GitResolverErrorV1> {
         let layout = self.reestablish_directory_layout(
             workspace,
             GitInvariantViolationV1::MetadataChangedDuringResolution,
         )?;
-        let candidate = native::inspect_podway_candidate_at(&layout.root, false, false)?
-            .map(PodwayCandidateHandleV1::new);
+        let candidate = if for_integration {
+            native::inspect_podway_candidate_for_integration_at(&layout.root, false, false)?
+        } else {
+            native::inspect_podway_candidate_at(&layout.root, false, false)?
+        }
+        .map(PodwayCandidateHandleV1::new);
         layout.validate_resolution()?;
         if let Some(candidate) = &candidate {
             candidate.validate_unchanged()?;

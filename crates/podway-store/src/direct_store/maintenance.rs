@@ -195,10 +195,47 @@ impl ExclusiveMaintenanceLeaseV1 {
         deadline: Instant,
         create: bool,
     ) -> DirectStoreResultV1<Self> {
-        if super::markers::has_prior_schema_marker(layout)? {
-            return Err(DirectStoreErrorV1::Maintenance);
-        }
+        Self::acquire_inner(layout, deadline, create, None)
+    }
+
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn acquire_with_pre_lease_scan_observer(
+        layout: &DirectWorkspaceLayoutV1,
+        deadline: Instant,
+        create: bool,
+        observer: &dyn Fn(u8),
+    ) -> DirectStoreResultV1<Self> {
+        Self::acquire_inner(layout, deadline, create, Some(observer))
+    }
+
+    fn acquire_inner(
+        layout: &DirectWorkspaceLayoutV1,
+        deadline: Instant,
+        create: bool,
+        scan_observer: Option<&dyn Fn(u8)>,
+    ) -> DirectStoreResultV1<Self> {
         loop {
+            let phase0 = || {
+                if let Some(observer) = scan_observer {
+                    observer(0);
+                }
+            };
+            match super::markers::has_prior_schema_marker_with_observer(
+                layout,
+                scan_observer.is_some().then_some(&phase0 as &dyn Fn()),
+            ) {
+                Ok(true) => return Err(DirectStoreErrorV1::Maintenance),
+                Ok(false) => {}
+                Err(DirectStoreErrorV1::Maintenance) => {
+                    // Concurrent init/reset/removal can mutate `.podway/` or
+                    // `.podway/runtime/` during the pre-lease marker scan. Retry
+                    // cleanly within the caller's wait deadline.
+                    wait(deadline)?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
             if create {
                 match ensure_runtime_directories(layout) {
                     Ok(()) => {}
@@ -245,6 +282,25 @@ impl ExclusiveMaintenanceLeaseV1 {
             {
                 wait(deadline)?;
                 continue;
+            }
+            // Re-check for a prior-schema marker under the directory lock before
+            // creating any lockfile so a concurrent legacy marker cannot be missed.
+            let phase1 = || {
+                if let Some(observer) = scan_observer {
+                    observer(1);
+                }
+            };
+            match super::markers::has_prior_schema_marker_with_observer(
+                layout,
+                scan_observer.is_some().then_some(&phase1 as &dyn Fn()),
+            ) {
+                Ok(true) => return Err(DirectStoreErrorV1::Maintenance),
+                Ok(false) => {}
+                Err(DirectStoreErrorV1::Maintenance) => {
+                    wait(deadline)?;
+                    continue;
+                }
+                Err(error) => return Err(error),
             }
             let intent = match open_lock(&layout.intent_lock(), create) {
                 Ok(file) => file,
@@ -295,6 +351,117 @@ impl ExclusiveMaintenanceLeaseV1 {
             || !same_file(&self.directory, &layout.runtime_directory())?
             || !same_file(&self.intent, &layout.intent_lock())?
             || !same_file(&self.lock, &layout.maintenance_lock())?
+        {
+            return Err(DirectStoreErrorV1::Maintenance);
+        }
+        Ok(())
+    }
+}
+
+/// Non-creating exclusive exclusion over `.podway/runtime/` (and whichever lockfile
+/// exists, if any) used by `inspect_direct_store_workspace_kind_v1` when a cold Store
+/// exists without the full maintenance lockfile pair. Creates zero files.
+#[derive(Debug)]
+pub(super) struct RuntimeDirectoryExclusiveGuardV1 {
+    podway: File,
+    directory: File,
+    optional_intent: Option<File>,
+    optional_lock: Option<File>,
+}
+
+pub(super) enum RuntimeDirectoryGuardOutcomeV1 {
+    Acquired(RuntimeDirectoryExclusiveGuardV1),
+    LocksPresent,
+}
+
+impl RuntimeDirectoryExclusiveGuardV1 {
+    pub(super) fn acquire(
+        layout: &DirectWorkspaceLayoutV1,
+        deadline: Instant,
+    ) -> DirectStoreResultV1<RuntimeDirectoryGuardOutcomeV1> {
+        loop {
+            let podway = match open_directory(&layout.podway_directory()) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(DirectStoreErrorV1::NotInitialized);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let directory = match open_directory(&layout.runtime_directory()) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(DirectStoreErrorV1::NotInitialized);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            while !try_lock(&directory, true)? {
+                wait(deadline)?;
+            }
+            if !same_file(&podway, &layout.podway_directory())?
+                || !same_file(&directory, &layout.runtime_directory())?
+            {
+                wait(deadline)?;
+                continue;
+            }
+            let optional_intent = match open_lock(&layout.intent_lock(), false) {
+                Ok(file) => {
+                    while !try_lock(&file, true)? {
+                        wait(deadline)?;
+                    }
+                    if !same_file(&file, &layout.intent_lock())? {
+                        wait(deadline)?;
+                        continue;
+                    }
+                    Some(file)
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            let optional_lock = match open_lock(&layout.maintenance_lock(), false) {
+                Ok(file) => {
+                    while !try_lock(&file, true)? {
+                        wait(deadline)?;
+                    }
+                    if !same_file(&file, &layout.maintenance_lock())? {
+                        wait(deadline)?;
+                        continue;
+                    }
+                    Some(file)
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            if optional_intent.is_some() && optional_lock.is_some() {
+                return Ok(RuntimeDirectoryGuardOutcomeV1::LocksPresent);
+            }
+            if !same_file(&podway, &layout.podway_directory())?
+                || !same_file(&directory, &layout.runtime_directory())?
+            {
+                wait(deadline)?;
+                continue;
+            }
+            return Ok(RuntimeDirectoryGuardOutcomeV1::Acquired(Self {
+                podway,
+                directory,
+                optional_intent,
+                optional_lock,
+            }));
+        }
+    }
+
+    pub(super) fn revalidate(&self, layout: &DirectWorkspaceLayoutV1) -> DirectStoreResultV1<()> {
+        if !same_file(&self.podway, &layout.podway_directory())?
+            || !same_file(&self.directory, &layout.runtime_directory())?
+        {
+            return Err(DirectStoreErrorV1::Maintenance);
+        }
+        if let Some(intent) = &self.optional_intent
+            && !same_file(intent, &layout.intent_lock())?
+        {
+            return Err(DirectStoreErrorV1::Maintenance);
+        }
+        if let Some(lock) = &self.optional_lock
+            && !same_file(lock, &layout.maintenance_lock())?
         {
             return Err(DirectStoreErrorV1::Maintenance);
         }

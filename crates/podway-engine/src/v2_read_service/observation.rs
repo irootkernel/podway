@@ -10,9 +10,7 @@ use podway_core::{
     UnixMillis,
 };
 use podway_protocol::{ContractGenerationV1, serialized_json_len_v1};
-use podway_store::{
-    DurableWorktreeIdentityV1, GraphSessionStateV2, v2_delegation::DelegationReceiptSnapshotV1,
-};
+use podway_store::{GraphSessionStateV2, v2_delegation::DelegationReceiptSnapshotV1};
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -22,7 +20,7 @@ use super::{
 };
 
 pub(crate) struct SuccessorObservationContextV1<'a> {
-    identity: &'a DurableWorktreeIdentityV1,
+    workspace_uuid: &'a podway_core::WorkspaceId,
     successor: &'a GraphSessionStateV2,
     receipts: DelegationReceiptSnapshotV1,
     workspace_sequence: u64,
@@ -36,7 +34,7 @@ impl<'a> SuccessorObservationContextV1<'a> {
         let workspace_sequence = transaction.next_workspace_sequence()?;
         let receipts = transaction.delegation_receipts_for_graph(successor)?;
         Ok(Self {
-            identity: transaction.binding().identity(),
+            workspace_uuid: transaction.binding().workspace_uuid(),
             successor,
             receipts,
             workspace_sequence,
@@ -49,7 +47,7 @@ impl<'a> SuccessorObservationContextV1<'a> {
 
     pub(super) fn read_scope(&self) -> ReadScope<'_> {
         ReadScope {
-            identity: self.identity,
+            workspace_uuid: self.workspace_uuid,
             graph: Some(self.successor),
             receipts: &self.receipts,
             current_terminal_disposition: false,
@@ -408,7 +406,7 @@ fn prepared_mutation_templates(scope: &ReadScope<'_>, state: &GraphSessionStateV
             "command": command,
             "argv": argv,
             "preconditions": {
-                "workspace_uuid": scope.identity().workspace_uuid(),
+                "workspace_uuid": scope.workspace_uuid(),
                 "session_id": state.trace().session_id(),
                 "session_revision": state.trace().revision(),
             },
@@ -433,7 +431,7 @@ fn terminal_mutation_templates(scope: &ReadScope<'_>, state: &GraphSessionStateV
             "command": command,
             "argv": argv,
             "preconditions": {
-                "workspace_uuid": scope.identity().workspace_uuid(),
+                "workspace_uuid": scope.workspace_uuid(),
                 "session_id": state.trace().session_id(),
                 "session_revision": state.trace().revision(),
             },
@@ -471,7 +469,7 @@ fn lifecycle_template_v6(
     let mut fenced = argv.to_vec();
     fenced.extend([
         "--if-workspace-uuid",
-        scope.identity().workspace_uuid().as_str(),
+        scope.workspace_uuid().as_str(),
         "--if-session-id",
         state.trace().session_id().as_str(),
         "--if-session-revision",
@@ -483,7 +481,7 @@ fn lifecycle_template_v6(
         "command": command,
         "argv": fenced,
         "preconditions": {
-            "workspace_uuid": scope.identity().workspace_uuid(),
+            "workspace_uuid": scope.workspace_uuid(),
             "session_id": state.trace().session_id(),
             "session_revision": revision,
         },

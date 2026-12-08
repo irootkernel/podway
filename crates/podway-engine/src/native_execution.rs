@@ -13,8 +13,7 @@ use podway_core::{
 use podway_git::{
     DiagnosticPathDisplayV1, GitInvariantViolationV1, GitReadOperationV1,
     GitRepresentationProblemV1, GitResolverContractV1, GitResolverErrorV1, LocalArtifactStampV1,
-    LosslessPathV1, NativeGitResolverV1, ValidatedWorktreeV1, WORKTREE_SELECTOR_VERSION_V1,
-    WorktreeSelectorV1,
+    LosslessPathV1, NativeGitResolverV1, WORKTREE_SELECTOR_VERSION_V1, WorktreeSelectorV1,
 };
 use podway_store::WorkspaceBindingV1;
 
@@ -23,7 +22,7 @@ use crate::{
         ArtifactVerifierV1, EmbeddedPresetProcedureProviderV1, ExecutionBoundaryErrorV1,
         ExecutionClockV1, LocalArtifactVerificationV2, ProcedureProviderV1,
     },
-    workspace::ResolvedWorkspaceV1,
+    workspace::{ResolvedWorkspaceV1, ValidatedWorkspaceCandidateV1},
 };
 
 /// Version of the embedded, extension-only media-type mapping.
@@ -169,14 +168,21 @@ impl NativeDirectWorkspaceV1 {
         binding: &WorkspaceBindingV1,
         prepared: &PreparedLocalArtifactV1,
     ) -> Result<(), ExecutionBoundaryErrorV1> {
-        let worktree = self.revalidate_worktree(binding)?;
+        let workspace = self.revalidate_workspace(binding)?;
         let candidate = artifact_path_from_root_v1(
             self.resolved.workspace_root(),
             prepared.artifact.location(),
         )?;
-        let current = NativeGitResolverV1::new()
-            .observe_local_artifact_stamp_v1(&worktree, &candidate)
-            .map_err(artifact_revalidation_boundary_error_v1)?;
+        let resolver = NativeGitResolverV1::new();
+        let current = match &workspace {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+                resolver.observe_local_artifact_stamp_v1(worktree, &candidate)
+            }
+            ValidatedWorkspaceCandidateV1::Directory(directory) => {
+                resolver.observe_directory_local_artifact_stamp_v1(directory, &candidate)
+            }
+        }
+        .map_err(artifact_revalidation_boundary_error_v1)?;
         if current != prepared.stamp {
             return Err(ExecutionBoundaryErrorV1::domain(
                 DomainError::ArtifactChanged,
@@ -247,34 +253,59 @@ impl NativeDirectWorkspaceV1 {
         Ok(())
     }
 
-    fn revalidate_worktree(
+    fn revalidate_workspace(
         &self,
         binding: &WorkspaceBindingV1,
-    ) -> Result<ValidatedWorktreeV1, ExecutionBoundaryErrorV1> {
+    ) -> Result<ValidatedWorkspaceCandidateV1, ExecutionBoundaryErrorV1> {
         if binding.schema_version() != self.resolved.schema_generation()
-            || binding.identity() != self.resolved.store_identity()
+            || binding.workspace_identity() != self.resolved.workspace_identity()
         {
             return Err(domain_invalid_state_v1(
                 "direct native binding does not match the qualified Store",
             ));
         }
-        let prior = self.resolved.worktree();
-        let selector = WorktreeSelectorV1::new(
-            WORKTREE_SELECTOR_VERSION_V1,
-            Some(prior.identity().clone()),
-            prior.roots().worktree_root().clone(),
-        )
-        .map_err(|_| domain_invalid_state_v1("direct native selector is invalid"))?;
-        let current = NativeGitResolverV1::new()
-            .resolve(selector)
-            .map_err(git_resolution_boundary_error_v1)?;
-        if current.identity() != prior.identity() || !prior.same_transient_object_evidence(&current)
-        {
-            return Err(domain_invalid_state_v1(
-                "direct native worktree changed during execution",
-            ));
+        match self.resolved.workspace() {
+            ValidatedWorkspaceCandidateV1::GitWorktree(prior) => {
+                let selector = WorktreeSelectorV1::new(
+                    WORKTREE_SELECTOR_VERSION_V1,
+                    Some(prior.identity().clone()),
+                    prior.roots().worktree_root().clone(),
+                )
+                .map_err(|_| domain_invalid_state_v1("direct native selector is invalid"))?;
+                let current = NativeGitResolverV1::new()
+                    .resolve(selector)
+                    .map_err(git_resolution_boundary_error_v1)?;
+                if current.identity() != prior.identity()
+                    || !prior.same_transient_object_evidence(&current)
+                {
+                    return Err(domain_invalid_state_v1(
+                        "direct native worktree changed during execution",
+                    ));
+                }
+                Ok(ValidatedWorkspaceCandidateV1::GitWorktree(Box::new(
+                    current,
+                )))
+            }
+            ValidatedWorkspaceCandidateV1::Directory(prior) => {
+                let selector = WorktreeSelectorV1::new_directory(
+                    WORKTREE_SELECTOR_VERSION_V1,
+                    Some(prior.identity().clone()),
+                    prior.root().clone(),
+                )
+                .map_err(|_| domain_invalid_state_v1("direct native selector is invalid"))?;
+                let current = NativeGitResolverV1::new()
+                    .resolve_directory(selector)
+                    .map_err(git_resolution_boundary_error_v1)?;
+                if current.identity() != prior.identity()
+                    || !prior.same_transient_object_evidence(&current)
+                {
+                    return Err(domain_invalid_state_v1(
+                        "direct native directory workspace changed during execution",
+                    ));
+                }
+                Ok(ValidatedWorkspaceCandidateV1::Directory(Box::new(current)))
+            }
         }
-        Ok(current)
     }
 
     fn hash(
@@ -295,7 +326,7 @@ impl NativeDirectWorkspaceV1 {
         media_type: &str,
         revalidation: bool,
     ) -> Result<PreparedLocalArtifactV1, ExecutionBoundaryErrorV1> {
-        let worktree = self.revalidate_worktree(binding)?;
+        let workspace = self.revalidate_workspace(binding)?;
         let candidate =
             artifact_path_from_root_v1(self.resolved.workspace_root(), path).map_err(|_| {
                 ExecutionBoundaryErrorV1::LocalArtifact(
@@ -303,13 +334,21 @@ impl NativeDirectWorkspaceV1 {
                 )
             })?;
         let resolver = NativeGitResolverV1::new();
-        let hashed = match &self.hash_observer {
-            Some(observer) => {
-                resolver.hash_local_artifact_with_observer_v1(&worktree, &candidate, &|bytes| {
+        let hashed = match (&workspace, &self.hash_observer) {
+            (ValidatedWorkspaceCandidateV1::GitWorktree(worktree), Some(observer)) => resolver
+                .hash_local_artifact_with_observer_v1(worktree, &candidate, &|bytes| {
                     observer(&candidate, bytes)
-                })
+                }),
+            (ValidatedWorkspaceCandidateV1::GitWorktree(worktree), None) => {
+                resolver.hash_local_artifact(worktree, &candidate)
             }
-            None => resolver.hash_local_artifact(&worktree, &candidate),
+            (ValidatedWorkspaceCandidateV1::Directory(directory), Some(observer)) => resolver
+                .hash_directory_local_artifact_with_observer_v1(directory, &candidate, &|bytes| {
+                    observer(&candidate, bytes)
+                }),
+            (ValidatedWorkspaceCandidateV1::Directory(directory), None) => {
+                resolver.hash_directory_local_artifact(directory, &candidate)
+            }
         }
         .map_err(|error| {
             if revalidation {
@@ -444,15 +483,25 @@ impl NativeDirectWorkspaceV1 {
         procedure: &str,
     ) -> Result<Vec<u8>, crate::execution::ProcedureV2SourceAdmissionErrorV1> {
         use crate::execution::ProcedureV2SourceAdmissionErrorV1;
-        let worktree = self
-            .revalidate_worktree(workspace)
+        let validated = self
+            .revalidate_workspace(workspace)
             .map_err(ProcedureV2SourceAdmissionErrorV1::Rejected)?;
         let candidate = artifact_path_from_root_v1(self.resolved.workspace_root(), procedure)
             .map_err(ProcedureV2SourceAdmissionErrorV1::Rejected)?;
-        let source = NativeGitResolverV1::new()
-            .read_bounded_local_file(&worktree, &candidate, MAX_PROCEDURE_DOCUMENT_BYTES)
-            .map_err(git_resolution_boundary_error_v1)
-            .map_err(ProcedureV2SourceAdmissionErrorV1::Rejected)?;
+        let resolver = NativeGitResolverV1::new();
+        let source = match &validated {
+            ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+                resolver.read_bounded_local_file(worktree, &candidate, MAX_PROCEDURE_DOCUMENT_BYTES)
+            }
+            ValidatedWorkspaceCandidateV1::Directory(directory) => resolver
+                .read_bounded_directory_local_file(
+                    directory,
+                    &candidate,
+                    MAX_PROCEDURE_DOCUMENT_BYTES,
+                ),
+        }
+        .map_err(git_resolution_boundary_error_v1)
+        .map_err(ProcedureV2SourceAdmissionErrorV1::Rejected)?;
         if source.canonical_path() != &candidate {
             return Err(ProcedureV2SourceAdmissionErrorV1::Rejected(
                 domain_invalid_state_v1("Procedure resolver returned another canonical path"),
@@ -650,7 +699,10 @@ mod tests {
                 request_id: RequestIdV1::new("00000000-0000-4000-8000-000000000005").unwrap(),
                 selector: selector.clone(),
                 expected_workspace_id: None,
-                command: DirectCommandV1::WorkspaceInit { repair: false },
+                command: DirectCommandV1::WorkspaceInit {
+                    repair: false,
+                    workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+                },
                 idempotency_key: Some(IdempotencyKeyV1::new("typed004-init").unwrap()),
                 deadline: deadline(),
                 observed_at: Rfc3339MillisV1::new("2023-11-14T22:13:20.000Z").unwrap(),

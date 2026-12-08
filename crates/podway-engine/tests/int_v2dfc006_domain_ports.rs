@@ -204,6 +204,7 @@ fn bound001_deferred_memory_error_keeps_public_mapping_and_fence_priority() {
         timeout_ms: 5000,
         generation: podway_protocol::ContractGenerationV1::Generation1,
         successor_store: false,
+        directory_target: false,
         maintenance: None,
     };
     let render = |revision| {
@@ -1881,9 +1882,7 @@ fn v2sdg006_delegated_archived_session_show_uses_v2_result() {
     let package = engine.read(R::DelegationPackage);
     let uuid = engine
         .store
-        .read(deadline(), |s| {
-            Ok(s.binding().identity().workspace_uuid().clone())
-        })
+        .read(deadline(), |s| Ok(s.binding().workspace_uuid().clone()))
         .unwrap();
     let input = json!({"schema":"podway.delegation-accept-input/v1","workspace_uuid":uuid,"session_id":graph.trace().session_id(),"session_revision":graph.trace().revision(),
         "attempt_id":graph.trace().active_attempt().unwrap().attempt_id(),"idempotency_key":"accept","package_digest":package["package_digest"],
@@ -1967,9 +1966,7 @@ fn state001_reset_dry_run_fence_rejection_precedes_clock_and_receipt_admission()
     let package = engine.read(R::DelegationPackage);
     let uuid = engine
         .store
-        .read(deadline(), |s| {
-            Ok(s.binding().identity().workspace_uuid().clone())
-        })
+        .read(deadline(), |s| Ok(s.binding().workspace_uuid().clone()))
         .unwrap();
     let input = json!({"schema":"podway.delegation-accept-input/v1","workspace_uuid":uuid,"session_id":graph.trace().session_id(),"session_revision":graph.trace().revision(),
         "attempt_id":graph.trace().active_attempt().unwrap().attempt_id(),"idempotency_key":"reset-fence-accept","package_digest":package["package_digest"],

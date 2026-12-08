@@ -40,6 +40,7 @@ pub struct DirectErrorContextV1 {
     /// families when generation-2 error details are emitted.
     pub generation: ContractGenerationV1,
     pub successor_store: bool,
+    pub directory_target: bool,
     pub maintenance: Option<DirectMaintenanceRecoveryV1>,
 }
 
@@ -54,16 +55,19 @@ pub enum DirectMaintenanceRecoveryV1 {
         boundary: &'static str,
         key: IdempotencyKeyV1,
         workspace: Option<podway_core::WorkspaceId>,
+        workspace_kind: WorkspaceKindV1,
     },
     Removal {
         boundary: &'static str,
         key: IdempotencyKeyV1,
         workspace: Option<podway_core::WorkspaceId>,
         force: bool,
+        workspace_kind: WorkspaceKindV1,
     },
     WriterIdentity {
         boundary: &'static str,
         reason: &'static str,
+        workspace_kind: WorkspaceKindV1,
     },
     PriorSchemaWriterIdentity {
         boundary: &'static str,
@@ -115,6 +119,12 @@ fn diagnose_invalid_workspace() -> Value {
     )
 }
 
+fn diagnose_invalid_directory_workspace() -> Value {
+    diagnose_writer(
+        "Inspect writer identity. Pass --workspace <PATH> outside the directory. To discard invalid state, retire other writers and confirm unfenced reset --all (writes v4, no .gitignore) or interactive workspace remove.",
+    )
+}
+
 /// Generation-2 mismatch recovery reason (ADR-0039 decision 5). It names the
 /// original writer by release when the compiled table knows the stored digest,
 /// and otherwise by the stored digest itself; both fit the 256-character
@@ -128,12 +138,32 @@ fn writer_mismatch_generation2_reason(release: Option<&str>) -> String {
     }
 }
 
+fn writer_mismatch_directory_generation2_reason(release: Option<&str>) -> String {
+    match release {
+        Some(release) => format!(
+            "Use the original {release} writer; pass --workspace <PATH> outside the directory. To discard invalid state, retire other writers and confirm unfenced reset --all (writes v4, no .gitignore) or interactive workspace remove."
+        ),
+        None => "Use the original writer matching the stored digest; pass --workspace <PATH> outside the directory. To discard invalid state, retire other writers and confirm unfenced reset --all (writes v4, no .gitignore) or interactive workspace remove.".to_owned(),
+    }
+}
+
 fn recovery(code: &'static str) -> Presentation {
     Presentation {
         message_suffix: None,
         code,
         details: json!({"schema":"podway.workspace-recovery-details/v2", "recovery":diagnose_invalid_workspace()}),
     }
+}
+
+fn directory_recovery(code: &'static str) -> Presentation {
+    Presentation {
+        message_suffix: None,
+        code,
+        details: json!({"schema":"podway.workspace-recovery-details/v2", "recovery":diagnose_invalid_directory_workspace()}),
+    }
+    .with_message_suffix(
+        "Pass --workspace <PATH> outside the directory; recover with explicitly confirmed unfenced reset --all (preserving/writing v4 without .gitignore) or interactive unfenced workspace remove.",
+    )
 }
 
 fn runtime(code: &'static str, mut fields: Value) -> Presentation {
@@ -636,20 +666,38 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                     boundary,
                     key,
                     workspace,
-                }) => (
-                    "podway.workspace-maintenance-details/v1",
-                    *boundary,
-                    json!({
-                    "action":"resume_maintenance","command":"workspace.reset_all",
-                    "argv":maintenance_argv(false,key,workspace.as_ref(),false),
-                    "reason":"Resume the published reset with its original idempotency key.","requires_explicit_authorization":true}),
-                ),
+                    workspace_kind,
+                }) => {
+                    let (schema, reason) = match workspace_kind {
+                        WorkspaceKindV1::GitWorktree => (
+                            "podway.workspace-maintenance-details/v1",
+                            "Resume the published reset with its original idempotency key.",
+                        ),
+                        WorkspaceKindV1::Directory => (
+                            "podway.workspace-maintenance-details/v2",
+                            "Resume the published directory reset with its original idempotency key; pass --workspace <PATH> when running outside the directory.",
+                        ),
+                    };
+                    (
+                        schema,
+                        *boundary,
+                        json!({
+                        "action":"resume_maintenance","command":"workspace.reset_all",
+                        "argv":maintenance_argv(false,key,workspace.as_ref(),false),
+                        "reason":reason,"requires_explicit_authorization":true}),
+                    )
+                }
                 Some(DirectMaintenanceRecoveryV1::Removal {
                     boundary,
                     key,
                     workspace,
                     force,
-                }) => ("podway.workspace-maintenance-details/v1", *boundary, {
+                    workspace_kind,
+                }) => {
+                    let schema = match workspace_kind {
+                        WorkspaceKindV1::GitWorktree => "podway.workspace-maintenance-details/v1",
+                        WorkspaceKindV1::Directory => "podway.workspace-maintenance-details/v2",
+                    };
                     let mut argv = maintenance_argv(true, key, workspace.as_ref(), *force);
                     let reason = if workspace.is_none() || !force {
                         argv = vec!["podway".into(), "workspace".into(), "remove".into()];
@@ -664,16 +712,41 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                             ]);
                         }
                         argv.extend(["--idempotency-key".into(), key.as_str().into()]);
-                        "Resume the original removal in a human terminal with the same key and flags; an unfenced request requires typing the exact worktree path."
+                        match workspace_kind {
+                            WorkspaceKindV1::GitWorktree => {
+                                "Resume the original removal in a human terminal with the same key and flags; an unfenced request requires typing the exact worktree path."
+                            }
+                            WorkspaceKindV1::Directory => {
+                                "Resume the directory removal in a human terminal with the same key and flags (pass --workspace <PATH> outside the directory); unfenced removal requires typing the exact directory path."
+                            }
+                        }
                     } else {
-                        "Resume the published removal with its original idempotency key."
+                        match workspace_kind {
+                            WorkspaceKindV1::GitWorktree => {
+                                "Resume the published removal with its original idempotency key."
+                            }
+                            WorkspaceKindV1::Directory => {
+                                "Resume the published directory removal with its original idempotency key; pass --workspace <PATH> when running outside the directory."
+                            }
+                        }
                     };
-                    json!({
-                    "action":"resume_maintenance","command":"workspace.remove",
-                    "argv":argv,"reason":reason,"requires_explicit_authorization":true})
-                }),
-                Some(DirectMaintenanceRecoveryV1::WriterIdentity { boundary, reason }) => (
-                    "podway.workspace-maintenance-details/v1",
+                    (
+                        schema,
+                        *boundary,
+                        json!({
+                        "action":"resume_maintenance","command":"workspace.remove",
+                        "argv":argv,"reason":reason,"requires_explicit_authorization":true}),
+                    )
+                }
+                Some(DirectMaintenanceRecoveryV1::WriterIdentity {
+                    boundary,
+                    reason,
+                    workspace_kind,
+                }) => (
+                    match workspace_kind {
+                        WorkspaceKindV1::GitWorktree => "podway.workspace-maintenance-details/v1",
+                        WorkspaceKindV1::Directory => "podway.workspace-maintenance-details/v2",
+                    },
                     *boundary,
                     diagnose_writer(reason),
                 ),
@@ -686,13 +759,19 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                     diagnose_writer(reason),
                 ),
                 None => (
-                    "podway.workspace-maintenance-details/v1",
+                    if context.directory_target {
+                        "podway.workspace-maintenance-details/v2"
+                    } else {
+                        "podway.workspace-maintenance-details/v1"
+                    },
                     "maintenance_lock",
                     {
                         let mut recipe = refresh();
-                        recipe["reason"] = json!(
+                        recipe["reason"] = json!(if context.directory_target {
+                            "Wait for the maintenance owner to finish, then read the current committed state before retrying; pass --workspace <PATH> when running outside the directory."
+                        } else {
                             "Wait for the maintenance owner to finish, then read the current committed state before retrying."
-                        );
+                        });
                         recipe
                     },
                 ),
@@ -713,25 +792,48 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                 else {"sqlite_write_lock"},
             "timeout_ms":context.timeout_ms,"recovery":refresh()}),
         },
-        E::Legacy { generation, marker } => Presentation {
-            message_suffix: None,
-            code: "LEGACY_RUNTIME_STATE_UNSUPPORTED",
-            details: json!({
-            "schema": if context.successor_store {
-                "podway.legacy-runtime-state-unsupported-details/v4"
+        E::Legacy { generation, marker } => {
+            let reason = if context.directory_target {
+                "Ensure a valid podway.workspace/v4 config exists, replace <new-idempotency-key> with a fresh key, and pass --workspace <PATH> outside the directory to reset older state."
             } else {
-                "podway.legacy-runtime-state-unsupported-details/v1"
-            }, "store_schema_version":generation,
-            "markers":marker.iter().collect::<Vec<_>>(), "recovery":{"action":"reset_legacy_state","command":"workspace.reset_all",
-                "argv":["podway","--json","reset","--all","--yes","--idempotency-key","<new-idempotency-key>"], "reason":"Replace <new-idempotency-key> with a fresh caller-owned key, then explicitly reset unsupported older runtime state.","requires_explicit_authorization":true}}),
-        },
+                "Replace <new-idempotency-key> with a fresh caller-owned key, then explicitly reset unsupported older runtime state."
+            };
+            let presentation = Presentation {
+                message_suffix: None,
+                code: "LEGACY_RUNTIME_STATE_UNSUPPORTED",
+                details: json!({
+                "schema": if context.successor_store {
+                    "podway.legacy-runtime-state-unsupported-details/v4"
+                } else {
+                    "podway.legacy-runtime-state-unsupported-details/v1"
+                }, "store_schema_version":generation,
+                "markers":marker.iter().collect::<Vec<_>>(), "recovery":{"action":"reset_legacy_state","command":"workspace.reset_all",
+                    "argv":["podway","--json","reset","--all","--yes","--idempotency-key","<new-idempotency-key>"], "reason":reason,"requires_explicit_authorization":true}}),
+            };
+            if context.directory_target {
+                presentation.with_message_suffix(
+                    "Pass --workspace <PATH> when operating outside the standalone directory workspace.",
+                )
+            } else {
+                presentation
+            }
+        }
         E::UnsupportedGeneration { generation } => {
             let supported = if context.successor_store {
                 DIRECT_SCHEMA_GENERATION_V1
             } else {
                 15
             };
-            Presentation {
+            let guidance = if context.directory_target {
+                format!(
+                    "Use a Podway version that supports Store generation {generation}. This binary supports generation {supported} and cannot open, reset or remove this newer Store. Pass --workspace <PATH> when operating outside the standalone directory workspace."
+                )
+            } else {
+                format!(
+                    "Use a Podway version that supports Store generation {generation}. This binary supports generation {supported} and cannot open, reset or remove this newer Store."
+                )
+            };
+            let presentation = Presentation {
                 message_suffix: None,
                 code: "WORKSPACE_SCHEMA_UNSUPPORTED",
                 details: json!({
@@ -742,42 +844,98 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                     },
                     "store_schema_version":generation,
                     "supported_store_schema_version":supported,
-                    "guidance":format!("Use a Podway version that supports Store generation {generation}. This binary supports generation {supported} and cannot open, reset or remove this newer Store.")
+                    "guidance":guidance
                 }),
+            };
+            if context.directory_target {
+                presentation.with_message_suffix(
+                    "Pass --workspace <PATH> when operating outside the standalone directory workspace.",
+                )
+            } else {
+                presentation
             }
         }
         E::Unreadable | E::SchemaMismatch | E::Storage(_) | E::Sqlite(_) => {
-            recovery("WORKSPACE_STATE_UNREADABLE")
+            if context.directory_target {
+                directory_recovery("WORKSPACE_STATE_UNREADABLE")
+            } else {
+                recovery("WORKSPACE_STATE_UNREADABLE")
+            }
         }
         E::WriterMismatch { expected, actual } => match context.generation {
-            ContractGenerationV1::Generation1 => Presentation {
-                message_suffix: None,
-                code: "WORKSPACE_CONTRACT_MISMATCH",
-                details: json!({
-                "schema":"podway.workspace-contract-mismatch-details/v1", "expected_contract_manifest_digest":expected,
-                "actual_contract_manifest_digest":actual,"recovery":diagnose_invalid_workspace()}),
-            },
+            ContractGenerationV1::Generation1 => {
+                let presentation = Presentation {
+                    message_suffix: None,
+                    code: "WORKSPACE_CONTRACT_MISMATCH",
+                    details: json!({
+                    "schema":"podway.workspace-contract-mismatch-details/v1", "expected_contract_manifest_digest":expected,
+                    "actual_contract_manifest_digest":actual,"recovery":if context.directory_target {
+                        diagnose_invalid_directory_workspace()
+                    } else {
+                        diagnose_invalid_workspace()
+                    }}),
+                };
+                if context.directory_target {
+                    presentation.with_message_suffix(
+                        "Pass --workspace <PATH> outside the directory; recover with explicitly confirmed unfenced reset --all (preserving/writing v4 without .gitignore) or interactive unfenced workspace remove.",
+                    )
+                } else {
+                    presentation
+                }
+            }
             ContractGenerationV1::Generation2 => {
                 let release = released_writer_release_v1(actual);
-                Presentation {
+                let reason = if context.directory_target {
+                    writer_mismatch_directory_generation2_reason(release)
+                } else {
+                    writer_mismatch_generation2_reason(release)
+                };
+                let presentation = Presentation {
                     message_suffix: None,
                     code: "WORKSPACE_CONTRACT_MISMATCH",
                     details: json!({
                     "schema":"podway.workspace-contract-mismatch-details/v2", "expected_contract_manifest_digest":expected,
                     "actual_contract_manifest_digest":actual,"actual_product_version":release,
-                    "recovery":diagnose_writer(&writer_mismatch_generation2_reason(release))}),
+                    "recovery":diagnose_writer(&reason)}),
+                };
+                if context.directory_target {
+                    presentation.with_message_suffix(
+                        "Pass --workspace <PATH> outside the directory; recover with explicitly confirmed unfenced reset --all (preserving/writing v4 without .gitignore) or interactive unfenced workspace remove.",
+                    )
+                } else {
+                    presentation
                 }
             }
         },
-        E::BindingMismatch => simple("WORKSPACE_ID_CONFLICT"),
+        E::BindingMismatch => {
+            if context.directory_target {
+                let guidance = "Standalone directory workspace identity conflicts with the stored root. Move-rebind is not supported for directory workspaces; move the directory back to its original path, or retire other writers and explicitly confirm an unfenced reset --all with a new idempotency key (or interactive workspace remove in a human terminal typing the exact canonical directory path).";
+                Presentation {
+                    message_suffix: None,
+                    code: "WORKSPACE_ID_CONFLICT",
+                    details: json!({"guidance": guidance}),
+                }
+                .with_message_suffix(guidance)
+            } else {
+                simple("WORKSPACE_ID_CONFLICT")
+            }
+        }
         E::KindConflict { expected, actual } => {
             let guidance = match (expected, actual) {
                 (WorkspaceKindV1::GitWorktree, WorkspaceKindV1::Directory) => {
                     "This root contains both .git metadata and a standalone directory workspace. Do not run reset --all; remove the unintended .git entry to restore standalone directory workspace access. If a Git worktree was intended instead, keep .git and update .podway/config.yaml or remove the misplaced .podway/ directory."
                 }
+                (WorkspaceKindV1::Directory, WorkspaceKindV1::GitWorktree) => {
+                    "This directory's .podway/runtime/ holds a git_worktree Store that conflicts with standalone directory mode. Restore the missing .git metadata, or restore a git_worktree .podway/config.yaml to allow interactive unfenced workspace remove, or remove .podway/ manually."
+                }
                 _ => "Workspace kind conflicts with the stored workspace state.",
             };
-            simple("WORKSPACE_ID_CONFLICT").with_message_suffix(guidance)
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_ID_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
         }
         E::ExpectedWorkspaceUuidMismatch { expected, actual } => workspace(expected, actual),
         E::IdempotencyKeyReused => Presentation {
@@ -949,19 +1107,235 @@ fn start(
     }
 }
 
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum PathErrorSubject {
+    Podway,
+    Git,
+    Other,
+}
+
+fn last_path_segment_pos(bytes: &[u8], segment: &[u8]) -> Option<usize> {
+    let mut best = None;
+    let mut pos = 0;
+    for part in bytes.split(|&byte| byte == b'/') {
+        if part == segment {
+            best = Some(pos);
+        }
+        pos += part.len() + 1;
+    }
+    best
+}
+
+fn classify_path_error_subject(bytes: &[u8]) -> PathErrorSubject {
+    match (
+        last_path_segment_pos(bytes, b".podway"),
+        last_path_segment_pos(bytes, b".git"),
+    ) {
+        (Some(podway_pos), Some(git_pos)) => {
+            if podway_pos > git_pos {
+                PathErrorSubject::Podway
+            } else {
+                PathErrorSubject::Git
+            }
+        }
+        (Some(_), None) => PathErrorSubject::Podway,
+        (None, Some(_)) => PathErrorSubject::Git,
+        (None, None) => PathErrorSubject::Other,
+    }
+}
+
 fn git(source: &podway_git::GitResolveErrorV1) -> Presentation {
+    use podway_git::{
+        GitInvariantViolationV1 as I, GitReadOperationV1 as O, GitRepresentationProblemV1 as P,
+    };
+    const INVALID_GIT_METADATA_GUIDANCE: &str = "Malformed or unreadable .git metadata prevents workspace resolution; Podway never falls back to directory mode. Repair or remove the invalid .git entry before retrying.";
     match source {
-        podway_git::GitResolveErrorV1::NonGitRepository => simple("NOT_A_GIT_WORKTREE"),
-        podway_git::GitResolveErrorV1::BareRepository => simple("BARE_GIT_REPOSITORY"),
+        podway_git::GitResolveErrorV1::NonGitRepository => {
+            let guidance = "Path is not inside a Git worktree and is not an initialized standalone directory workspace. Run inside a Git worktree, pass --workspace <PATH> for an initialized standalone directory workspace, or opt in with podway init --workspace-kind directory --workspace <PATH>.";
+            Presentation {
+                message_suffix: None,
+                code: "NOT_A_GIT_WORKTREE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::BareRepository => {
+            let guidance = "Bare Git repositories are unsupported, including bare markers in enclosing directories. Choose a standalone directory outside any Git repository.";
+            Presentation {
+                message_suffix: None,
+                code: "BARE_GIT_REPOSITORY",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
         podway_git::GitResolveErrorV1::WorktreeDeleted => simple("WORKTREE_GONE"),
         podway_git::GitResolveErrorV1::IdentityMismatch { .. }
         | podway_git::GitResolveErrorV1::MoveConflict { .. } => simple("WORKSPACE_ID_CONFLICT"),
         podway_git::GitResolveErrorV1::Selector { .. } => simple("REQUEST_INVALID"),
+        podway_git::GitResolveErrorV1::Representation {
+            problem: P::DirectoryInsideGitRepository,
+        } => {
+            let guidance = "Cannot initialize a standalone directory workspace inside a Git repository or worktree. Choose a directory outside Git, or run podway init for a Git worktree workspace.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_INIT_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Representation {
+            problem: P::DirectoryTargetNotFound | P::TargetNotDirectory,
+        } => {
+            let guidance = "Target directory does not exist or is not a directory. Create a real directory outside any Git repository first, then run podway init --workspace-kind directory --workspace <PATH>.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_PATH_UNSAFE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Representation {
+            problem: P::FilesystemRootUnsupported,
+        } => {
+            let guidance = "Standalone directory workspaces cannot use filesystem root / or a symlink target path. Pass the real non-symlink directory path with --workspace <PATH>.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_PATH_UNSAFE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Representation {
+            problem: P::UnsupportedAdministrationRelationship,
+        } => {
+            let guidance = "Submodules and separate-git-dir checkouts are unsupported; use a standard Git worktree or linked worktree.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_PATH_UNSAFE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Representation {
+            problem:
+                P::MalformedGitDirectory
+                | P::MalformedGitFile
+                | P::MalformedCommonDirectory
+                | P::MalformedLinkedBacklink
+                | P::UnsupportedRepositoryLayout,
+        } => Presentation {
+            message_suffix: None,
+            code: "WORKSPACE_PATH_UNSAFE",
+            details: json!({"guidance": INVALID_GIT_METADATA_GUIDANCE}),
+        }
+        .with_message_suffix(INVALID_GIT_METADATA_GUIDANCE),
+        podway_git::GitResolveErrorV1::SymlinkEscape { path } => {
+            let bytes = path.decode_path_bytes().unwrap_or_default();
+            let guidance = match classify_path_error_subject(&bytes) {
+                PathErrorSubject::Podway => {
+                    "A .podway entry (at the workspace root or an intermediate subdirectory) is a symlink and cannot be traversed. Remove or replace the symlink before retrying."
+                }
+                PathErrorSubject::Git => INVALID_GIT_METADATA_GUIDANCE,
+                PathErrorSubject::Other => {
+                    "Standalone directory workspaces cannot use filesystem root / or a symlink target path. Pass the real non-symlink directory path with --workspace <PATH>."
+                }
+            };
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_PATH_UNSAFE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Representation {
+            problem: P::WorkspaceLayoutComponentNotDirectory,
+        } => {
+            let guidance = "A .podway layout entry (at the workspace root or an intermediate subdirectory) has an unsupported non-directory type. Inspect and fix or remove the invalid .podway entry before retrying.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_PATH_UNSAFE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
         podway_git::GitResolveErrorV1::PathEscape { .. }
-        | podway_git::GitResolveErrorV1::SymlinkEscape { .. }
         | podway_git::GitResolveErrorV1::Representation { .. } => simple("WORKSPACE_PATH_UNSAFE"),
-        podway_git::GitResolveErrorV1::PermissionDenied { .. }
-        | podway_git::GitResolveErrorV1::Io { .. }
+        podway_git::GitResolveErrorV1::PermissionDenied { path } => {
+            let subject = path
+                .decode_path_bytes()
+                .map(|bytes| classify_path_error_subject(&bytes))
+                .unwrap_or(PathErrorSubject::Other);
+            match subject {
+                PathErrorSubject::Podway => {
+                    let guidance = "A .podway entry (at the workspace root or an intermediate subdirectory) could not be read due to permissions. Fix permissions or inspect the unreadable .podway entry before retrying.";
+                    Presentation {
+                        message_suffix: None,
+                        code: "WORKSPACE_STATE_UNREADABLE",
+                        details: json!({
+                            "schema": "podway.workspace-recovery-details/v2",
+                            "recovery": diagnose_writer(guidance),
+                        }),
+                    }
+                    .with_message_suffix(guidance)
+                }
+                PathErrorSubject::Git => Presentation {
+                    message_suffix: None,
+                    code: "WORKSPACE_STATE_UNREADABLE",
+                    details: json!({
+                        "schema": "podway.workspace-recovery-details/v2",
+                        "recovery": diagnose_writer(INVALID_GIT_METADATA_GUIDANCE),
+                    }),
+                }
+                .with_message_suffix(INVALID_GIT_METADATA_GUIDANCE),
+                PathErrorSubject::Other => recovery("WORKSPACE_STATE_UNREADABLE"),
+            }
+        }
+        podway_git::GitResolveErrorV1::Io {
+            operation: O::CanonicalizePath,
+        } => {
+            let guidance = "Target directory path does not exist or could not be accessed. Verify the target path and permissions before retrying.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_STATE_UNREADABLE",
+                details: json!({
+                    "schema": "podway.workspace-recovery-details/v2",
+                    "recovery": diagnose_writer(guidance),
+                }),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Io {
+            operation:
+                O::DiscoverRepository
+                | O::ReadGitFile
+                | O::ReadGitDirectory
+                | O::ReadWorktreeMetadata
+                | O::ValidateCommonDirectory
+                | O::ValidateWorktreeAdministration,
+        } => Presentation {
+            message_suffix: None,
+            code: "WORKSPACE_STATE_UNREADABLE",
+            details: json!({
+                "schema": "podway.workspace-recovery-details/v2",
+                "recovery": diagnose_writer(INVALID_GIT_METADATA_GUIDANCE),
+            }),
+        }
+        .with_message_suffix(INVALID_GIT_METADATA_GUIDANCE),
+        podway_git::GitResolveErrorV1::Invariant {
+            problem: I::RuntimeDirectoryIsSymlink,
+        } => {
+            let guidance = "A .podway/runtime entry (at the workspace root or an intermediate subdirectory) is a symlink and cannot be used. Remove or replace the symlink before retrying.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_STATE_UNREADABLE",
+                details: json!({
+                    "schema": "podway.workspace-recovery-details/v2",
+                    "recovery": diagnose_writer(guidance),
+                }),
+            }
+            .with_message_suffix(guidance)
+        }
+        podway_git::GitResolveErrorV1::Io { .. }
         | podway_git::GitResolveErrorV1::WorkspaceLayoutCleanup { .. }
         | podway_git::GitResolveErrorV1::Invariant { .. } => recovery("WORKSPACE_STATE_UNREADABLE"),
     }
@@ -979,8 +1353,15 @@ fn maintenance(
     match error {
         E::ConfirmationRequired => simple("CONFIRMATION_REQUIRED"),
         E::ForceRequired => simple("REQUEST_INVALID"),
-        E::Filesystem(F::UnsafePath | F::UnsupportedPlatform | F::NotEmptyResidual) => {
-            simple("WORKSPACE_PATH_UNSAFE")
+        E::Filesystem(F::UnsafePath | F::UnsupportedPlatform) => simple("WORKSPACE_PATH_UNSAFE"),
+        E::Filesystem(F::NotEmptyResidual) => {
+            let guidance = "Residual files inside .podway/ are not recognized empty workspace artifacts. Inspect and remove unrecognized entries before retrying workspace remove.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_PATH_UNSAFE",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
         }
         E::Filesystem(F::MarkerChanged | F::MarkerMissing) => {
             store(&DirectStoreErrorV1::Maintenance, context)
@@ -988,9 +1369,20 @@ fn maintenance(
         E::Filesystem(F::MaintenanceBusy) => Presentation {
             message_suffix: None,
             code: "WORKSPACE_MAINTENANCE",
-            details: json!({"schema":"podway.workspace-maintenance-details/v1",
-                "boundary":"maintenance_lock","timeout_ms":context.timeout_ms,
-                "recovery":diagnose_writer("Inspect writer identity without opening a Store. Wait for the residual-removal owner to finish, then retry the original workspace removal with the same key and fences.")}),
+            details: json!({
+                "schema": if context.directory_target {
+                    "podway.workspace-maintenance-details/v2"
+                } else {
+                    "podway.workspace-maintenance-details/v1"
+                },
+                "boundary": "maintenance_lock",
+                "timeout_ms": context.timeout_ms,
+                "recovery": diagnose_writer(if context.directory_target {
+                    "Inspect writer identity without opening a Store. Wait for the residual-removal owner to finish, then retry the original directory removal with the same key, fences, and --workspace <PATH>."
+                } else {
+                    "Inspect writer identity without opening a Store. Wait for the residual-removal owner to finish, then retry the original workspace removal with the same key and fences."
+                })
+            }),
         },
         E::Filesystem(F::Path { source, .. })
             if source.kind() == std::io::ErrorKind::DirectoryNotEmpty =>
@@ -1018,19 +1410,112 @@ fn maintenance(
     }
 }
 
-fn resolution(error: &WorkspaceResolutionErrorV1, _context: &DirectErrorContextV1) -> Presentation {
+fn resolution(error: &WorkspaceResolutionErrorV1, context: &DirectErrorContextV1) -> Presentation {
+    use crate::workspace::DirectoryConfigInvalidReasonV1 as D;
     use WorkspaceResolutionErrorV1 as E;
     match error {
         E::ExpectedWorkspaceUuidMismatch { expected, actual } => workspace(expected, actual),
         E::ExistingBindingMissing => simple("WORKSPACE_NOT_INITIALIZED"),
+        E::DirectoryNotInitialized => {
+            let guidance = "Standalone directory workspace is not initialized. Run podway init --workspace-kind directory --workspace <PATH> to initialize it.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_NOT_INITIALIZED",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
         E::BootstrapBindingAlreadyPresent => simple("WORKSPACE_ALREADY_INITIALIZED"),
         E::Git { source, .. } => git(source),
         E::Selector { .. } => simple("REQUEST_INVALID"),
-        E::WorkspaceConfigInvalid => Presentation {
-            message_suffix: None,
-            code: "WORKSPACE_CONFIG_INVALID",
-            details: json!({"guidance":"Remove any non-prod mode from .podway/config.yaml, then run podway reset --all with explicit authorization."}),
-        },
+        E::WorkspaceConfigInvalid => {
+            if context.command.as_str() == "integration.show" {
+                simple("WORKSPACE_CONFIG_INVALID")
+            } else {
+                Presentation {
+                    message_suffix: None,
+                    code: "WORKSPACE_CONFIG_INVALID",
+                    details: json!({"guidance":"Remove any non-prod mode from .podway/config.yaml, then run podway reset --all with explicit authorization."}),
+                }
+            }
+        }
+        E::DirectoryConfigInvalid(reason) => {
+            if context.command.as_str() == "integration.show" {
+                simple("WORKSPACE_CONFIG_INVALID")
+            } else {
+                let guidance = match reason {
+                    D::WrongKindGitWorktree => {
+                        "Workspace configuration declares git_worktree (or v1-v3) at a non-Git directory. Restore a valid podway.workspace/v4 config with workspace_kind: directory, or use a valid Git worktree."
+                    }
+                    D::MissingWithStore => {
+                        "Standalone directory workspace is missing .podway/config.yaml. Run podway init --workspace-kind directory --workspace <PATH> --repair to reconstruct the default podway.workspace/v4 config without discarding runtime state."
+                    }
+                    D::MissingForReset => {
+                        "Standalone directory workspace has no podway.workspace/v4 config to reset. Restore a valid podway.workspace/v4 config with workspace_kind: directory, or run podway init --workspace-kind directory --workspace <PATH> to initialize."
+                    }
+                    D::ConfigRequiredForReset => {
+                        "Standalone directory workspace requires a valid podway.workspace/v4 config (workspace_kind: directory) before resetting legacy, unreadable, or mismatched runtime state. Restore a valid podway.workspace/v4 config, then retry reset --all."
+                    }
+                    D::Corrupt => {
+                        "Standalone directory .podway/config.yaml is corrupt or invalid. Repair .podway/config.yaml manually to preserve custom procedure_paths or integration settings rather than running destructive reset."
+                    }
+                };
+                Presentation {
+                    message_suffix: None,
+                    code: "WORKSPACE_CONFIG_INVALID",
+                    details: json!({"guidance": guidance}),
+                }
+                .with_message_suffix(guidance)
+            }
+        }
+        E::DirectoryConfigMissingOnInit => {
+            let guidance = "Standalone directory workspace is missing .podway/config.yaml. Run podway init --workspace-kind directory --workspace <PATH> --repair to reconstruct the default podway.workspace/v4 config without discarding runtime state.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_INIT_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        E::AncestorGitDirectoryConflict => {
+            let guidance = "A standalone directory workspace conflicts with an enclosing ancestor Git repository. Podway refuses to redirect commands or run reset/remove onto the ancestor repository; remove the unintended ancestor .git metadata so the standalone directory workspace is outside Git.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_ID_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        E::SameRootGitDirectoryConflict => {
+            let guidance = "This root contains both .git metadata and a standalone directory workspace. Do not run reset --all; remove the unintended .git entry to restore standalone directory workspace access. If a Git worktree was intended instead, keep .git and update .podway/config.yaml or remove the misplaced .podway/ directory.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_ID_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
+        E::IntermediatePodwayUnreadable => {
+            let guidance = "An intermediate subdirectory .podway entry could not be inspected to rule out a standalone directory workspace conflict. Inspect and fix permissions or remove the unreadable intermediate .podway entry instead of resetting the ancestor Git repository.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_STATE_UNREADABLE",
+                details: json!({
+                    "schema": "podway.workspace-recovery-details/v2",
+                    "recovery": diagnose_writer(guidance),
+                }),
+            }
+            .with_message_suffix(guidance)
+        }
+        E::DirectoryStoreIdentityMismatch => {
+            let guidance = "Standalone directory workspace identity conflicts with the stored root. Move-rebind is not supported for directory workspaces; move the directory back to its original path, or retire other writers and explicitly confirm an unfenced reset --all with a new idempotency key (or interactive workspace remove in a human terminal typing the exact canonical directory path).";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_ID_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
         E::GitStoreFingerprintMismatch { .. }
         | E::PreliminaryIdentityWasNotCandidate { .. }
         | E::RevalidatedIdentityStateMismatch { .. }

@@ -179,64 +179,154 @@ pub fn inspect_direct_store_workspace_kind_v1(
         return Ok(DirectStoreKindInspectionV1::Maintenance);
     }
 
-    let shared_lease = if super::classification::path_exists(&layout.maintenance_lock())?
-        && super::classification::path_exists(&layout.intent_lock())?
-    {
-        match super::maintenance::SharedMaintenanceLeaseV1::acquire(layout, deadline) {
-            Ok(lease) => Some(lease),
-            Err(DirectStoreErrorV1::Legacy { generation, marker }) => {
-                directories.revalidate(layout)?;
-                return Ok(DirectStoreKindInspectionV1::Legacy { generation, marker });
-            }
-            Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) => {
-                directories.revalidate(layout)?;
-                return Ok(DirectStoreKindInspectionV1::Newer { generation });
-            }
-            Err(DirectStoreErrorV1::Unreadable) => {
-                directories.revalidate(layout)?;
-                return Ok(DirectStoreKindInspectionV1::Unrecognized);
-            }
-            Err(DirectStoreErrorV1::Maintenance) => {
-                directories.revalidate(layout)?;
-                return Ok(DirectStoreKindInspectionV1::Maintenance);
-            }
-            Err(DirectStoreErrorV1::NotInitialized) => None,
-            Err(error) => return Err(error),
-        }
-    } else {
-        None
-    };
-    let _gate = connection_gate(deadline)?;
-    let database = match super::classification::open_read_nofollow(&layout.database()) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            directories.revalidate(layout)?;
-            return Ok(if marked {
-                DirectStoreKindInspectionV1::Maintenance
-            } else {
-                DirectStoreKindInspectionV1::Absent
-            });
-        }
-        Err(error) => return Err(error.into()),
-    };
-    if database.metadata()?.len() < 100 {
-        return Err(DirectStoreErrorV1::SchemaMismatch);
+    enum KindInspectLease {
+        Shared(super::maintenance::SharedMaintenanceLeaseV1),
+        Exclusive(super::maintenance::ExclusiveMaintenanceLeaseV1),
+        DirectoryExclusive(super::maintenance::RuntimeDirectoryExclusiveGuardV1),
     }
 
-    let wal_exists = super::classification::path_exists(&layout.wal())?;
-    let shm_exists = super::classification::path_exists(&layout.shm())?;
-    let mut use_heap_snapshot = !wal_exists || !shm_exists;
+    impl KindInspectLease {
+        fn is_exclusive(&self) -> bool {
+            matches!(self, Self::Exclusive(_) | Self::DirectoryExclusive(_))
+        }
 
-    let kind = loop {
+        fn revalidate(&self, layout: &DirectWorkspaceLayoutV1) -> DirectStoreResultV1<()> {
+            match self {
+                Self::Shared(lease) => lease.revalidate(layout),
+                Self::Exclusive(lease) => {
+                    if super::classification::maintenance_marked(layout)? {
+                        return Err(DirectStoreErrorV1::Maintenance);
+                    }
+                    lease.revalidate(layout)
+                }
+                Self::DirectoryExclusive(guard) => {
+                    if super::classification::maintenance_marked(layout)? {
+                        return Err(DirectStoreErrorV1::Maintenance);
+                    }
+                    guard.revalidate(layout)
+                }
+            }
+        }
+    }
+
+    let mut require_exclusive = false;
+    loop {
+        let locks_present = super::classification::path_exists(&layout.maintenance_lock())?
+            && super::classification::path_exists(&layout.intent_lock())?;
+        let wal_exists = super::classification::path_exists(&layout.wal())?;
+        let shm_exists = super::classification::path_exists(&layout.shm())?;
+        let need_cold = require_exclusive || !wal_exists || !shm_exists;
+
+        // Always acquire the native lease before `connection_gate` (canonical lock order).
+        // Cold snapshots (`heap_snapshot = true`) only run under an exclusive lease or
+        // non-creating exclusive runtime-directory guard — never under a shared lease.
+        let lease = if locks_present && !need_cold {
+            match super::maintenance::SharedMaintenanceLeaseV1::acquire(layout, deadline) {
+                Ok(lease) => KindInspectLease::Shared(lease),
+                Err(DirectStoreErrorV1::Legacy { generation, marker }) => {
+                    directories.revalidate(layout)?;
+                    return Ok(DirectStoreKindInspectionV1::Legacy { generation, marker });
+                }
+                Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) => {
+                    directories.revalidate(layout)?;
+                    return Ok(DirectStoreKindInspectionV1::Newer { generation });
+                }
+                Err(DirectStoreErrorV1::Unreadable) => {
+                    directories.revalidate(layout)?;
+                    return Ok(DirectStoreKindInspectionV1::Unrecognized);
+                }
+                Err(DirectStoreErrorV1::Maintenance) => {
+                    if super::classification::maintenance_marked(layout)? {
+                        directories.revalidate(layout)?;
+                        return Ok(DirectStoreKindInspectionV1::Maintenance);
+                    }
+                    return Err(DirectStoreErrorV1::Maintenance);
+                }
+                Err(DirectStoreErrorV1::NotInitialized) => {
+                    // Lockfiles vanished concurrently; fall through to re-evaluate.
+                    require_exclusive = true;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        } else if locks_present {
+            match super::maintenance::ExclusiveMaintenanceLeaseV1::acquire(layout, deadline, false)
+            {
+                Ok(lease) => {
+                    if super::classification::maintenance_marked(layout)? {
+                        return Ok(DirectStoreKindInspectionV1::Maintenance);
+                    }
+                    KindInspectLease::Exclusive(lease)
+                }
+                Err(DirectStoreErrorV1::NotInitialized) => {
+                    // Lockfiles vanished concurrently; re-evaluate on next iteration.
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            match super::maintenance::RuntimeDirectoryExclusiveGuardV1::acquire(layout, deadline) {
+                Ok(super::maintenance::RuntimeDirectoryGuardOutcomeV1::Acquired(guard)) => {
+                    if super::classification::maintenance_marked(layout)? {
+                        return Ok(DirectStoreKindInspectionV1::Maintenance);
+                    }
+                    KindInspectLease::DirectoryExclusive(guard)
+                }
+                Ok(super::maintenance::RuntimeDirectoryGuardOutcomeV1::LocksPresent) => {
+                    // Lockfiles appeared while waiting; restart to take the full lease.
+                    continue;
+                }
+                Err(DirectStoreErrorV1::NotInitialized) => {
+                    directories.revalidate(layout)?;
+                    return Ok(DirectStoreKindInspectionV1::Absent);
+                }
+                Err(error) => return Err(error),
+            }
+        };
+
+        let use_heap_snapshot = lease.is_exclusive();
+        // If we took a shared lease but WAL or SHM vanished before opening, upgrade cleanly
+        // by dropping the shared lease first (never holding `connection_gate` across lease change).
+        if !use_heap_snapshot
+            && (!super::classification::path_exists(&layout.wal())?
+                || !super::classification::path_exists(&layout.shm())?)
+        {
+            drop(lease);
+            require_exclusive = true;
+            continue;
+        }
+
+        let _gate = connection_gate(deadline)?;
+        let database = match super::classification::open_read_nofollow(&layout.database()) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                directories.revalidate(layout)?;
+                return Ok(if super::classification::maintenance_marked(layout)? {
+                    DirectStoreKindInspectionV1::Maintenance
+                } else {
+                    DirectStoreKindInspectionV1::Absent
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if database.metadata()?.len() < 100 {
+            return Err(DirectStoreErrorV1::SchemaMismatch);
+        }
+
         let open_result = open_readonly_connection_for_layout(layout, deadline, use_heap_snapshot)
             .map_err(invalid_admission_error);
         let (mut connection, immutable) = match open_result {
             Ok(pair) => pair,
             Err(error) if readonly_recovery(&error) && !use_heap_snapshot => {
-                use_heap_snapshot = true;
+                drop(_gate);
+                drop(lease);
+                require_exclusive = true;
+                recovery_wait(deadline)?;
                 continue;
             }
             Err(error) if readonly_recovery(&error) => {
+                drop(_gate);
+                drop(lease);
                 recovery_wait(deadline)?;
                 continue;
             }
@@ -268,34 +358,173 @@ pub fn inspect_direct_store_workspace_kind_v1(
             read_workspace_kind(&transaction)
         })()
         .map_err(invalid_admission_error);
-        match inspect {
-            Ok(kind) => break kind,
+        let kind = match inspect {
+            Ok(kind) => kind,
             Err(error) if readonly_recovery(&error) && !use_heap_snapshot => {
                 drop(transaction);
                 drop(connection);
-                use_heap_snapshot = true;
+                drop(_gate);
+                drop(lease);
+                require_exclusive = true;
+                recovery_wait(deadline)?;
+                continue;
             }
             Err(error) if readonly_recovery(&error) => {
                 drop(transaction);
                 drop(connection);
+                drop(_gate);
+                drop(lease);
                 recovery_wait(deadline)?;
+                continue;
             }
             Err(error) => return Err(read_admission_error(error)),
-        }
-    };
+        };
 
-    if let Some(lease) = &shared_lease {
         lease.revalidate(layout)?;
-    } else {
-        directories.revalidate(layout)?;
-        if super::classification::maintenance_marked(layout)? {
+        if !super::maintenance::same_file(&database, &layout.database())? {
+            return Err(DirectStoreErrorV1::Maintenance);
+        }
+        return Ok(DirectStoreKindInspectionV1::Kind(kind));
+    }
+}
+
+/// Non-creating read-only Store `workspace_kind` inspection under an already-held
+/// `ExclusiveMaintenanceLeaseV1`. Uses `heap_snapshot = true` so it never creates
+/// WAL or SHM sidecars, and runs before writer-digest, binding, or marker writes.
+pub fn inspect_direct_store_workspace_kind_under_exclusive_lease_v1(
+    lease: &super::maintenance::ExclusiveMaintenanceLeaseV1,
+    layout: &DirectWorkspaceLayoutV1,
+    deadline: Instant,
+) -> DirectStoreResultV1<DirectStoreKindInspectionV1> {
+    use super::classification::DirectStoreClassificationV1;
+    lease.revalidate(layout)?;
+    let marked = super::classification::maintenance_marked(layout)?;
+    match super::classification::classify_direct_store_v1(layout)? {
+        DirectStoreClassificationV1::Missing => {
+            return Ok(if marked {
+                DirectStoreKindInspectionV1::Maintenance
+            } else {
+                DirectStoreKindInspectionV1::Absent
+            });
+        }
+        DirectStoreClassificationV1::Legacy { generation, marker } => {
+            return Ok(DirectStoreKindInspectionV1::Legacy { generation, marker });
+        }
+        DirectStoreClassificationV1::Newer { generation } => {
+            return Ok(DirectStoreKindInspectionV1::Newer { generation });
+        }
+        DirectStoreClassificationV1::Unrecognized => {
+            return Ok(if marked {
+                DirectStoreKindInspectionV1::Maintenance
+            } else {
+                DirectStoreKindInspectionV1::Unrecognized
+            });
+        }
+        DirectStoreClassificationV1::Maintenance => {
             return Ok(DirectStoreKindInspectionV1::Maintenance);
         }
+        DirectStoreClassificationV1::Current => {}
     }
+    if marked {
+        return Ok(DirectStoreKindInspectionV1::Maintenance);
+    }
+    let _gate = connection_gate(deadline)?;
+    let database = match super::classification::open_read_nofollow(&layout.database()) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DirectStoreKindInspectionV1::Absent);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if database.metadata()?.len() < 100 {
+        return Err(DirectStoreErrorV1::SchemaMismatch);
+    }
+    let (mut connection, immutable) = open_readonly_connection_for_layout(layout, deadline, true)
+        .map_err(invalid_admission_error)
+        .map_err(read_admission_error)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(DirectStoreErrorV1::from)
+        .map_err(read_admission_error)?;
+    let kind = (|| -> DirectStoreResultV1<WorkspaceKindV1> {
+        let generation: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if generation != layout.schema.generation {
+            return Err(if generation > layout.schema.generation {
+                DirectStoreErrorV1::UnsupportedGeneration { generation }
+            } else {
+                DirectStoreErrorV1::Legacy {
+                    generation: Some(generation),
+                    marker: None,
+                }
+            });
+        }
+        let mode: String = transaction.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        if mode != if immutable { "delete" } else { "wal" } {
+            return Err(DirectStoreErrorV1::SchemaMismatch);
+        }
+        verify_schema(&transaction, layout.schema)?;
+        read_workspace_kind(&transaction)
+    })()
+    .map_err(invalid_admission_error)
+    .map_err(read_admission_error)?;
+    lease.revalidate(layout)?;
     if !super::maintenance::same_file(&database, &layout.database())? {
         return Err(DirectStoreErrorV1::Maintenance);
     }
     Ok(DirectStoreKindInspectionV1::Kind(kind))
+}
+
+/// Non-creating read-only check for an active (`Prepared` or `Running`) current session
+/// under an already-held `ExclusiveMaintenanceLeaseV1`, used by unfenced removal when
+/// removing a `git_worktree`-kind `.podway/` at a non-Git root (ADR-0047 D-01).
+pub fn inspect_direct_store_has_active_session_under_exclusive_lease_v1(
+    lease: &super::maintenance::ExclusiveMaintenanceLeaseV1,
+    layout: &DirectWorkspaceLayoutV1,
+    deadline: Instant,
+) -> DirectStoreResultV1<bool> {
+    lease.revalidate(layout)?;
+    let _gate = connection_gate(deadline)?;
+    let database = match super::classification::open_read_nofollow(&layout.database()) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if database.metadata()?.len() < 100 {
+        return Err(DirectStoreErrorV1::SchemaMismatch);
+    }
+    let (mut connection, immutable) = open_readonly_connection_for_layout(layout, deadline, true)
+        .map_err(invalid_admission_error)
+        .map_err(read_admission_error)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .map_err(DirectStoreErrorV1::from)
+        .map_err(read_admission_error)?;
+    let active = (|| -> DirectStoreResultV1<bool> {
+        let generation: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if generation != layout.schema.generation {
+            return Err(if generation > layout.schema.generation {
+                DirectStoreErrorV1::UnsupportedGeneration { generation }
+            } else {
+                DirectStoreErrorV1::Legacy {
+                    generation: Some(generation),
+                    marker: None,
+                }
+            });
+        }
+        let mode: String = transaction.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        if mode != if immutable { "delete" } else { "wal" } {
+            return Err(DirectStoreErrorV1::SchemaMismatch);
+        }
+        verify_schema(&transaction, layout.schema)?;
+        crate::successor_store::current_session_is_active(&transaction)
+    })()
+    .map_err(invalid_admission_error)
+    .map_err(read_admission_error)?;
+    lease.revalidate(layout)?;
+    if !super::maintenance::same_file(&database, &layout.database())? {
+        return Err(DirectStoreErrorV1::Maintenance);
+    }
+    Ok(active)
 }
 
 /// The production direct Store has no queue, worker, runtime mode or IPC dependency.
@@ -1648,7 +1877,7 @@ fn open_sqlite_connection_for_layout(
     Ok(connection)
 }
 
-fn read_workspace_kind(connection: &Connection) -> DirectStoreResultV1<WorkspaceKindV1> {
+pub(super) fn read_workspace_kind(connection: &Connection) -> DirectStoreResultV1<WorkspaceKindV1> {
     let kind: String = crate::query_accounting::accounted_query_row(
         connection,
         "SELECT workspace_kind FROM workspace_state WHERE singleton = 1",

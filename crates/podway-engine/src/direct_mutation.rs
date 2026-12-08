@@ -225,13 +225,8 @@ pub(crate) fn graph_success_with_observation<Clock: FnOnce() -> podway_core::Uni
         generated_at,
         workspace: Some(
             WorkspaceOutputV1::new(
-                transaction.binding().identity().workspace_uuid().clone(),
-                resolved
-                    .worktree()
-                    .roots()
-                    .worktree_root()
-                    .display()
-                    .as_str(),
+                transaction.binding().workspace_uuid().clone(),
+                resolved.root_display(),
                 workspace_sequence,
             )
             .map_err(|_| DirectStoreErrorV1::BindingMismatch)?,
@@ -600,7 +595,10 @@ mod tests {
      {
         let fixture = FaultFixture::new();
         match fixture.execute(
-            DirectCommandV1::WorkspaceInit { repair: false },
+            DirectCommandV1::WorkspaceInit {
+                repair: false,
+                workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+            },
             Some("init-1"),
             false,
         ) {

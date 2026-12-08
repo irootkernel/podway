@@ -121,7 +121,7 @@ pub(crate) fn execute_cursor_with_context_v1<R: GitResolverContractV1>(
     let command = request.command.slice_command();
     let digest = canonical_direct_slice_mutation_digest_with_observation_v1(
         &command,
-        resolved.store_identity().workspace_uuid(),
+        resolved.workspace_uuid(),
         return_observation,
     )
     .map_err(|_| DirectStoreErrorV1::InvalidInput {
@@ -315,7 +315,7 @@ pub(crate) fn begin_session_with_context_v1<R: GitResolverContractV1>(
     )?;
     let digest = canonical_procedure_v2_command_digest_with_observation_v1(
         &ProcedureV2MutationCommandV1::SessionBegin(request.input.clone()),
-        resolved.store_identity().workspace_uuid(),
+        resolved.workspace_uuid(),
         return_observation,
     )
     .map_err(|_| DirectStoreErrorV1::InvalidInput {
@@ -633,7 +633,7 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
             if token_read && let Some(expected) = &request.expected_workspace_id {
                 crate::workspace::check_workspace_uuid_v1(
                     expected,
-                    snapshot.binding().identity().workspace_uuid(),
+                    snapshot.binding().workspace_uuid(),
                 )?;
             }
             if let Some(expected) = request.expected_session_id
@@ -751,13 +751,8 @@ pub fn execute_read_v1<R: GitResolverContractV1>(
                 command: CommandNameV1::new(request.command.command_name())?,
                 generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
                 workspace: Some(WorkspaceOutputV1::new(
-                    snapshot.binding().identity().workspace_uuid().clone(),
-                    resolved
-                        .worktree()
-                        .roots()
-                        .worktree_root()
-                        .display()
-                        .as_str(),
+                    snapshot.binding().workspace_uuid().clone(),
+                    resolved.root_display(),
                     view.sequence(),
                 )?),
                 session: None,
@@ -994,14 +989,8 @@ pub(crate) fn preflight_facts_with_view_v1<R: GitResolverContractV1>(
                 GraphStatusTierV2::Standard,
                 None,
             )?;
-            let workspace_uuid = snapshot.binding().identity().workspace_uuid().clone();
-            let root = resolved
-                .worktree()
-                .roots()
-                .worktree_root()
-                .display()
-                .as_str()
-                .to_owned();
+            let workspace_uuid = snapshot.binding().workspace_uuid().clone();
+            let root = resolved.root_display().to_owned();
             let workspace_sequence = view.sequence();
             let result = serde_json::Value::Object(result);
             stage5_status_equivalent_checks_v1(
@@ -1132,8 +1121,8 @@ pub fn lookup_outcome_v1<R: GitResolverContractV1>(
                 request_id: request.request_id, command: CommandNameV1::new("outcome.lookup")?,
                 generated_at: Rfc3339MillisV1::from_unix_millis(clock.now().get())?,
                 workspace: Some(WorkspaceOutputV1::new(
-                    snapshot.binding().identity().workspace_uuid().clone(),
-                    resolved.worktree().roots().worktree_root().display().as_str(),
+                    snapshot.binding().workspace_uuid().clone(),
+                    resolved.root_display(),
                     snapshot.committed_sequence()?,
                 )?), session: None, result, warnings: Vec::new(),
             })?)

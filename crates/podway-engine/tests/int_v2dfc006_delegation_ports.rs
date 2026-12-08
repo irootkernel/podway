@@ -179,7 +179,7 @@ fn input(engine: &Engine, package: &Value, key: &str, disposition: &str, rounds:
     let graph = engine.graph();
     let digest = |letter: char| format!("sha256:{}", letter.to_string().repeat(64));
     json!({"schema":"podway.delegation-accept-input/v1",
-        "workspace_uuid":engine.store.read(deadline(),|snapshot|Ok(snapshot.binding().identity().workspace_uuid().clone())).unwrap(),
+        "workspace_uuid":engine.store.read(deadline(),|snapshot|Ok(snapshot.binding().workspace_uuid().clone())).unwrap(),
         "session_id":graph.trace().session_id(),"session_revision":graph.trace().revision(),
         "attempt_id":graph.trace().active_attempt().unwrap().attempt_id(),"idempotency_key":key,
         "package_digest":package["package_digest"],"execution":{"binding_ref":"local-specialist",

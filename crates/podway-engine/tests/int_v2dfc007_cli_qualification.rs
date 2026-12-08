@@ -103,7 +103,7 @@ fn qualified_reader_and_output_validator() {
             store
                 .read::<()>(deadline, |snapshot| {
                     resolver.revalidate(&resolved, snapshot.binding()).unwrap();
-                    assert_eq!(snapshot.binding().identity().workspace_uuid(), &expected);
+                    assert_eq!(snapshot.binding().workspace_uuid(), &expected);
                     let sequence = snapshot.committed_sequence()?;
                     let pending = ready.with_extension("pending");
                     owned_path(&evidence_root, &pending);

@@ -3,7 +3,7 @@
 use sha2::{Digest as _, Sha256};
 use std::{cell::Cell, sync::Arc, time::Instant};
 
-use podway_core::{ContextRefListV1, SessionId, WorkspaceId};
+use podway_core::{ContextRefListV1, SessionId, WorkspaceId, WorkspaceKindV1};
 use podway_git::GitResolverContractV1;
 pub use podway_git::{
     DiagnosticPathDisplayV1, LosslessPathV1, NativeGitResolverV1, WORKTREE_SELECTOR_VERSION_V1,
@@ -37,7 +37,7 @@ use crate::{
     direct_start::{DirectStartCommandV1, DirectStartRequestV1, start_session_with_context_v1},
     direct_workspace::{
         DirectWorkspaceMutationRequestV1, DirectWorkspaceReadRequestV1, doctor_workspace_v1,
-        initialize_workspace_v1, repair_workspace_v1, show_workspace_v1,
+        initialize_workspace_for_kind_v1, repair_workspace_v1, show_workspace_v1,
     },
     execution::ExecutionClockV1,
     workspace::DirectWorkspaceResolverV1,
@@ -63,6 +63,7 @@ pub enum DirectCommandV1 {
     Session(DirectSessionCommandV1),
     WorkspaceInit {
         repair: bool,
+        workspace_kind: WorkspaceKindV1,
     },
     WorkspaceShow,
     /// Explicit native Git/config-only Dolgorae permission query; no Store identity.
@@ -82,6 +83,7 @@ pub enum DirectCommandV1 {
     WorkspaceRemove {
         confirmed: bool,
         force: bool,
+        explicit_target: bool,
     },
 }
 
@@ -211,7 +213,7 @@ pub fn execute_direct_v1<R: GitResolverContractV1>(
     clock: &impl ExecutionClockV1,
     ids: &impl DirectIdSourceV1,
 ) -> Result<DirectResponseV1, ProtocolError> {
-    execute_direct_inner_v1(resolver, request, clock, ids, None, None, None)
+    execute_direct_inner_v1(resolver, request, clock, ids, None, None, None, None)
 }
 
 /// Observe original typed failures and any failed recovery observation without changing dispatch.
@@ -223,7 +225,16 @@ pub fn execute_direct_with_error_observer_v1<R: GitResolverContractV1>(
     ids: &impl DirectIdSourceV1,
     observer: impl Fn(&DirectExecutionErrorV1),
 ) -> Result<DirectResponseV1, ProtocolError> {
-    execute_direct_inner_v1(resolver, request, clock, ids, Some(&observer), None, None)
+    execute_direct_inner_v1(
+        resolver,
+        request,
+        clock,
+        ids,
+        Some(&observer),
+        None,
+        None,
+        None,
+    )
 }
 
 type MaintenanceObserver =
@@ -282,6 +293,18 @@ pub fn execute_direct_with_context_v1<R: GitResolverContractV1>(
     context: &mut DirectInvocationContextV1,
 ) -> Result<DirectResponseV1, ProtocolError> {
     execute_direct_in_context_v1(resolver, request, clock, ids, context, None)
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn execute_direct_with_home_v1<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: DirectRequestV1,
+    clock: &impl ExecutionClockV1,
+    ids: &impl DirectIdSourceV1,
+    home: Option<std::ffi::OsString>,
+) -> Result<DirectResponseV1, ProtocolError> {
+    execute_direct_inner_v1(resolver, request, clock, ids, None, None, None, Some(home))
 }
 
 #[cfg(debug_assertions)]
@@ -344,6 +367,7 @@ fn execute_direct_in_context_v1<R: GitResolverContractV1>(
         Some(&observer),
         maintenance_observer,
         Some(context),
+        None,
     );
     context.removal_force_required = force_required.get();
     if consumes {
@@ -352,6 +376,7 @@ fn execute_direct_in_context_v1<R: GitResolverContractV1>(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_direct_inner_v1<R: GitResolverContractV1>(
     resolver: &DirectWorkspaceResolverV1<R>,
     request: DirectRequestV1,
@@ -360,6 +385,7 @@ fn execute_direct_inner_v1<R: GitResolverContractV1>(
     observer: Option<&dyn Fn(&DirectExecutionErrorV1)>,
     maintenance_observer: Option<MaintenanceObserver>,
     invocation: Option<&mut DirectInvocationContextV1>,
+    home_override: Option<Option<std::ffi::OsString>>,
 ) -> Result<DirectResponseV1, ProtocolError> {
     let mut context = DirectErrorContextV1 {
         request_id: request.request_id.clone(),
@@ -369,6 +395,7 @@ fn execute_direct_inner_v1<R: GitResolverContractV1>(
         timeout_ms: request.timeout_ms,
         generation: request.generation,
         successor_store: resolver.uses_execution_groups(),
+        directory_target: false,
         maintenance: None,
     };
     let selector = request.selector.clone();
@@ -379,6 +406,7 @@ fn execute_direct_inner_v1<R: GitResolverContractV1>(
         ids,
         maintenance_observer,
         invocation,
+        home_override,
     );
     match result {
         Ok(output) => Ok(DirectResponseV1::Success(output)),
@@ -416,6 +444,9 @@ fn finish_direct_error_v1<R: GitResolverContractV1>(
             }
         }
     }
+    if needs_directory_target_hint(&error) && resolver.selector_is_non_git_directory(selector) {
+        context.directory_target = true;
+    }
     render_direct_error_v1(&error, context)
 }
 
@@ -426,6 +457,7 @@ fn finish_direct_error_v1<R: GitResolverContractV1>(
 pub struct DirectRemovalPrecheckRequestV1 {
     pub request_id: RequestIdV1,
     pub selector: WorktreeSelectorV1,
+    pub explicit_target: bool,
     pub observed_at: Rfc3339MillisV1,
     pub timeout_ms: u64,
     pub generation: ContractGenerationV1,
@@ -443,10 +475,16 @@ pub fn precheck_direct_removal_v1<R: GitResolverContractV1>(
         timeout_ms: request.timeout_ms,
         generation: request.generation,
         successor_store: resolver.uses_execution_groups(),
+        directory_target: false,
         maintenance: None,
     };
     let result = resolver
-        .resolve_candidate(request.selector.clone())
+        .resolve_workspace_candidate_existing(
+            request.selector.clone(),
+            request.explicit_target,
+            Instant::now() + std::time::Duration::from_millis(request.timeout_ms.max(1)),
+            crate::workspace::GitConflictStoreInspectionV1::None,
+        )
         .map_err(DirectExecutionErrorV1::from)
         .and_then(|(_, store)| {
             podway_store::direct_store::require_destructive_generation_v1(store.layout())
@@ -509,6 +547,7 @@ fn execute_direct_preflight_facts_inner_v1<R: GitResolverContractV1>(
         timeout_ms: request.timeout_ms,
         generation: request.generation,
         successor_store: resolver.uses_execution_groups(),
+        directory_target: false,
         maintenance: None,
     };
     let selector = request.selector.clone();
@@ -541,16 +580,44 @@ fn is_maintenance(error: &DirectExecutionErrorV1) -> bool {
     use crate::{
         direct_maintenance::DirectMaintenanceErrorV1 as M,
         direct_workspace::DirectWorkspaceErrorV1 as W,
-        workspace::DirectWorkspaceResolutionErrorV1 as R,
+        workspace::{
+            DirectWorkspaceResolutionErrorV1 as R, WorkspaceRemovalFilesystemErrorV1 as F,
+        },
     };
     matches!(
         error,
         DirectExecutionErrorV1::Store(DirectStoreErrorV1::Maintenance)
             | DirectExecutionErrorV1::Workspace(R::Store(DirectStoreErrorV1::Maintenance))
-            | DirectExecutionErrorV1::Maintenance(M::Workspace(
-                W::Store(DirectStoreErrorV1::Maintenance)
-                    | W::Resolution(R::Store(DirectStoreErrorV1::Maintenance))
-            ))
+            | DirectExecutionErrorV1::Maintenance(
+                M::Workspace(
+                    W::Store(DirectStoreErrorV1::Maintenance)
+                        | W::Resolution(R::Store(DirectStoreErrorV1::Maintenance))
+                ) | M::Filesystem(F::MarkerChanged | F::MarkerMissing)
+            )
+    )
+}
+
+fn needs_directory_target_hint(error: &DirectExecutionErrorV1) -> bool {
+    use crate::{
+        direct_maintenance::DirectMaintenanceErrorV1 as M,
+        direct_workspace::DirectWorkspaceErrorV1 as W,
+        workspace::{
+            DirectWorkspaceResolutionErrorV1 as R, WorkspaceRemovalFilesystemErrorV1 as F,
+        },
+    };
+    matches!(
+        error,
+        DirectExecutionErrorV1::Store(_)
+            | DirectExecutionErrorV1::Workspace(R::Store(_))
+            | DirectExecutionErrorV1::Maintenance(
+                M::Workspace(W::Store(_) | W::Resolution(R::Store(_)))
+                    | M::Filesystem(
+                        F::MaintenanceBusy
+                            | F::NotEmptyResidual
+                            | F::MarkerChanged
+                            | F::MarkerMissing
+                    )
+            )
     )
 }
 
@@ -562,7 +629,7 @@ fn observe_maintenance<R: GitResolverContractV1>(
     use podway_git::{GitInvariantViolationV1, GitResolverErrorV1};
 
     let mut observed_boundary = "maintenance_lock";
-    match observe_maintenance_snapshot(resolver, selector, &mut observed_boundary) {
+    match observe_maintenance_snapshot(resolver, selector.clone(), &mut observed_boundary) {
         Err(DirectExecutionErrorV1::Workspace(DirectWorkspaceResolutionErrorV1::Resolution(
             WorkspaceResolutionErrorV1::Git {
                 source:
@@ -571,9 +638,31 @@ fn observe_maintenance<R: GitResolverContractV1>(
                     },
                 ..
             },
+        ))) => {
+            let directory_hint = resolver.selector_is_non_git_directory(&selector);
+            Ok(Some(DirectMaintenanceRecoveryV1::WriterIdentity {
+                boundary: observed_boundary,
+                reason: if directory_hint {
+                    "Maintenance changed while inspecting recovery. Inspect writer identity, wait for the maintenance owner to finish, then retry with the original key, fences, and --workspace <PATH>."
+                } else {
+                    "Maintenance changed while inspecting recovery. Inspect writer identity, wait for the maintenance owner to finish, then retry the original request with its key and fences."
+                },
+                workspace_kind: if directory_hint {
+                    WorkspaceKindV1::Directory
+                } else {
+                    WorkspaceKindV1::GitWorktree
+                },
+            }))
+        }
+        Err(DirectExecutionErrorV1::Workspace(DirectWorkspaceResolutionErrorV1::Resolution(
+            WorkspaceResolutionErrorV1::Git {
+                source: GitResolverErrorV1::NonGitRepository,
+                ..
+            },
         ))) => Ok(Some(DirectMaintenanceRecoveryV1::WriterIdentity {
             boundary: observed_boundary,
-            reason: "Maintenance changed while inspecting recovery. Inspect writer identity, wait for the maintenance owner to finish, then retry the original request with its key and fences.",
+            reason: "Inspect writer identity without opening a Store. Maintenance finished or removed .podway/ while inspecting recovery; check workspace state before retrying with --workspace <PATH>.",
+            workspace_kind: WorkspaceKindV1::Directory,
         })),
         observed => observed,
     }
@@ -584,7 +673,14 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
     selector: WorktreeSelectorV1,
     observed_boundary: &mut &'static str,
 ) -> Result<Option<DirectMaintenanceRecoveryV1>, DirectExecutionErrorV1> {
-    let (worktree, store) = resolver.resolve_candidate(selector)?;
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (candidate, store) = resolver.resolve_workspace_candidate_existing(
+        selector,
+        true,
+        deadline,
+        crate::workspace::GitConflictStoreInspectionV1::None,
+    )?;
+    let workspace_kind = candidate.workspace_kind();
     let marker = match podway_store::direct_store::observe_direct_maintenance_marker_state_v1(
         store.layout(),
     )? {
@@ -605,7 +701,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
                 }
             };
             *observed_boundary = boundary;
-            resolver.revalidate_candidate(&worktree)?;
+            resolver.revalidate_workspace_candidate(&candidate)?;
             return Ok(Some(
                 DirectMaintenanceRecoveryV1::PriorSchemaWriterIdentity {
                     boundary,
@@ -617,10 +713,11 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
             if podway_store::direct_store::classify_direct_store_v1(store.layout())?
                 == podway_store::direct_store::DirectStoreClassificationV1::Missing
             {
-                resolver.revalidate_candidate(&worktree)?;
+                resolver.revalidate_workspace_candidate(&candidate)?;
                 return Ok(Some(DirectMaintenanceRecoveryV1::WriterIdentity {
                     boundary: "maintenance_lock",
                     reason: "Inspect writer identity without opening a Store. Wait for the maintenance owner to finish, then retry the original request with its key and fences.",
+                    workspace_kind,
                 }));
             }
             return Ok(None);
@@ -640,18 +737,14 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
     if !podway_protocol::validate_daemon_free_document_v1(schema, &value) {
         return Err(DirectStoreErrorV1::Unreadable.into());
     }
-    resolver.revalidate_candidate(&worktree)?;
+    resolver.revalidate_workspace_candidate(&candidate)?;
     if value["contract_manifest_digest"] != resolver.manifest().as_str()
-        || value["root_identity"]
-            != serde_json::json!({
-            "workspace_kind":"git_worktree",
-            "root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
-            "common_dir_identity":worktree.identity().common_directory_fingerprint(),
-            "worktree_admin_identity":worktree.identity().worktree_administration_fingerprint()})
+        || value["root_identity"] != candidate.marker_root_identity()
     {
         return Ok(Some(DirectMaintenanceRecoveryV1::WriterIdentity {
             boundary,
-            reason: "Inspect the current writer identity; resume this marker with its original Podway writer and original worktree. The current writer cannot recover it.",
+            reason: "Inspect the current writer identity; resume this marker with its original Podway writer and original workspace. The current writer cannot recover it.",
+            workspace_kind,
         }));
     }
     let key = IdempotencyKeyV1::new(
@@ -660,7 +753,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
             .ok_or(DirectStoreErrorV1::Unreadable)?,
     )
     .map_err(|_| DirectStoreErrorV1::Unreadable)?;
-    resolver.revalidate_candidate(&worktree)?;
+    resolver.revalidate_workspace_candidate(&candidate)?;
     let parameters = || -> Result<_, DirectExecutionErrorV1> {
         if crate::direct_maintenance::marker_request_digest_v1(&value)?.as_str()
             != value["request_digest"]
@@ -686,6 +779,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
                 boundary,
                 key,
                 workspace,
+                workspace_kind,
             })
         }
         Some("workspace.remove") => {
@@ -695,6 +789,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
                 key,
                 workspace,
                 force,
+                workspace_kind,
             })
         }
         Some("workspace.init") => {
@@ -705,7 +800,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
             )
             .map_err(|_| DirectStoreErrorV1::Unreadable)?;
             let mut matched = None;
-            'search: for workspace_kind in [
+            'search: for init_kind in [
                 podway_core::WorkspaceKindV1::GitWorktree,
                 podway_core::WorkspaceKindV1::Directory,
             ] {
@@ -713,7 +808,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
                     let command = podway_protocol::SliceCommandV1::WorkspaceInit(
                         podway_protocol::WorkspaceInitV1 {
                             repair,
-                            workspace_kind,
+                            workspace_kind: init_kind,
                         },
                     );
                     let canonical = podway_protocol::canonical_direct_slice_mutation_identity_v1(
@@ -723,21 +818,22 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
                     if value["request_digest"]
                         == format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()))
                     {
-                        matched = Some((workspace_kind, repair));
+                        matched = Some((init_kind, repair));
                         break 'search;
                     }
                 }
             }
-            let (workspace_kind, repair) = matched.ok_or(DirectStoreErrorV1::Unreadable)?;
+            let (init_kind, repair) = matched.ok_or(DirectStoreErrorV1::Unreadable)?;
             Some(DirectMaintenanceRecoveryV1::Init {
                 key,
                 repair,
-                workspace_kind,
+                workspace_kind: init_kind,
             })
         }
         Some("workspace.migrate") => Some(DirectMaintenanceRecoveryV1::WriterIdentity {
             boundary,
             reason: "Inspect writer identity; this writer declares no predecessor. Resume the migration intent with its original Podway writer and original worktree.",
+            workspace_kind,
         }),
         _ => return Err(DirectStoreErrorV1::Unreadable.into()),
     })
@@ -750,6 +846,7 @@ fn dispatch<R: GitResolverContractV1>(
     ids: &impl DirectIdSourceV1,
     maintenance_observer: Option<MaintenanceObserver>,
     invocation: Option<&mut DirectInvocationContextV1>,
+    home_override: Option<Option<std::ffi::OsString>>,
 ) -> Result<OutputEnvelopeV4, DirectExecutionErrorV1> {
     if resolver.uses_execution_groups()
         && matches!(
@@ -963,16 +1060,19 @@ fn dispatch<R: GitResolverContractV1>(
             clock,
             invocation,
         ),
-        DirectCommandV1::WorkspaceInit { repair } => {
+        DirectCommandV1::WorkspaceInit {
+            repair,
+            workspace_kind,
+        } => {
             match maintenance_observer {
-                Some(observer) => crate::direct_workspace::initialize_workspace_with_boundary_observer_v1(
-                    resolver, mutation()?, repair, clock, ids,
+                Some(observer) => crate::direct_workspace::initialize_workspace_for_kind_with_boundary_observer_v1(
+                    resolver, mutation()?, repair, workspace_kind, clock, ids,
                     move |boundary| observer(match boundary {
                         podway_store::direct_store::DirectTransactionBoundaryV1::BeforeMaintenancePublication => crate::direct_maintenance::DirectMaintenanceBoundaryV1::BeforeStorePublication,
                         boundary => crate::direct_maintenance::DirectMaintenanceBoundaryV1::StoreBoundary(boundary),
                     }),
                 ).map_err(Into::into),
-                None => initialize_workspace_v1(resolver, mutation()?, repair, clock, ids).map_err(Into::into),
+                None => initialize_workspace_for_kind_v1(resolver, mutation()?, repair, workspace_kind, clock, ids).map_err(Into::into),
             }
         }
         DirectCommandV1::WorkspaceShow => {
@@ -1011,13 +1111,13 @@ fn dispatch<R: GitResolverContractV1>(
             {
                 return Err(DirectExecutionErrorV1::InvalidRequest);
             }
-            let worktree = NativeGitResolverV1::new().resolve_git_only(request.selector)
-                .map_err(|source| crate::workspace::WorkspaceResolutionErrorV1::Git {
-                    observation: crate::workspace::WorkspaceGitObservationV1::Preliminary,
-                    source,
-                })?;
-            let settings = crate::integration_settings::read_integration_settings_with_home_v1(
-                &worktree, || std::env::var_os("HOME"),
+            let candidate = resolver.resolve_for_integration_show(request.selector)?;
+            let settings = crate::integration_settings::read_candidate_integration_settings_with_home_v1(
+                &candidate,
+                || match home_override {
+                    Some(home) => home,
+                    None => std::env::var_os("HOME"),
+                },
             ).map_err(DirectExecutionErrorV1::IntegrationSettings)?;
             Ok(OutputEnvelopeV4::new(podway_protocol::OutputEnvelopeInputV4 {
                 request_id: request.request_id,
@@ -1051,6 +1151,7 @@ fn dispatch<R: GitResolverContractV1>(
                 expected_workspace_id: request.expected_workspace_id,
                 confirmed,
                 force: false,
+                explicit_target: false,
                 deadline: request.deadline,
             };
             match maintenance_observer {
@@ -1069,7 +1170,11 @@ fn dispatch<R: GitResolverContractV1>(
             }
             .map_err(DirectExecutionErrorV1::Maintenance)
         }
-        DirectCommandV1::WorkspaceRemove { confirmed, force } => {
+        DirectCommandV1::WorkspaceRemove {
+            confirmed,
+            force,
+            explicit_target,
+        } => {
             let input = DirectMaintenanceRequestV1 {
                 key: key()?,
                 request_id: request.request_id,
@@ -1077,6 +1182,7 @@ fn dispatch<R: GitResolverContractV1>(
                 expected_workspace_id: request.expected_workspace_id,
                 confirmed,
                 force,
+                explicit_target,
                 deadline: request.deadline,
             };
             match maintenance_observer {

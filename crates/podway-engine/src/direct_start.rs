@@ -141,13 +141,8 @@ pub(crate) fn start_session_with_context_v1<R: GitResolverContractV1>(
                     command: CommandNameV1::new(request.command.slice().command_name())?,
                     generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
                     workspace: Some(WorkspaceOutputV1::new(
-                        snapshot.binding().identity().workspace_uuid().clone(),
-                        resolved
-                            .worktree()
-                            .roots()
-                            .worktree_root()
-                            .display()
-                            .as_str(),
+                        snapshot.binding().workspace_uuid().clone(),
+                        resolved.root_display(),
                         view.sequence(),
                     )?),
                     session: None,
@@ -204,7 +199,7 @@ pub(crate) fn start_session_with_context_v1<R: GitResolverContractV1>(
             };
             let digest = canonical_direct_start_digest_with_observation_v1(
                 &command,
-                resolved.store_identity().workspace_uuid(),
+                resolved.workspace_uuid(),
                 &original_digest,
                 return_observation,
             )

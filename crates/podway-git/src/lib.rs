@@ -1260,6 +1260,8 @@ pub enum GitRepresentationProblemV1 {
     DirectoryInsideGitRepository,
     /// Standalone directory workspace target does not exist.
     DirectoryTargetNotFound,
+    /// Target workspace or worktree selector path exists but is not a directory.
+    TargetNotDirectory,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

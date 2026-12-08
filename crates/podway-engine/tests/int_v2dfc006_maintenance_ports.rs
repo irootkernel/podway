@@ -32,9 +32,7 @@ fn engine() -> Engine {
 fn uuid(engine: &Engine) -> WorkspaceId {
     engine
         .store
-        .read(deadline(), |s| {
-            Ok(s.binding().identity().workspace_uuid().clone())
-        })
+        .read(deadline(), |s| Ok(s.binding().workspace_uuid().clone()))
         .unwrap()
 }
 fn marked_uuid(engine: &Engine) -> WorkspaceId {
@@ -47,7 +45,7 @@ fn marked_uuid(engine: &Engine) -> WorkspaceId {
     engine
         .store
         .read_under_exclusive_lease(&lease, deadline(), |s| {
-            Ok(s.binding().identity().workspace_uuid().clone())
+            Ok(s.binding().workspace_uuid().clone())
         })
         .unwrap()
 }
@@ -125,6 +123,7 @@ fn maintenance(engine: &Engine, key: &str) -> DirectMaintenanceRequestV1 {
         key: IdempotencyKeyV1::new(key).unwrap(),
         confirmed: true,
         force: false,
+        explicit_target: false,
         deadline: deadline(),
     }
 }
@@ -212,6 +211,7 @@ fn every_removal_crash_boundary_converges_on_cold_replay() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
             "remove",
         );
@@ -391,6 +391,7 @@ fn confirmed_unfenced_removal_reports_a_present_invalid_store_without_adopting_i
         D::WorkspaceRemove {
             confirmed: true,
             force: false,
+            explicit_target: false,
         },
     ] {
         let mut fenced = target.request(command, "selector-fenced");
@@ -402,6 +403,7 @@ fn confirmed_unfenced_removal_reports_a_present_invalid_store_without_adopting_i
         D::WorkspaceRemove {
             confirmed: true,
             force: false,
+            explicit_target: false,
         },
         "invalid-remove",
     );
@@ -453,6 +455,7 @@ fn invalid_unfenced_removal_marker_survives_crash_and_requires_exact_retry() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
             "wrong-key",
         ),
@@ -463,6 +466,7 @@ fn invalid_unfenced_removal_marker_survives_crash_and_requires_exact_retry() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
             "remove",
         ),
@@ -516,6 +520,7 @@ fn invalid_unfenced_recovery_does_not_override_a_shared_lease_or_foreign_intent(
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
         ] {
             let mut request = engine.request(command, "foreign-request");
@@ -536,6 +541,7 @@ fn unfenced_valid_active_removal_still_requires_force_without_effects() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
             "no-force",
         ),
@@ -564,6 +570,7 @@ fn confirmed_removal_deletes_only_podway_and_converges_on_replay() {
         D::WorkspaceRemove {
             confirmed: true,
             force: true,
+            explicit_target: false,
         },
         "remove",
     );
@@ -583,7 +590,13 @@ fn confirmed_removal_deletes_only_podway_and_converges_on_replay() {
     assert!(absent["result"]["workspace_uuid"].is_null());
     assert_eq!(absent["result"]["podway_directory_removed"], false);
     assert_eq!(absent["result"]["already_absent"], true);
-    let new = engine.success(D::WorkspaceInit { repair: false }, "reinitialize");
+    let new = engine.success(
+        D::WorkspaceInit {
+            repair: false,
+            workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+        },
+        "reinitialize",
+    );
     assert_ne!(new["workspace"]["uuid"], old.as_str());
 }
 #[test]
@@ -595,6 +608,7 @@ fn uuid_mismatch_rejects_removal_without_mutation() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: true,
+                explicit_target: false,
             },
             "wrong-remove",
         );
@@ -615,6 +629,7 @@ fn markerless_residual_exclusion_expires_without_recreating_names_and_then_conve
         D::WorkspaceRemove {
             confirmed: true,
             force: true,
+            explicit_target: false,
         },
         "remove-initial",
     );
@@ -628,6 +643,7 @@ fn markerless_residual_exclusion_expires_without_recreating_names_and_then_conve
         D::WorkspaceRemove {
             confirmed: true,
             force: true,
+            explicit_target: false,
         },
         "remove-residual",
     );
@@ -660,6 +676,7 @@ fn markerless_residual_converges_only_when_descriptor_verified_empty() {
         D::WorkspaceRemove {
             confirmed: true,
             force: true,
+            explicit_target: false,
         },
         "remove-initial",
     );
@@ -669,6 +686,7 @@ fn markerless_residual_converges_only_when_descriptor_verified_empty() {
         D::WorkspaceRemove {
             confirmed: true,
             force: true,
+            explicit_target: false,
         },
         "remove-residual",
     );
@@ -716,6 +734,7 @@ fn concurrent_runtime_absent_residual_removals_converge_without_successor() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: true,
+                explicit_target: false,
             },
             "remove-initial",
         );
@@ -824,6 +843,7 @@ fn residual_public_error(
             timeout_ms: 5000,
             generation: podway_protocol::ContractGenerationV1::Generation1,
             successor_store: false,
+            directory_target: false,
             maintenance: None,
         },
     )
@@ -903,6 +923,7 @@ fn residual_removal_preserves_fresh_init_and_changed_ancestry() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: true,
+                explicit_target: false,
             },
             "remove-initial",
         );
@@ -1049,6 +1070,7 @@ fn residual_removal_preserves_fresh_init_and_changed_ancestry() {
                 D::WorkspaceRemove {
                     confirmed: true,
                     force: true,
+                    explicit_target: false,
                 },
                 "old-residual",
             );
@@ -1080,6 +1102,7 @@ fn residual_repopulation_before_child_removal_preserves_complete_namespace() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: true,
+                explicit_target: false,
             },
             "remove-initial",
         );
@@ -1219,6 +1242,7 @@ fn maintenance_identity_fences_preserve_valid_and_invalid_store_admission() {
                     D::WorkspaceRemove {
                         confirmed: true,
                         force: false,
+                        explicit_target: false,
                     }
                 } else {
                     D::WorkspaceResetAll { confirmed: true }
@@ -1339,7 +1363,10 @@ fn invalid_configuration_preserves_command_specific_compatibility_precedence() {
                         observed.fetch_add(1, Ordering::SeqCst);
                     });
             let command = match operation {
-                "init" => D::WorkspaceInit { repair: false },
+                "init" => D::WorkspaceInit {
+                    repair: false,
+                    workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+                },
                 "status" => D::Read {
                     command: DirectReadCommandV1::Status {
                         tier: GraphStatusTierV2::Standard,
@@ -1351,6 +1378,7 @@ fn invalid_configuration_preserves_command_specific_compatibility_precedence() {
                 _ => D::WorkspaceRemove {
                     confirmed: true,
                     force: true,
+                    explicit_target: false,
                 },
             };
             let request = engine.request(command, "config-precedence");
@@ -1423,6 +1451,7 @@ fn removal_precheck_is_advisory_and_exclusive_admission_rechecks_generation() {
         D::WorkspaceRemove {
             confirmed: true,
             force: true,
+            explicit_target: false,
         },
         "remove",
     );
@@ -1430,6 +1459,7 @@ fn removal_precheck_is_advisory_and_exclusive_admission_rechecks_generation() {
     let probe = DirectRemovalPrecheckRequestV1 {
         request_id: request.request_id,
         selector: request.selector,
+        explicit_target: false,
         observed_at: request.observed_at,
         timeout_ms: request.timeout_ms,
         generation: request.generation,
@@ -1510,6 +1540,7 @@ fn removal_force_guidance_observes_only_the_same_execution_typed_cause() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
             "force",
         );
@@ -1541,6 +1572,7 @@ fn removal_force_guidance_observes_only_the_same_execution_typed_cause() {
             D::WorkspaceRemove {
                 confirmed: false,
                 force: false,
+                explicit_target: false,
             },
             "confirmation",
         );
@@ -1561,6 +1593,7 @@ fn removal_force_guidance_observes_only_the_same_execution_typed_cause() {
             D::WorkspaceRemove {
                 confirmed: true,
                 force: false,
+                explicit_target: false,
             },
             "missing-key",
         );
@@ -1935,6 +1968,7 @@ fn generation_replacement_case(
         timeout_ms: 5000,
         generation: podway_protocol::ContractGenerationV1::Generation1,
         successor_store: false,
+        directory_target: false,
         maintenance: None,
     };
     let rendered = podway_engine::direct_error::render_direct_error_v1(

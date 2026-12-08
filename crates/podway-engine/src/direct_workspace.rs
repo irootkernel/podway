@@ -7,13 +7,14 @@ use crate::{
     },
     native_execution::NativeDirectWorkspaceV1,
     workspace::{
-        DirectWorkspaceResolutionErrorV1, DirectWorkspaceResolverV1, WorkspaceResolutionErrorV1,
+        DirectWorkspaceResolutionErrorV1, DirectWorkspaceResolverV1,
+        DirectoryConfigInvalidReasonV1, DirectoryConfigStateV1, ValidatedWorkspaceCandidateV1,
+        WorkspaceResolutionErrorV1,
     },
 };
 use podway_core::{Sha256Digest, UnixMillis, WorkspaceId, WorkspaceKindV1, canonicalize_json_v1};
 use podway_git::{
-    GitResolverContractV1, ValidatedWorktreeV1, WorkspaceLayoutErrorV1,
-    WorkspaceLayoutInitializerV1, WorktreeSelectorV1,
+    GitResolverContractV1, WorkspaceLayoutErrorV1, WorkspaceLayoutInitializerV1, WorktreeSelectorV1,
 };
 use podway_protocol::{
     CommandNameV1, OutputEnvelopeInputV4, OutputEnvelopeV4, ProtocolError, RequestIdV1,
@@ -21,7 +22,7 @@ use podway_protocol::{
     canonical_direct_slice_mutation_identity_v1, validate_daemon_free_document_v1,
 };
 use podway_store::{
-    CanonicalExecutionJsonV1, IdempotencyKeyV1,
+    CanonicalExecutionJsonV1, DurableWorkspaceIdentityV1, IdempotencyKeyV1,
     direct_store::{
         DirectMaintenanceMarkerKindV1, DirectMaintenanceMarkerV1, DirectMutationRequestV1,
         DirectOutcomeScopeV1, DirectStoreClassificationV1, DirectStoreErrorV1,
@@ -97,19 +98,38 @@ pub fn show_workspace_v1<R: GitResolverContractV1>(
         |resolved, snapshot| {
             resolver.revalidate(resolved, snapshot.binding())?;
             let binding = snapshot.binding();
+            let result = match binding.workspace_identity() {
+                DurableWorkspaceIdentityV1::GitWorktree(git_identity) => serde_json::json!({
+                    "initialized": true,
+                    "workspace_kind": "git_worktree",
+                    "schema_generation": binding.schema_version(),
+                    "contract_manifest_digest": resolver.manifest(),
+                    "stored_root": binding.last_validated_root().as_encoded(),
+                    "root_rebind_required": binding.last_validated_root() != resolved.workspace_root(),
+                    "git_common_fingerprint": git_identity.common_dir_identity(),
+                    "git_worktree_fingerprint": git_identity.worktree_admin_identity(),
+                }),
+                DurableWorkspaceIdentityV1::Directory {
+                    directory_root_identity,
+                    ..
+                } => serde_json::json!({
+                    "initialized": true,
+                    "workspace_kind": "directory",
+                    "schema_generation": binding.schema_version(),
+                    "contract_manifest_digest": resolver.manifest(),
+                    "stored_root": binding.last_validated_root().as_encoded(),
+                    "root_rebind_required": false,
+                    "directory_root_fingerprint": directory_root_identity,
+                }),
+            };
             envelope(
                 &request.request_id,
                 "workspace.show",
                 clock.now(),
-                binding.identity().workspace_uuid(),
-                resolved.worktree(),
+                binding.workspace_uuid(),
+                resolved.root_display(),
                 snapshot.committed_sequence()?,
-                serde_json::json!({"initialized":true, "schema_generation":binding.schema_version(),
-                "contract_manifest_digest":resolver.manifest(),
-                "stored_root":binding.last_validated_root().as_encoded(),
-                "root_rebind_required":binding.last_validated_root() != resolved.workspace_root(),
-                "git_common_fingerprint":binding.identity().common_dir_identity(),
-                "git_worktree_fingerprint":binding.identity().worktree_admin_identity()}),
+                result,
             )
         },
     )
@@ -181,7 +201,7 @@ pub fn doctor_workspace_v1<R: GitResolverContractV1>(
                 let terminal_disposition = snapshot.successor_disposition(&fence.session, fence.revision)
                     .map_err(|_| DirectStoreErrorV1::Unreadable)?.is_some();
                 crate::successor_execution::public_observation(
-                    snapshot.binding().identity().workspace_uuid(), &metadata.task_title, state,
+                    snapshot.binding().workspace_uuid(), &metadata.task_title, state,
                     sources, snapshot.committed_sequence()?, podway_protocol::ContractGenerationV1::Generation2,
                     crate::successor_execution::ObservationActivityV1::Current { terminal_disposition },
                 ).is_ok_and(|value| validate_daemon_free_document_v1("podway.observation-result/v8", &value))
@@ -193,13 +213,13 @@ pub fn doctor_workspace_v1<R: GitResolverContractV1>(
         };
         if !projection_valid {
             return envelope(&request.request_id, "workspace.doctor", observed_at,
-                snapshot.binding().identity().workspace_uuid(), resolved.worktree(), snapshot.committed_sequence()?,
+                snapshot.binding().workspace_uuid(), resolved.root_display(), snapshot.committed_sequence()?,
                 serde_json::json!({"healthy":false, "deep":deep,
                     "checks":[{"id":"storage_integrity", "status":"pass"},
                         {"id":"public_status_projection", "status":"fail", "reason":"PUBLIC_PROJECTION_INVALID"}]}));
         }
         envelope(&request.request_id, "workspace.doctor", observed_at,
-            snapshot.binding().identity().workspace_uuid(), resolved.worktree(), snapshot.committed_sequence()?,
+            snapshot.binding().workspace_uuid(), resolved.root_display(), snapshot.committed_sequence()?,
             serde_json::json!({"healthy":true, "deep":deep,
                 "checks":[{"id":"binding_identity", "status":"pass"},
                     {"id":"schema_object_identity", "status":"pass"},
@@ -224,7 +244,7 @@ pub fn doctor_workspace_v1<R: GitResolverContractV1>(
                 resolver.revalidate(&resolved, snapshot.binding())?;
                 let observed_at = clock.now();
                 envelope(&request.request_id, "workspace.doctor", observed_at,
-                    snapshot.binding().identity().workspace_uuid(), resolved.worktree(), snapshot.committed_sequence()?,
+                    snapshot.binding().workspace_uuid(), resolved.root_display(), snapshot.committed_sequence()?,
                     serde_json::json!({"healthy":false, "deep":deep,
                         "checks":[{"id":"binding_identity", "status":"pass"},
                             {"id":"schema_object_identity", "status":"pass"},
@@ -247,6 +267,7 @@ pub fn repair_workspace_v1<R: GitResolverContractV1>(
         request,
         SliceCommandV1::WorkspaceRepair(WorkspaceRepairV1 {}),
         clock,
+        false,
     )
 }
 
@@ -255,24 +276,31 @@ fn existing_mutation<R: GitResolverContractV1>(
     request: DirectWorkspaceMutationRequestV1,
     command: SliceCommandV1,
     clock: &impl ExecutionClockV1,
+    repair_directory_layout: bool,
 ) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
-    let (resolved, store) = resolver.resolve_existing(
-        request.selector,
-        request.expected_workspace_id.as_ref(),
-        request.deadline,
-    )?;
+    let (resolved, store) = if repair_directory_layout {
+        let (resolved, store, _) = resolver.resolve_existing_for_directory_repair(
+            request.selector,
+            request.expected_workspace_id.as_ref(),
+            request.deadline,
+        )?;
+        (resolved, store)
+    } else {
+        resolver.resolve_existing(
+            request.selector,
+            request.expected_workspace_id.as_ref(),
+            request.deadline,
+        )?
+    };
     let mutation = mutation(
         &command,
-        resolved.store_identity().workspace_uuid(),
+        resolved.workspace_uuid(),
         &request.key,
         &request.request_id,
     )?;
     let plain_init = matches!(
         &command,
-        SliceCommandV1::WorkspaceInit(WorkspaceInitV1 {
-            repair: false,
-            workspace_kind: WorkspaceKindV1::GitWorktree,
-        })
+        SliceCommandV1::WorkspaceInit(WorkspaceInitV1 { repair: false, .. })
     );
     if plain_init
         && store.read(request.deadline, |snapshot| {
@@ -284,6 +312,15 @@ fn existing_mutation<R: GitResolverContractV1>(
         return Err(WorkspaceResolutionErrorV1::BootstrapBindingAlreadyPresent.into());
     }
     let outcome = store.mutate_typed(&mutation, request.deadline, || clock.now(), |transaction| -> Result<_, DirectWorkspaceErrorV1> {
+        if repair_directory_layout {
+            let revalidated_dir = resolver
+                .revalidate_for_directory_repair(&resolved, transaction.binding())
+                .map_err(DirectWorkspaceErrorV1::from)?;
+            let v4_bytes = resolver.initial_directory_workspace_config()?;
+            WorkspaceLayoutInitializerV1::new()
+                .initialize_directory_with_config(&revalidated_dir, &v4_bytes)
+                .map_err(DirectWorkspaceErrorV1::Layout)?;
+        }
         resolver.revalidate(&resolved, transaction.binding()).map_err(DirectWorkspaceErrorV1::from)?;
         if plain_init {
             // Retention can remove the preliminary outcome before BEGIN. Only
@@ -296,10 +333,10 @@ fn existing_mutation<R: GitResolverContractV1>(
         } else { serde_json::json!({"changed":repaired,
             "changes":if repaired { vec!["workspace_binding.last_validated_root"] } else { Vec::<&str>::new() },
             "moved_identity_proven":true}) };
-        let uuid = transaction.binding().identity().workspace_uuid().clone();
+        let uuid = transaction.binding().workspace_uuid().clone();
         let sequence = transaction.next_workspace_sequence()?;
         canonical(envelope(&request.request_id, command.command_name(), transaction.now(),
-            &uuid, resolved.worktree(), sequence, result).map_err(|_| DirectStoreErrorV1::InvalidInput {
+            &uuid, resolved.root_display(), sequence, result).map_err(|_| DirectStoreErrorV1::InvalidInput {
                 reason:"invalid workspace success envelope" })?).map_err(DirectWorkspaceErrorV1::from)
     });
     let outcome =
@@ -314,7 +351,26 @@ pub fn initialize_workspace_v1<R: GitResolverContractV1>(
     clock: &impl ExecutionClockV1,
     ids: &impl DirectIdSourceV1,
 ) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
-    initialize_workspace_inner_v1(resolver, request, repair, clock, ids, None)
+    initialize_workspace_inner_v1(
+        resolver,
+        request,
+        repair,
+        WorkspaceKindV1::GitWorktree,
+        clock,
+        ids,
+        None,
+    )
+}
+
+pub fn initialize_workspace_for_kind_v1<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: DirectWorkspaceMutationRequestV1,
+    repair: bool,
+    workspace_kind: WorkspaceKindV1,
+    clock: &impl ExecutionClockV1,
+    ids: &impl DirectIdSourceV1,
+) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
+    initialize_workspace_inner_v1(resolver, request, repair, workspace_kind, clock, ids, None)
 }
 
 /// Explicit isolated-fixture instrumentation; no environment flags or product
@@ -332,6 +388,28 @@ pub fn initialize_workspace_with_boundary_observer_v1<R: GitResolverContractV1>(
         resolver,
         request,
         repair,
+        WorkspaceKindV1::GitWorktree,
+        clock,
+        ids,
+        Some(Arc::new(observer)),
+    )
+}
+
+#[doc(hidden)]
+pub fn initialize_workspace_for_kind_with_boundary_observer_v1<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: DirectWorkspaceMutationRequestV1,
+    repair: bool,
+    workspace_kind: WorkspaceKindV1,
+    clock: &impl ExecutionClockV1,
+    ids: &impl DirectIdSourceV1,
+    observer: impl Fn(DirectTransactionBoundaryV1) + Send + Sync + 'static,
+) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
+    initialize_workspace_inner_v1(
+        resolver,
+        request,
+        repair,
+        workspace_kind,
         clock,
         ids,
         Some(Arc::new(observer)),
@@ -342,24 +420,173 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
     resolver: &DirectWorkspaceResolverV1<R>,
     request: DirectWorkspaceMutationRequestV1,
     repair: bool,
+    workspace_kind: WorkspaceKindV1,
     clock: &impl ExecutionClockV1,
     ids: &impl DirectIdSourceV1,
     observer: Option<Arc<dyn Fn(DirectTransactionBoundaryV1) + Send + Sync>>,
 ) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
     let command = SliceCommandV1::WorkspaceInit(WorkspaceInitV1 {
         repair,
-        workspace_kind: WorkspaceKindV1::GitWorktree,
+        workspace_kind,
     });
-    let (candidate, store) = resolver.resolve_candidate(request.selector.clone())?;
+    let (candidate, store) = resolver
+        .resolve_workspace_candidate_for_init(
+            request.selector.clone(),
+            workspace_kind,
+            request.deadline,
+            crate::workspace::GitConflictStoreInspectionV1::All,
+        )
+        .map_err(|error| match error {
+            DirectWorkspaceResolutionErrorV1::Store(store) => DirectWorkspaceErrorV1::Store(store),
+            other => DirectWorkspaceErrorV1::Resolution(other),
+        })?;
     let classification = classify_direct_store_v1(store.layout())?;
     if let DirectStoreClassificationV1::Newer { generation } = classification {
         return Err(DirectStoreErrorV1::UnsupportedGeneration { generation }.into());
     }
-    if let Err(error) = resolver.validate_workspace_config(&candidate) {
-        if let Some(compatibility) = crate::workspace::invalid_config_store_error(classification) {
-            return Err(compatibility.into());
+    match &candidate {
+        ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+            if let Err(error) = resolver.validate_workspace_config(worktree) {
+                if let Some(compatibility) =
+                    crate::workspace::invalid_config_store_error(classification)
+                {
+                    return Err(compatibility.into());
+                }
+                return Err(error.into());
+            }
         }
-        return Err(error.into());
+        ValidatedWorkspaceCandidateV1::Directory(directory) => {
+            // Generation refusals take precedence over every matrix cell.
+            match classification {
+                DirectStoreClassificationV1::Legacy { generation, marker } => {
+                    return Err(DirectStoreErrorV1::Legacy { generation, marker }.into());
+                }
+                DirectStoreClassificationV1::Newer { generation } => {
+                    return Err(DirectStoreErrorV1::UnsupportedGeneration { generation }.into());
+                }
+                DirectStoreClassificationV1::Current
+                | DirectStoreClassificationV1::Missing
+                | DirectStoreClassificationV1::Maintenance
+                | DirectStoreClassificationV1::Unrecognized => {}
+            }
+            let config_state = resolver.inspect_directory_config_state(directory)?;
+            if matches!(config_state, DirectoryConfigStateV1::WrongKindGitWorktree) {
+                if classification == DirectStoreClassificationV1::Maintenance {
+                    return Err(DirectStoreErrorV1::Maintenance.into());
+                }
+                return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                    DirectoryConfigInvalidReasonV1::WrongKindGitWorktree,
+                )
+                .into());
+            }
+            if classification == DirectStoreClassificationV1::Unrecognized {
+                return Err(DirectStoreErrorV1::Unreadable.into());
+            }
+            match config_state {
+                DirectoryConfigStateV1::WrongKindGitWorktree => unreachable!(),
+                DirectoryConfigStateV1::Corrupt => {
+                    if classification == DirectStoreClassificationV1::Maintenance {
+                        // Matrix Row 9: exact-key directory init intent with corrupt config
+                        // requires restoring config first; any other marker returns Maintenance.
+                        if is_matching_directory_init_intent(
+                            store.layout(),
+                            &candidate,
+                            &command,
+                            &request,
+                            resolver.manifest(),
+                        )? {
+                            return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                                DirectoryConfigInvalidReasonV1::Corrupt,
+                            )
+                            .into());
+                        }
+                        return Err(DirectStoreErrorV1::Maintenance.into());
+                    }
+                    return Err(WorkspaceResolutionErrorV1::DirectoryConfigInvalid(
+                        DirectoryConfigInvalidReasonV1::Corrupt,
+                    )
+                    .into());
+                }
+                DirectoryConfigStateV1::Absent => match classification {
+                    DirectStoreClassificationV1::Current if !repair => {
+                        match podway_store::direct_store::inspect_direct_store_workspace_kind_v1(
+                            store.layout(),
+                            request.deadline,
+                        ) {
+                            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Kind(
+                                WorkspaceKindV1::GitWorktree,
+                            )) => {
+                                return Err(DirectStoreErrorV1::KindConflict {
+                                    expected: WorkspaceKindV1::Directory,
+                                    actual: WorkspaceKindV1::GitWorktree,
+                                }
+                                .into());
+                            }
+                            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Kind(
+                                WorkspaceKindV1::Directory,
+                            )) => {
+                                return Err(
+                                    WorkspaceResolutionErrorV1::DirectoryConfigMissingOnInit.into(),
+                                );
+                            }
+                            Ok(
+                                podway_store::direct_store::DirectStoreKindInspectionV1::Maintenance,
+                            ) => return Err(DirectStoreErrorV1::Maintenance.into()),
+                            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Absent) => {
+                                // Store vanished concurrently before bootstrap; proceed to normal init.
+                            }
+                            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Legacy {
+                                generation,
+                                marker,
+                            }) => {
+                                return Err(
+                                    DirectStoreErrorV1::Legacy { generation, marker }.into(),
+                                );
+                            }
+                            Ok(podway_store::direct_store::DirectStoreKindInspectionV1::Newer {
+                                generation,
+                            }) => {
+                                return Err(
+                                    DirectStoreErrorV1::UnsupportedGeneration { generation }.into(),
+                                );
+                            }
+                            Ok(
+                                podway_store::direct_store::DirectStoreKindInspectionV1::Unrecognized,
+                            ) => return Err(DirectStoreErrorV1::Unreadable.into()),
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                    DirectStoreClassificationV1::Current => {
+                        // `init --workspace-kind directory --repair` reconstructs default v4 config
+                        // and missing layout INSIDE `existing_mutation`'s leased/idempotency-checked
+                        // transaction after proving Store binding matches `directory_root_identity`.
+                        return existing_mutation(resolver, request, command, clock, true);
+                    }
+                    DirectStoreClassificationV1::Missing if repair => {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryNotInitialized.into());
+                    }
+                    DirectStoreClassificationV1::Missing
+                    | DirectStoreClassificationV1::Maintenance => {}
+                    _ => unreachable!(),
+                },
+                DirectoryConfigStateV1::ValidDirectory(_) => match classification {
+                    DirectStoreClassificationV1::Current if repair => {
+                        // Run layout repair inside `existing_mutation`'s leased/idempotency-checked
+                        // transaction without overwriting valid custom `podway.workspace/v4` config.
+                        return existing_mutation(resolver, request, command, clock, true);
+                    }
+                    DirectStoreClassificationV1::Current => {
+                        return existing_mutation(resolver, request, command, clock, false);
+                    }
+                    DirectStoreClassificationV1::Missing if repair => {
+                        return Err(WorkspaceResolutionErrorV1::DirectoryNotInitialized.into());
+                    }
+                    DirectStoreClassificationV1::Missing
+                    | DirectStoreClassificationV1::Maintenance => {}
+                    _ => unreachable!(),
+                },
+            }
+        }
     }
     let store = match observer {
         Some(observer) => store.with_boundary_observer(move |boundary| observer(boundary)),
@@ -367,7 +594,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
     };
     match classification {
         DirectStoreClassificationV1::Current => {
-            return existing_mutation(resolver, request, command, clock);
+            return existing_mutation(resolver, request, command, clock, false);
         }
         DirectStoreClassificationV1::Missing | DirectStoreClassificationV1::Maintenance => {}
         DirectStoreClassificationV1::Legacy { generation, marker } => {
@@ -387,16 +614,20 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
     {
         return Err(DirectStoreErrorV1::NotInitialized.into());
     }
-    if matches!(
-        observe_direct_maintenance_marker_state_v1(store.layout())?,
-        Some(ObservedDirectMaintenanceMarkerV1::PriorSchema { .. })
-    ) {
-        return Err(DirectStoreErrorV1::Maintenance.into());
-    }
     let lease = ExclusiveMaintenanceLeaseV1::acquire(store.layout(), request.deadline, true)?;
-    // Runtime directory creation is monotone; re-resolve it before taking it as Git authority.
-    let (candidate, _) = resolver.resolve_candidate(request.selector.clone())?;
-    resolver.revalidate_candidate(&candidate)?;
+    // Runtime directory creation is monotone; re-resolve and verify no enclosing Git appeared.
+    let (candidate, _) = resolver
+        .resolve_workspace_candidate_for_init(
+            request.selector.clone(),
+            workspace_kind,
+            request.deadline,
+            crate::workspace::GitConflictStoreInspectionV1::IntermediateOnly,
+        )
+        .map_err(|error| match error {
+            DirectWorkspaceResolutionErrorV1::Store(store) => DirectWorkspaceErrorV1::Store(store),
+            other => DirectWorkspaceErrorV1::Resolution(other),
+        })?;
+    resolver.revalidate_workspace_candidate(&candidate)?;
     for kind in [
         DirectMaintenanceMarkerKindV1::Reset,
         DirectMaintenanceMarkerKindV1::Removal,
@@ -414,7 +645,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
             &value,
         ) || value["command"] != "workspace.init"
             || value["contract_manifest_digest"] != resolver.manifest().as_str()
-            || value["root_identity"] != root_identity(&candidate)
+            || value["root_identity"] != candidate.marker_root_identity()
         {
             return Err(DirectStoreErrorV1::Maintenance.into());
         }
@@ -462,7 +693,16 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         // A contender may have completed while this caller waited for exclusivity.
         if classify_direct_store_v1(store.layout())? == DirectStoreClassificationV1::Current {
             drop(lease);
-            return existing_mutation(resolver, request, command, clock);
+            return existing_mutation(
+                resolver,
+                request,
+                command,
+                clock,
+                workspace_kind == WorkspaceKindV1::Directory && repair,
+            );
+        }
+        if workspace_kind == WorkspaceKindV1::Directory && repair {
+            return Err(WorkspaceResolutionErrorV1::DirectoryNotInitialized.into());
         }
         let workspace = ids.next_workspace_id();
         let mutation = mutation(&command, &workspace, &request.key, &request.request_id)?;
@@ -470,7 +710,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         let value = serde_json::json!({"schema":"podway.workspace-maintenance-intent-marker/v2",
             "operation_id":request.request_id, "idempotency_key":request.key.as_str(),
             "request_digest":mutation.digest(), "response_request_id":request.request_id,
-            "workspace_uuid":workspace, "root_identity":root_identity(&candidate),
+            "workspace_uuid":workspace, "root_identity":candidate.marker_root_identity(),
             "contract_manifest_digest":resolver.manifest(),
             "created_at":Rfc3339MillisV1::from_unix_millis(now.get())?, "command":"workspace.init"});
         if !validate_daemon_free_document_v1(
@@ -488,6 +728,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         .map_err(|_| DirectStoreErrorV1::Unreadable)?;
         let marker =
             DirectMaintenanceMarkerV1::new(DirectMaintenanceMarkerKindV1::Intent, document)?;
+        resolver.revalidate_workspace_candidate(&candidate)?;
         lease.write_marker(store.layout(), &marker, None)?;
         (marker, workspace, mutation, now, request.request_id.clone())
     };
@@ -503,7 +744,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         .map_err(DirectStoreErrorV1::from)?
     {
         let outcome = store.read_under_exclusive_lease(&lease, request.deadline, |snapshot| {
-            if snapshot.binding().identity().workspace_uuid() != &workspace {
+            if snapshot.binding().workspace_uuid() != &workspace {
                 return Err(DirectStoreErrorV1::BindingMismatch);
             }
             snapshot
@@ -528,26 +769,94 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         lease.remove_marker(store.layout(), &marker)?;
         return Ok(output);
     }
-    WorkspaceLayoutInitializerV1::new()
-        .initialize_with_config(&candidate, resolver.initial_workspace_config())
-        .map_err(DirectWorkspaceErrorV1::Layout)?;
-    let (candidate, _) = resolver.resolve_candidate(request.selector.clone())?;
-    resolver.revalidate_candidate(&candidate)?;
+    match &candidate {
+        ValidatedWorkspaceCandidateV1::GitWorktree(worktree) => {
+            WorkspaceLayoutInitializerV1::new()
+                .initialize_with_config(worktree, resolver.initial_workspace_config())
+                .map_err(DirectWorkspaceErrorV1::Layout)?;
+        }
+        ValidatedWorkspaceCandidateV1::Directory(directory) => {
+            let v4_bytes = resolver.initial_directory_workspace_config()?;
+            WorkspaceLayoutInitializerV1::new()
+                .initialize_directory_with_config(directory, &v4_bytes)
+                .map_err(DirectWorkspaceErrorV1::Layout)?;
+        }
+    }
+    let (candidate, _) = resolver
+        .resolve_workspace_candidate_for_init(
+            request.selector.clone(),
+            workspace_kind,
+            request.deadline,
+            crate::workspace::GitConflictStoreInspectionV1::IntermediateOnly,
+        )
+        .map_err(|error| match error {
+            DirectWorkspaceResolutionErrorV1::Store(store) => DirectWorkspaceErrorV1::Store(store),
+            other => DirectWorkspaceErrorV1::Resolution(other),
+        })?;
+    resolver.revalidate_workspace_candidate(&candidate)?;
+    let mut precommit_error: Option<WorkspaceResolutionErrorV1> = None;
     let outcome = store.bootstrap(&lease, workspace.clone(), generation, &mutation, request.deadline,
-        || submitted_at, |transaction| canonical(envelope(&response_id, "workspace.init", transaction.now(),
-            &workspace, &candidate, transaction.next_workspace_sequence()?,
-            serde_json::json!({"schema":"podway.workspace-init-result/v2","initialized":true,"revision":0}))
-            .map_err(|_| DirectStoreErrorV1::InvalidInput { reason:"invalid init envelope" })?))?;
+        || submitted_at, |transaction| {
+            if let Err(error) = resolver.revalidate_workspace_candidate(&candidate) {
+                precommit_error = Some(error);
+                return Err(DirectStoreErrorV1::BindingMismatch);
+            }
+            canonical(envelope(&response_id, "workspace.init", transaction.now(),
+                &workspace, candidate.root().display().as_str(), transaction.next_workspace_sequence()?,
+                serde_json::json!({"schema":"podway.workspace-init-result/v2","initialized":true,"revision":0}))
+                .map_err(|_| DirectStoreErrorV1::InvalidInput { reason:"invalid init envelope" })?)
+        });
+    if let Some(error) = precommit_error {
+        return Err(error.into());
+    }
+    let outcome = outcome?;
     let output = decode(outcome.outcome().response())?;
     lease.remove_marker(store.layout(), &marker)?;
     Ok(output)
 }
 
-fn root_identity(worktree: &ValidatedWorktreeV1) -> serde_json::Value {
-    serde_json::json!({"workspace_kind":"git_worktree",
-        "root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
-        "common_dir_identity":worktree.identity().common_directory_fingerprint(),
-        "worktree_admin_identity":worktree.identity().worktree_administration_fingerprint()})
+fn is_matching_directory_init_intent(
+    layout: &podway_store::direct_store::DirectWorkspaceLayoutV1,
+    candidate: &ValidatedWorkspaceCandidateV1,
+    command: &SliceCommandV1,
+    request: &DirectWorkspaceMutationRequestV1,
+    manifest: &Sha256Digest,
+) -> Result<bool, DirectWorkspaceErrorV1> {
+    let Some(ObservedDirectMaintenanceMarkerV1::Current(marker)) =
+        observe_direct_maintenance_marker_state_v1(layout)?
+    else {
+        return Ok(false);
+    };
+    if marker.kind() != DirectMaintenanceMarkerKindV1::Intent {
+        return Ok(false);
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(marker.document().as_str()) else {
+        return Ok(false);
+    };
+    if !validate_daemon_free_document_v1("podway.workspace-maintenance-intent-marker/v2", &value)
+        || value["command"] != "workspace.init"
+        || value["contract_manifest_digest"] != manifest.as_str()
+        || value["root_identity"] != candidate.marker_root_identity()
+        || value["idempotency_key"] != request.key.as_str()
+    {
+        return Ok(false);
+    }
+    let Some(workspace) = value["workspace_uuid"]
+        .as_str()
+        .and_then(|raw| WorkspaceId::new(raw).ok())
+    else {
+        return Ok(false);
+    };
+    let Some(response_id) = value["response_request_id"]
+        .as_str()
+        .and_then(|raw| RequestIdV1::new(raw).ok())
+    else {
+        return Ok(false);
+    };
+    let Ok(expected) = mutation(command, &workspace, &request.key, &response_id) else {
+        return Ok(false);
+    };
+    Ok(value["request_digest"] == expected.digest().as_str())
 }
 fn mutation(
     command: &SliceCommandV1,
@@ -576,7 +885,7 @@ fn envelope(
     command: &str,
     now: UnixMillis,
     workspace: &WorkspaceId,
-    worktree: &ValidatedWorktreeV1,
+    workspace_root_display: &str,
     sequence: u64,
     result: serde_json::Value,
 ) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
@@ -586,7 +895,7 @@ fn envelope(
         generated_at: Rfc3339MillisV1::from_unix_millis(now.get())?,
         workspace: Some(WorkspaceOutputV1::new(
             workspace.clone(),
-            worktree.roots().worktree_root().display().as_str(),
+            workspace_root_display,
             sequence,
         )?),
         session: None,

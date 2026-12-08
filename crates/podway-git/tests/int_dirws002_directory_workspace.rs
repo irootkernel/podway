@@ -549,7 +549,7 @@ fn dirws002_rejects_filesystem_root_and_symlink_leaf_while_preserving_os_ancesto
     assert_eq!(
         canonicalize_directory_selector_v1(&regular_file),
         Err(GitResolverErrorV1::Representation {
-            problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            problem: GitRepresentationProblemV1::TargetNotDirectory,
         })
     );
     assert_eq!(

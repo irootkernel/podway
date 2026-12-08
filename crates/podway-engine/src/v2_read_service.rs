@@ -66,8 +66,8 @@ use podway_store::v2_delegation::{
     DelegationReadinessV1, DelegationReceiptSnapshotV1, DelegationReceiptV1,
 };
 use podway_store::{
-    AttemptWorkflowMemoryV2, DurableWorktreeIdentityV1, EvidenceLookupErrorV2, EvidenceReadbackV2,
-    EvidenceResolutionStateV2, GraphSessionStateV2, GraphWorkspaceViewV2, recorded_value_digest_v2,
+    AttemptWorkflowMemoryV2, EvidenceLookupErrorV2, EvidenceReadbackV2, EvidenceResolutionStateV2,
+    GraphSessionStateV2, GraphWorkspaceViewV2, recorded_value_digest_v2,
     recorded_value_encoded_size_v2,
 };
 use serde_json::{Map, Value, json};
@@ -328,7 +328,7 @@ pub(crate) fn delegation_work_package_in(
     });
     project_delegation_work_package_v1(DelegationWorkPackageInputV1 {
         procedure: &validated,
-        workspace_uuid: scope.identity().workspace_uuid(),
+        workspace_uuid: scope.workspace_uuid(),
         session_id: state.trace().session_id(),
         placement_id: current.attempt.graph_node_id(),
         attempt_id: current.attempt.attempt_id(),
@@ -357,7 +357,7 @@ pub(crate) fn project_delegation_package_result_in(
             "delegation package requires an active attempt",
         ))?;
     let value = package.package();
-    if value.get("workspace_uuid") != Some(&json!(scope.identity().workspace_uuid()))
+    if value.get("workspace_uuid") != Some(&json!(scope.workspace_uuid()))
         || value.get("session_id") != Some(&json!(state.trace().session_id()))
         || value.get("attempt_id") != Some(&json!(active.attempt_id()))
         || value.get("placement_id") != Some(&json!(active.graph_node_id()))
@@ -371,7 +371,7 @@ pub(crate) fn project_delegation_package_result_in(
         "schema":"podway.delegation-package-result/v1",
         "package":value,
         "package_digest":package.digest().as_str(),
-        "workspace_uuid":scope.identity().workspace_uuid().as_str(),
+        "workspace_uuid":scope.workspace_uuid().as_str(),
         "session_id":state.trace().session_id().as_str(),
         "session_revision":state.trace().revision().get(),
         "attempt_id":active.attempt_id().as_str(),
@@ -396,7 +396,7 @@ pub(crate) fn project_delegation_receipt_result_in(
     receipt: &DelegationReceiptV1,
 ) -> Result<Map<String, Value>, GraphViewErrorV2> {
     let state = scope.graph()?;
-    if receipt.workspace_uuid() != *scope.identity().workspace_uuid()
+    if receipt.workspace_uuid() != *scope.workspace_uuid()
         || receipt.session_id() != *state.trace().session_id()
         || !state
             .trace()
@@ -1309,7 +1309,7 @@ fn rehydrate_validated(
 /// package construction keeps `ValidatedProcedureV2::digest()`. Those identities
 /// are not rewritten to match.
 pub(crate) struct ReadScope<'a> {
-    identity: &'a DurableWorktreeIdentityV1,
+    workspace_uuid: &'a podway_core::WorkspaceId,
     graph: Option<&'a GraphSessionStateV2>,
     receipts: &'a DelegationReceiptSnapshotV1,
     current_terminal_disposition: bool,
@@ -1317,14 +1317,28 @@ pub(crate) struct ReadScope<'a> {
 }
 
 impl<'a> ReadScope<'a> {
-    pub(crate) fn from_graph(view: &'a GraphWorkspaceViewV2) -> Self {
+    pub(crate) fn from_parts(
+        workspace_uuid: &'a podway_core::WorkspaceId,
+        graph: Option<&'a GraphSessionStateV2>,
+        receipts: &'a DelegationReceiptSnapshotV1,
+        current_terminal_disposition: bool,
+    ) -> Self {
         Self {
-            identity: view.identity(),
-            graph: view.graph_state(),
-            receipts: view.delegation_receipts(),
-            current_terminal_disposition: view.current_terminal_disposition(),
+            workspace_uuid,
+            graph,
+            receipts,
+            current_terminal_disposition,
             validated: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn from_graph(view: &'a GraphWorkspaceViewV2) -> Self {
+        Self::from_parts(
+            view.identity().workspace_uuid(),
+            view.graph_state(),
+            view.delegation_receipts(),
+            view.current_terminal_disposition(),
+        )
     }
 
     pub(crate) fn from_direct(view: &'a DirectWorkspaceViewV1) -> Self {
@@ -1334,17 +1348,16 @@ impl<'a> ReadScope<'a> {
                     && record.terminal_session_revision() == graph.trace().revision()
             })
         });
-        Self {
-            identity: view.binding().identity(),
-            graph: view.graph(),
-            receipts: view.delegation_receipts(),
+        Self::from_parts(
+            view.binding().workspace_uuid(),
+            view.graph(),
+            view.delegation_receipts(),
             current_terminal_disposition,
-            validated: RefCell::new(None),
-        }
+        )
     }
 
-    pub(crate) fn identity(&self) -> &'a DurableWorktreeIdentityV1 {
-        self.identity
+    pub(crate) fn workspace_uuid(&self) -> &'a podway_core::WorkspaceId {
+        self.workspace_uuid
     }
 
     pub(crate) fn graph_state(&self) -> Option<&'a GraphSessionStateV2> {
@@ -1846,7 +1859,7 @@ impl<'a> CurrentProjection<'a> {
                 append_flag(
                     &mut argv,
                     "--if-workspace-uuid",
-                    scope.identity().workspace_uuid().as_str(),
+                    scope.workspace_uuid().as_str(),
                 );
                 append_flag(
                     &mut argv,
@@ -1857,7 +1870,7 @@ impl<'a> CurrentProjection<'a> {
                 let mut fences = Map::new();
                 fences.insert(
                     "workspace_uuid".to_owned(),
-                    json!(scope.identity().workspace_uuid().as_str()),
+                    json!(scope.workspace_uuid().as_str()),
                 );
                 fences.insert(
                     "session_id".to_owned(),
@@ -1899,7 +1912,7 @@ impl<'a> CurrentProjection<'a> {
                         };
                         let stdin_template = json!({
                             "schema": "podway.item-record-many-input/v1",
-                            "workspace_uuid": scope.identity().workspace_uuid().as_str(),
+                            "workspace_uuid": scope.workspace_uuid().as_str(),
                             "session_id": state.trace().session_id().as_str(),
                             "session_revision": state.trace().revision().get(),
                             "attempt_id": self.attempt.attempt_id().as_str(),

@@ -230,10 +230,14 @@ fn classify_marker_document(
     ))
 }
 
-pub(super) fn has_prior_schema_marker(
+pub(super) fn has_prior_schema_marker_with_observer(
     layout: &DirectWorkspaceLayoutV1,
+    observer: Option<&dyn Fn()>,
 ) -> DirectStoreResultV1<bool> {
     let directories = super::classification::ClassificationDirectories::open(layout)?;
+    if let Some(observer) = observer {
+        observer();
+    }
     let result = (|| {
         for kind in [
             DirectMaintenanceMarkerKindV1::Removal,

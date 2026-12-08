@@ -235,8 +235,15 @@ root only in a successful write transaction; moving or copying a `directory`
 workspace changes `directory_root_fingerprint` and fails closed with
 `WORKSPACE_ID_CONFLICT`. Opening a Store with the opposite `workspace_kind`
 fails closed before writer-digest and binding checks via a distinct typed
-`KindConflict` error excluded from `is_invalid_current_state()`, so destructive
-recovery cannot overwrite a conflicting workspace kind. Non-creating read-only
+`KindConflict` error excluded from `is_invalid_current_state()`, so `reset --all`
+and fenced maintenance cannot overwrite or retype a conflicting workspace kind
+(while unfenced interactive `workspace remove` at a non-Git root with a
+Git-kind `v1`–`v3` or `v4(git_worktree)` config and no same-root or ancestor
+`.git` conflict remains permitted to remove a `git_worktree`-kind `.podway/`
+under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+Settlement D-01, while still enforcing `--force` when an active session is
+present). Non-creating read-only
 Store kind inspection (`create = false`) reads `workspace_kind` before
 writer-digest and binding admission without creating database, WAL, SHM, or
 lockfile bytes. UUID or canonical root identity mismatch fails closed. No

@@ -9,7 +9,7 @@ use podway_protocol::{
     canonical_direct_slice_mutation_identity_v1, validated_delegation_acceptance_v1,
 };
 use podway_store::{
-    DelegationReceiptV1, GraphMutationErrorV2, GraphWorkspaceViewV2, IdempotencyKeyV1,
+    DelegationReceiptV1, GraphMutationErrorV2, IdempotencyKeyV1,
     direct_store::{DirectMutationRequestV1, DirectOutcomeScopeV1, DirectStoreErrorV1},
     v2_delegation::{
         DelegationBindingMismatchReasonV1, DelegationReadinessV1, acceptance_binding_mismatch_v1,
@@ -25,7 +25,7 @@ use crate::{
     },
     direct_mutation::{check_attempt_fence, check_session_fences, graph_success},
     execution::ExecutionClockV1,
-    v2_read_service::{GraphViewErrorV2, delegation_work_package_from_view_v1},
+    v2_read_service::{GraphViewErrorV2, ReadScope, delegation_work_package_in},
     workspace::DirectWorkspaceResolverV1,
 };
 
@@ -51,13 +51,12 @@ pub fn accept_delegation_v1<R: GitResolverContractV1>(
         request.deadline,
     )?;
     let command = SliceCommandV1::DelegationAccept(request.input.clone());
-    let canonical = canonical_direct_slice_mutation_identity_v1(
-        &command,
-        resolved.store_identity().workspace_uuid(),
-    )
-    .map_err(|_| DirectStoreErrorV1::InvalidInput {
-        reason: "invalid delegation semantic identity",
-    })?;
+    let canonical =
+        canonical_direct_slice_mutation_identity_v1(&command, resolved.workspace_uuid()).map_err(
+            |_| DirectStoreErrorV1::InvalidInput {
+                reason: "invalid delegation semantic identity",
+            },
+        )?;
     let digest = Sha256Digest::new(format!("sha256:{:x}", Sha256::digest(canonical.as_bytes())))
         .expect("SHA-256 produces a canonical digest");
     let fences = &request.input.preconditions;
@@ -80,7 +79,7 @@ pub fn accept_delegation_v1<R: GitResolverContractV1>(
         let raw_input = &request.input.input;
         let invalid_input = || DirectStoreErrorV1::InvalidInput { reason: "invalid delegation acceptance input or fences" };
         let input = validated_delegation_acceptance_v1(raw_input).ok_or_else(invalid_input)?;
-        if input.workspace_uuid != transaction.binding().identity().workspace_uuid().as_str()
+        if input.workspace_uuid != transaction.binding().workspace_uuid().as_str()
             || input.session_id != fences.expected_session_id.as_str()
             || input.session_revision != fences.expected_session_revision.get()
             || input.attempt_id != fences.expected_attempt_id.as_str()
@@ -88,10 +87,13 @@ pub fn accept_delegation_v1<R: GitResolverContractV1>(
             return Err(invalid_input().into());
         }
         let receipts = transaction.delegation_receipts()?;
-        let view = GraphWorkspaceViewV2::new(transaction.binding().identity().clone(), Some(prior.clone()),
-            transaction.next_workspace_sequence()? - 1, prior.created_at())
-            .with_delegation_receipts(receipts.clone());
-        let package = delegation_work_package_from_view_v1(&view).map_err(|error| match error {
+        let scope = ReadScope::from_parts(
+            transaction.binding().workspace_uuid(),
+            Some(prior),
+            &receipts,
+            false,
+        );
+        let package = delegation_work_package_in(&scope).map_err(|error| match error {
                 GraphViewErrorV2::DelegationNotApplicable => DirectExecutionErrorV1::Delegation(Failure::NotApplicable),
                 other => DirectExecutionErrorV1::View(other),
             })?;
@@ -112,7 +114,7 @@ pub fn accept_delegation_v1<R: GitResolverContractV1>(
         let receipt_id = ids.next_delegation_receipt_id();
         let now = transaction.now();
         let receipt = DelegationReceiptV1::new(json!({"schema":"podway.delegation-receipt/v1",
-            "receipt_id":receipt_id, "workspace_uuid":transaction.binding().identity().workspace_uuid(),
+            "receipt_id":receipt_id, "workspace_uuid":transaction.binding().workspace_uuid(),
             "procedure_digest":prior.snapshot().digest(), "session_id":fences.expected_session_id,
             "placement_id":prior.trace().active_attempt().expect("attempt fence validated").graph_node_id(),
             "attempt_id":fences.expected_attempt_id, "delegation":package.package()["delegation"],
@@ -121,7 +123,7 @@ pub fn accept_delegation_v1<R: GitResolverContractV1>(
             "accepted":true, "accepted_items_digest":items_digest, "accepted_at":Rfc3339MillisV1::from_unix_millis(now.get())
                 .map_err(|_| DirectStoreErrorV1::InvalidInput { reason: "clock exceeds the public timestamp range" })? }))?;
         let body = json!({"schema":"podway.delegation-accept-result/v2", "receipt_id":receipt_id,
-            "workspace_uuid":transaction.binding().identity().workspace_uuid(), "session_id":fences.expected_session_id,
+            "workspace_uuid":transaction.binding().workspace_uuid(), "session_id":fences.expected_session_id,
             "session_revision":next.trace().revision(), "attempt_id":fences.expected_attempt_id,
             "package_digest":package.digest(), "result_digest":input.result_digest, "acceptance_state":"accepted"});
         let response = graph_success(transaction, &resolved, request.request_id, command.command_name(), prior, &next,

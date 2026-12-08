@@ -617,6 +617,7 @@ fn render_writer_mismatch(actual: &str, generation: ContractGenerationV1) -> Val
         timeout_ms: 5000,
         generation,
         successor_store: false,
+        directory_target: false,
         maintenance: None,
     };
     render_direct_error_v1(&error, &context)

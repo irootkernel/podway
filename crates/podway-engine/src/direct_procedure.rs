@@ -112,14 +112,10 @@ pub(crate) fn execute_procedure_with_context_v1<R: GitResolverContractV1>(
     let command = &request.command;
     let digest = match command {
         C::GoalAssessCriteria(input) => {
-            validate_goal_assess_criteria_input_v1(
-                resolved.store_identity().workspace_uuid(),
-                &request.key,
-                input,
-            )?;
+            validate_goal_assess_criteria_input_v1(resolved.workspace_uuid(), &request.key, input)?;
             canonical_goal_assess_criteria_digest_v1(
                 input,
-                resolved.store_identity().workspace_uuid(),
+                resolved.workspace_uuid(),
                 return_observation,
             )
             .map_err(|_| DirectStoreErrorV1::InvalidInput {
@@ -128,7 +124,7 @@ pub(crate) fn execute_procedure_with_context_v1<R: GitResolverContractV1>(
         }
         _ => canonical_procedure_v2_command_digest_with_observation_v1(
             command,
-            resolved.store_identity().workspace_uuid(),
+            resolved.workspace_uuid(),
             return_observation,
         )
         .map_err(|_| DirectStoreErrorV1::InvalidInput {

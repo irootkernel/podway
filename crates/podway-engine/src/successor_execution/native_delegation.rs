@@ -197,7 +197,7 @@ pub(crate) fn dispatch_successor_delegation_read<R: GitResolverContractV1>(
         |resolved, snapshot| {
             resolver.revalidate(resolved, snapshot.binding()).map_err(DirectWorkspaceResolutionErrorV1::from)?;
             let current = snapshot.successor_state(admit_candidate_definition)?;
-            let workspace = snapshot.binding().identity().workspace_uuid();
+            let workspace = snapshot.binding().workspace_uuid();
             let sequence = snapshot.committed_sequence()?;
             let (state, title, result) = match &request.command {
                 DirectReadCommandV1::DelegationPackage => {

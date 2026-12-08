@@ -532,7 +532,7 @@ fn admit001_ordinary_read_witness_precedes_carried_failure() {
                     Err(DirectStoreErrorV1::Maintenance),
                 ) => {}
                 ("none", "binding", Ok(Ok(binding))) => assert_eq!(
-                    binding.identity().workspace_uuid().as_str(),
+                    binding.workspace_uuid().as_str(),
                     "00000000-0000-4000-8000-000000000001"
                 ),
                 (_, _, actual) => panic!("{replacement}/{transport}: {actual:?}"),
@@ -645,12 +645,12 @@ fn store_fixture_resolves_a_symlinked_temporary_parent() {
     let reopened = store(&selected);
     let expected = direct
         .read(deadline(), |snapshot| {
-            Ok(snapshot.binding().identity().clone())
+            Ok(snapshot.binding().workspace_identity().clone())
         })
         .unwrap();
     reopened
         .read(deadline(), |snapshot| {
-            assert_eq!(snapshot.binding().identity(), &expected);
+            assert_eq!(snapshot.binding().workspace_identity(), &expected);
             assert_eq!(
                 snapshot.outcome(request("init").key())?.unwrap().sequence(),
                 1

@@ -586,7 +586,7 @@ impl Guide006Engine {
     fn workspace_uuid(&self) -> String {
         self.store
             .read(deadline(), |snapshot| {
-                Ok(snapshot.binding().identity().workspace_uuid().to_string())
+                Ok(snapshot.binding().workspace_uuid().to_string())
             })
             .unwrap()
     }

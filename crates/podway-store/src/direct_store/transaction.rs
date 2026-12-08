@@ -1440,7 +1440,7 @@ mod tests {
 
         store
             .read(deadline(), |snapshot| {
-                assert_eq!(snapshot.binding().identity().workspace_uuid(), &workspace);
+                assert_eq!(snapshot.binding().workspace_uuid(), &workspace);
                 assert_eq!(snapshot.binding().schema_version(), expected_version);
                 assert_eq!(snapshot.committed_sequence()?, 1);
                 Ok(())
