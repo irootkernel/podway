@@ -42,7 +42,7 @@ Native Git resolution distinguishes main and linked worktrees, validates canonic
 identity and component containment and rejects symlink escapes. Podway never
 mutates Git. Repair accepts a supported moved-worktree identity; a copied or
 incompatible UUID fails closed. There is no global task copy or workspace registry.
-The writer classifies legacy generations 1–16 without mutation. Discarding their
+The writer classifies legacy generations 1–17 without mutation. Discarding their
 history and creating fresh direct state requires an explicitly confirmed reset.
 
 The explicit integration-settings query uses native Git/configuration access

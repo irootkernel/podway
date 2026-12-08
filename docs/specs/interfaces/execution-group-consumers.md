@@ -3,7 +3,7 @@
 ## Version 1 and applicability
 
 This contract applies to consumers coordinating work against Procedure v3,
-Execution Group v1 and the compatible Store generation 17 writer. It versions
+Execution Group v1 and the compatible Store generation 18 writer. It versions
 the consumer's operating obligations. The closed Podway request and response
 schemas continue to own wire shape and limits. A native caller, a Herdr
 coordinator or another executor can implement the same obligations using its own

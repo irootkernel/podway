@@ -85,7 +85,7 @@ success.
 
 ### Execution-group candidate persistence
 
-The [generation 17 Store](sqlite-model.md#execution-group-candidate-store) loads
+The [generation 18 Store](sqlite-model.md#execution-group-candidate-store) loads
 and writes retained execution rows inside a caller-owned SQLite transaction.
 Session correlation refs are inserted immutably in the session-creation
 transaction outside every record digest, survive session archival, and cascade

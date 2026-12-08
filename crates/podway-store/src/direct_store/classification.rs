@@ -431,10 +431,10 @@ mod tests {
         )
         .unwrap();
         let digest = format!("sha256:{}", "a".repeat(64));
-        let value = json!({"schema":"podway.workspace-maintenance-intent-marker/v1","command":"workspace.init",
+        let value = json!({"schema":"podway.workspace-maintenance-intent-marker/v2","command":"workspace.init",
             "operation_id":"00000000-0000-4000-8000-000000000003","response_request_id":"00000000-0000-4000-8000-000000000002",
             "workspace_uuid":null,"idempotency_key":"publish-race","request_digest":digest,"contract_manifest_digest":digest,
-            "created_at":"1970-01-01T00:00:00.010Z","root_identity":{"root_path_bytes_base64url":"L3RtcA",
+            "created_at":"1970-01-01T00:00:00.010Z","root_identity":{"workspace_kind":"git_worktree","root_path_bytes_base64url":"L3RtcA",
                 "common_dir_identity":digest,"worktree_admin_identity":digest}});
         let marker = DirectMaintenanceMarkerV1::new(
             DirectMaintenanceMarkerKindV1::Intent,

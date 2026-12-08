@@ -12,7 +12,7 @@ const GEN16_POPULATED_SQL: &str =
     include_str!("../../../tests/fixtures/storage/direct-v16/generation-16-populated.sql");
 
 const LEGACY_STATUS_16_JSON: &str = concat!(
-    r#"{"code":"LEGACY_RUNTIME_STATE_UNSUPPORTED","command":"session.status","details":{"markers":[],"recovery":{"action":"reset_legacy_state","argv":["podway","--json","reset","--all","--yes","--idempotency-key","<new-idempotency-key>"],"command":"workspace.reset_all","reason":"Replace <new-idempotency-key> with a fresh caller-owned key, then explicitly reset unsupported older runtime state.","requires_explicit_authorization":true},"schema":"podway.legacy-runtime-state-unsupported-details/v3","store_schema_version":16},"exit_code":5,"generated_at":"<generated_at>","message":"Older workspace state requires an explicitly confirmed reset before initializing a current Store.","request_id":"<request_id>","retryable":false,"schema":"podway.error/v2"}"#,
+    r#"{"code":"LEGACY_RUNTIME_STATE_UNSUPPORTED","command":"session.status","details":{"markers":[],"recovery":{"action":"reset_legacy_state","argv":["podway","--json","reset","--all","--yes","--idempotency-key","<new-idempotency-key>"],"command":"workspace.reset_all","reason":"Replace <new-idempotency-key> with a fresh caller-owned key, then explicitly reset unsupported older runtime state.","requires_explicit_authorization":true},"schema":"podway.legacy-runtime-state-unsupported-details/v4","store_schema_version":16},"exit_code":5,"generated_at":"<generated_at>","message":"Older workspace state requires an explicitly confirmed reset before initializing a current Store.","request_id":"<request_id>","retryable":false,"schema":"podway.error/v2"}"#,
     "\n",
 );
 
@@ -156,7 +156,7 @@ fn xrefs003_cli_explicit_reset_replaces_frozen_generation_16_with_working_genera
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 18);
     let table_exists: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'successor_session_context_refs'",
@@ -277,7 +277,7 @@ fn xrefs003_cli_runtime_reset_and_workspace_remove_destroy_context_refs() {
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 18);
     let remaining_refs: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM successor_session_context_refs",

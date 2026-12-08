@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use podway_core::{Sha256Digest, WorkspaceId};
+use podway_core::{Sha256Digest, WorkspaceId, WorkspaceKindV1};
 
 use crate::{GraphMutationErrorV2, StoreErrorV1, ValidatedWorkspaceRootV1};
 
@@ -39,12 +39,14 @@ pub use classification::{
     DirectStoreClassificationV1, classify_direct_store_v1, require_destructive_generation_v1,
 };
 pub use connection::{
-    DirectPreparedGraphV1, DirectReadFailureV1, DirectReadSnapshotV1, DirectStoreV1,
-    DirectWorkspaceViewV1,
+    DirectPreparedGraphV1, DirectReadFailureV1, DirectReadSnapshotV1, DirectStoreIdentityV1,
+    DirectStoreKindInspectionV1, DirectStoreV1, DirectWorkspaceViewV1,
+    inspect_direct_store_workspace_kind_v1,
 };
 pub use maintenance::{ExclusiveMaintenanceLeaseV1, SharedMaintenanceLeaseV1};
 pub use markers::{
-    DirectMaintenanceMarkerKindV1, DirectMaintenanceMarkerV1, observe_direct_maintenance_marker_v1,
+    DirectMaintenanceMarkerKindV1, DirectMaintenanceMarkerV1, ObservedDirectMaintenanceMarkerV1,
+    observe_direct_maintenance_marker_state_v1, observe_direct_maintenance_marker_v1,
 };
 pub use predecessor::writer_predecessor_manifests_v1;
 pub use transaction::{
@@ -52,8 +54,8 @@ pub use transaction::{
     DirectRecordedOutcomeV1, DirectTransactionBoundaryV1, DirectTransactionV1,
 };
 
-pub const DIRECT_SCHEMA_GENERATION_V1: u32 = 17;
-pub const DIRECT_STORE_DDL_V1: &str = include_str!("../../../assets/specifications/sqlite-v17.sql");
+pub const DIRECT_SCHEMA_GENERATION_V1: u32 = 18;
+pub const DIRECT_STORE_DDL_V1: &str = include_str!("../../../assets/specifications/sqlite-v18.sql");
 pub(crate) const LEGACY_DIRECT_SCHEMA_GENERATION_V1: u32 = 15;
 #[cfg(any(test, feature = "test-support"))]
 const LEGACY_DIRECT_STORE_DDL: &str = include_str!("../../../assets/specifications/sqlite-v15.sql");
@@ -62,6 +64,11 @@ pub const LEGACY_EXECUTION_GROUP_STORE_GENERATION_V1: u32 = 16;
 #[cfg(any(test, feature = "test-support"))]
 pub const LEGACY_EXECUTION_GROUP_STORE_DDL_V1: &str =
     include_str!("../../../assets/specifications/sqlite-v16.sql");
+#[cfg(any(test, feature = "test-support"))]
+pub const LEGACY_XREFS_STORE_GENERATION_V1: u32 = 17;
+#[cfg(any(test, feature = "test-support"))]
+pub const LEGACY_XREFS_STORE_DDL_V1: &str =
+    include_str!("../../../assets/specifications/sqlite-v17.sql");
 pub(crate) const EXECUTION_GROUP_STORE_GENERATION_V1: u32 = DIRECT_SCHEMA_GENERATION_V1;
 pub(crate) const EXECUTION_GROUP_STORE_DDL_V1: &str = DIRECT_STORE_DDL_V1;
 pub(crate) const MAX_EXECUTION_GROUP_ATTEMPT_ROW_BYTES_V1: usize = 150_994_944;
@@ -114,6 +121,13 @@ pub enum DirectStoreErrorV1 {
     },
     SchemaMismatch,
     BindingMismatch,
+    /// Distinct workspace kind conflict under ADR-0047. Explicitly excluded from
+    /// [`Self::is_invalid_current_state`] so destructive recovery cannot wipe a
+    /// workspace whose kind disagrees with the caller's resolved workspace kind.
+    KindConflict {
+        expected: WorkspaceKindV1,
+        actual: WorkspaceKindV1,
+    },
     ExpectedWorkspaceUuidMismatch {
         expected: WorkspaceId,
         actual: WorkspaceId,

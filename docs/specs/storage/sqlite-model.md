@@ -3,25 +3,34 @@
 ## Current generation
 
 The sole production baseline is
-[`sqlite-v17.sql`](../../../assets/specifications/sqlite-v17.sql).
-[ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
-extends [ADR-0044](../../architecture-decision-records/0044-versioned-execution-groups.md)'s
-Procedure v3 and Execution Group v1 model with session-scoped correlation ref
-storage.
+[`sqlite-v18.sql`](../../../assets/specifications/sqlite-v18.sql).
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+extends [ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
+and [ADR-0044](../../architecture-decision-records/0044-versioned-execution-groups.md)
+by adding discriminated `workspace_kind` (`git_worktree` or `directory`) and
+`directory_root_fingerprint` binding to `workspace_state` while preserving all
+generation-17 execution-group and `successor_session_context_refs` tables.
 [ADR-0038](../../architecture-decision-records/0038-remove-the-daemon.md) still
 defines the direct execution boundary. `DirectStoreV1` owns initialization and
 admission. The DDL is a contract-manifest asset, so its bytes bind writer
 identity.
 
-Generation 17 declares no predecessor. Generations 1 through 16 and their
+Generation 18 declares no predecessor. Generations 1 through 17 and their
 supported legacy markers are rejected before SQLite admission, recovery, or
-shared-memory creation. The refusal keeps the original Store intact.
-Explicitly confirmed reset can create a fresh Store. To settle existing work
-in an older Store, use its original compatible writer before cutover. The frozen
-daemon-era
-[rejected-input fixture](../../../tests/fixtures/storage/daemon-era-v2dfc/generation-1-to-13-ddl.json)
+shared-memory creation. Same-filename prior-schema maintenance markers
+(`workspace-reset-marker/v1`, `workspace-removal-marker/v2`, and
+`workspace-maintenance-intent-marker/v1`) are classified before taking any
+maintenance lease (creating no lockfile or SHM) and return
+`WORKSPACE_MAINTENANCE` with `diagnose_writer` guidance directing the operator
+to finish or recover with the original writer. The refusal keeps the original
+Store intact. Explicitly confirmed reset can create a fresh Store. To settle
+existing work in an older Store, use its original compatible writer before
+cutover. The frozen daemon-era
+[rejected-input fixture](../../../tests/fixtures/storage/daemon-era-v2dfc/generation-1-to-13-ddl.json),
+the frozen
+[generation-16 fixture](../../../tests/fixtures/storage/direct-v16/generation-16-populated.sql),
 and the frozen
-[generation-16 fixture](../../../tests/fixtures/storage/direct-v16/generation-16-populated.sql)
+[generation-17 fixture and prior-schema markers](../../../tests/fixtures/storage/direct-v17/README.md)
 remain historical negative evidence.
 
 ## Relational state
@@ -55,7 +64,7 @@ one transaction. Replanning retains the closed execution history.
 
 This layout originated as a private fixture and now runs through `DirectStoreV1`.
 The test-support constructor still creates isolated fixtures with their own
-DDL-bound writer identity. Production uses the enrolled generation 17 DDL and
+DDL-bound writer identity. Production uses the enrolled generation 18 DDL and
 manifest identity. Both paths keep the workspace sequence, operational journal,
 and mutation outcomes in the Direct transaction layout. Command outcomes carry
 the exact session scope.
@@ -198,7 +207,7 @@ Continuations bind the query kind, workspace, exact session ID, location,
 revision, admitted content digest, target group execution, definition digest
 and offset.
 
-The generation-17 record encodings (carried forward from generation 16) are private Store codecs. The successor
+The generation-18 record encodings (carried forward from generations 16 and 17) are private Store codecs. The successor
 component schemas describe the separately owned wire contracts. The candidate
 checks retained row ordinals and sizes before decoding record payloads. Its
 2 MiB activation-row limit accounts for the escaped bytes of up to 128
@@ -211,13 +220,27 @@ the existing same-user trust boundary.
 
 ## Workspace and writer identity
 
-`workspace_state` holds the worktree-local UUID, role-tagged canonical Git common
-and administration path fingerprints, last validated root, committed mutation
-sequence and timestamps. Canonical-path identity follows
-[ADR-0036](../../architecture-decision-records/0036-use-canonical-git-paths-for-workspace-identity.md).
-A supported linked-worktree root move preserves those Git identities and rebinds
-the root only in a successful write transaction. UUID or canonical Git identity
-mismatch fails closed. No global registry can arbitrate another copy's UUID.
+`workspace_state` holds the workspace-local UUID, closed `workspace_kind`
+(`'git_worktree'` or `'directory'`), discriminated root fingerprints, last
+validated root, committed mutation sequence, and timestamps. A table-level
+SQLite `CHECK` constraint enforces mutual exclusivity: `git_worktree` rows
+require non-null `git_common_fingerprint` and `git_worktree_fingerprint` with
+null `directory_root_fingerprint`; `directory` rows require null Git
+fingerprints with non-null `directory_root_fingerprint`. Canonical-path
+identity follows
+[ADR-0036](../../architecture-decision-records/0036-use-canonical-git-paths-for-workspace-identity.md)
+and [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md).
+A supported linked-worktree root move preserves Git identities and rebinds the
+root only in a successful write transaction; moving or copying a `directory`
+workspace changes `directory_root_fingerprint` and fails closed with
+`WORKSPACE_ID_CONFLICT`. Opening a Store with the opposite `workspace_kind`
+fails closed before writer-digest and binding checks via a distinct typed
+`KindConflict` error excluded from `is_invalid_current_state()`, so destructive
+recovery cannot overwrite a conflicting workspace kind. Non-creating read-only
+Store kind inspection (`create = false`) reads `workspace_kind` before
+writer-digest and binding admission without creating database, WAL, SHM, or
+lockfile bytes. UUID or canonical root identity mismatch fails closed. No
+global registry can arbitrate another copy's UUID.
 
 The singleton `writer_contract` holds the creating or last-migrating manifest
 digest, generation identity and recorded time. Normal reads and writes require
@@ -231,7 +254,7 @@ reduced metadata-only patch gate cannot do so.
 The prior writer's `bug-fix-v2` version `4` reproduction-prompt update changed
 its manifest without changing its Store layout. It refused the preceding
 manifest on ordinary reads, writes and replay, including for sessions with an
-unchanged preset. The same writer binding applies within generation 17. Verify
+unchanged preset. The same writer binding applies within generation 18. Verify
 development candidates in freshly initialized isolated fixtures.
 
 Integration settings do not participate in writer, Procedure snapshot, session
@@ -283,7 +306,7 @@ later downgrade does not grant an older writer destructive authority. The bounde
 scan refuses an unresolved valid stream rather than falling back to an older
 main generation. Marker diagnosis never substitutes for destructive generation
 admission, which independently revalidates the main/WAL file identities.
-Legacy markers, generations 1–16, unsupported newer state, unknown writer,
+Legacy markers, generations 1–17, unsupported newer state, unknown writer,
 schema drift and foreign Git identity refuse ordinary reads and writes without
 modifying legacy bytes or creating SHM.
 Newer committed generations take precedence over legacy/maintenance markers and

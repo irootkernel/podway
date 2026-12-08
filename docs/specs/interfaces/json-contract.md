@@ -2,7 +2,7 @@
 
 ## Scoped direct execution
 
-Procedure v3 and Execution Group v1 define new v17 workspaces. The base
+Procedure v3 and Execution Group v1 define new v18 workspaces. The base
 contains one design anchor and a declared return placement. Starting selects
 and pins the base, and beginning creates its first attempt. A catalog default
 is available for explicit activation. It takes effect only when the current
@@ -49,10 +49,10 @@ The canonical schemas define the [cursor](../../../assets/schemas/successor-curs
 [criterion assessment](../../../assets/schemas/scoped-criterion-assessment-input-v1.schema.json),
 and [delegation acceptance](../../../assets/schemas/delegation-accept-input-v2.schema.json).
 
-The v17 writer declares no predecessor. Settle older Store work with its
-original writer. A v17 invocation rejects an older Store (generations 1–16)
+The v18 writer declares no predecessor. Settle older Store work with its
+original writer. A v18 invocation rejects an older Store (generations 1–17)
 before SQLite recovery or shared-memory creation. Explicit authorized reset can
-initialize fresh v17 state after deleting an older Store. It does not translate
+initialize fresh v18 state after deleting an older Store. It does not translate
 existing sessions, recorded items or outcomes.
 
 ## Direct CLI generation
@@ -432,7 +432,7 @@ failures emit `diagnose_writer` / `version --identity`; their closed detail
 schemas retain the earlier doctor form for compatibility and exclude legacy
 reset, maintenance retry,
 and outcome lookup recipes; error/v2 applies the same owning detail constraints.
-The generation-17 writer reports a newer Store with `workspace-schema-unsupported-details/v3`.
+The generation-18 writer reports a newer Store with `workspace-schema-unsupported-details/v4`.
 `store_schema_version` is the actual newer generation,
 `supported_store_schema_version` is this binary's generation, and `guidance`
 requests a Podway version that supports that Store. The closed object admits no
@@ -444,8 +444,8 @@ Store commands. Human output renders the same compatibility guidance.
 `contracts/contract-manifest-v2.json`, and `version --json --identity` emits
 version-result v2 inside output v4. The single-binary release verifier validates
 the complete version envelope and manifest through the canonical schema registry.
-The prior writers enrolled Store v15 and Store v16 as `store_schema`. The
-current manifest enrolls Store v17 under the same asset kind so its bytes bind
+The prior writers enrolled Store v15, Store v16, and unreleased Store v17 as `store_schema`. The
+current manifest enrolls Store v18 under the same asset kind so its bytes bind
 writer identity.
 
 [`canonicalization-v1.json`](../../../assets/specifications/canonicalization-v1.json),
@@ -481,7 +481,7 @@ No runtime deprecation warning is emitted.
 | `WORKSPACE_CONTRACT_MISMATCH` | `podway.workspace-contract-mismatch-details/v1` | `podway.workspace-contract-mismatch-details/v2` |
 
 The v15 writer's observation v5/v6 and original citation detail families are
-retained for that writer and offline verification. The v17 selector keeps the
+retained for that writer and offline verification. The v18 selector keeps the
 same three selection points.
 
 A global `--contract-generation <1|2>` option selects the generation for one

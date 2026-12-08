@@ -1240,7 +1240,7 @@ fn xrefs006_frozen_generation_16_upgrade_qualification_end_to_end() {
             );
             assert_eq!(
                 err["details"]["schema"],
-                "podway.legacy-runtime-state-unsupported-details/v3"
+                "podway.legacy-runtime-state-unsupported-details/v4"
             );
             assert_eq!(err["details"]["store_schema_version"], 16);
             assert!(
@@ -1303,7 +1303,7 @@ fn xrefs006_frozen_generation_16_upgrade_qualification_end_to_end() {
             let user_version: u32 = conn
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(user_version, 17);
+            assert_eq!(user_version, 18);
             let table_exists: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'successor_session_context_refs'",

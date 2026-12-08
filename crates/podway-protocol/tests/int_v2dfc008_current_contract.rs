@@ -106,6 +106,7 @@ fn newer_schema_errors_require_closed_compatibility_guidance_without_doctor_reci
         "podway.workspace-schema-unsupported-details/v1",
         "podway.workspace-schema-unsupported-details/v2",
         "podway.workspace-schema-unsupported-details/v3",
+        "podway.workspace-schema-unsupported-details/v4",
     ] {
         let valid = answers["fixtures"][schema].clone();
         let mut error = answers["fixtures"]["podway.error/v2"].clone();
@@ -168,6 +169,10 @@ fn older_generation_refusal_does_not_admit_the_current_generation() {
             "podway.workspace-schema-unsupported-details/v3",
             "podway.legacy-runtime-state-unsupported-details/v3",
         ),
+        (
+            "podway.workspace-schema-unsupported-details/v4",
+            "podway.legacy-runtime-state-unsupported-details/v4",
+        ),
     ] {
         let current = answers["fixtures"][newer_schema]["supported_store_schema_version"]
             .as_u64()
@@ -221,6 +226,14 @@ fn error_recovery_is_bound_to_the_required_operation() {
         ),
         (
             "podway.legacy-runtime-state-unsupported-details/v3",
+            "recovery-lookup",
+        ),
+        (
+            "podway.legacy-runtime-state-unsupported-details/v4",
+            "recovery-refresh",
+        ),
+        (
+            "podway.legacy-runtime-state-unsupported-details/v4",
             "recovery-lookup",
         ),
     ] {
@@ -676,4 +689,41 @@ fn agent001_reserved_schemas_validate_without_expanding_active_command_routes() 
             .unwrap();
         assert_eq!(entry.commands, expected_commands, "{schema}");
     }
+}
+
+#[test]
+fn dirws003_workspace_init_d02_canonical_mutation_identity_discriminates_all_four_states() {
+    use podway_core::{WorkspaceId, WorkspaceKindV1};
+    use podway_protocol::{
+        SliceCommandV1, WorkspaceInitV1, canonical_direct_slice_mutation_identity_v1,
+    };
+
+    let workspace = WorkspaceId::new("00000000-0000-4000-8000-000000000001").unwrap();
+    let mut seen = BTreeSet::new();
+    for (workspace_kind, repair, expected_kind, expected_repair) in [
+        (WorkspaceKindV1::GitWorktree, false, "git_worktree", "false"),
+        (WorkspaceKindV1::GitWorktree, true, "git_worktree", "true"),
+        (WorkspaceKindV1::Directory, false, "directory", "false"),
+        (WorkspaceKindV1::Directory, true, "directory", "true"),
+    ] {
+        let init = WorkspaceInitV1 {
+            repair,
+            workspace_kind,
+        };
+        let wire = serde_json::to_value(&init).unwrap();
+        assert_eq!(
+            wire,
+            json!({"repair": repair, "workspace_kind": expected_kind})
+        );
+        let command = SliceCommandV1::WorkspaceInit(init);
+        let canonical = canonical_direct_slice_mutation_identity_v1(&command, &workspace).unwrap();
+        assert_eq!(
+            canonical,
+            format!(
+                "{{\"command\":\"workspace.init\",\"payload\":{{\"repair\":{expected_repair},\"workspace_kind\":\"{expected_kind}\"}},\"preconditions\":{{}},\"protocol_major\":1,\"workspace_id\":\"00000000-0000-4000-8000-000000000001\"}}"
+            )
+        );
+        assert!(seen.insert(canonical));
+    }
+    assert_eq!(seen.len(), 4);
 }

@@ -48,7 +48,7 @@
     {
       "kind": "catalog",
       "path": "release/dolgorae-adapter-contract-v3.json",
-      "sha256": "sha256:b937d2c43e1bc9da249878ca36055fde6b9138d4cbb586fe7464340bf54701ab"
+      "sha256": "sha256:4aff924bb27fa880ede32b2bb57dbe41c7053eeb8513b89758d457cdb7a28ca4"
     },
     {
       "kind": "schema",
@@ -183,7 +183,7 @@
     {
       "kind": "schema",
       "path": "schemas/error-v2.schema.json",
-      "sha256": "sha256:6604275d8feca16d944bd72771e71a6fdf1c6e9e2f1e9c9e7911392a029ee8c7"
+      "sha256": "sha256:0bcbf87bf8e81ff21cf64873ac6b9623ffaa26fa59c58b9a55a8e63202d9c87e"
     },
     {
       "kind": "schema",
@@ -853,7 +853,7 @@
     {
       "kind": "catalog",
       "path": "spec/error-codes.json",
-      "sha256": "sha256:8eb4a7ca13f94d92097c425b03e83807457d22e1732ee844aec400949c2ac77b"
+      "sha256": "sha256:1a7e76f105eaad994381511e6b238a21d87785691107fbf0546d26b5585fa784"
     },
     {
       "kind": "catalog",
@@ -867,13 +867,13 @@
     },
     {
       "kind": "store_schema",
-      "path": "spec/sqlite-v17.sql",
-      "sha256": "sha256:fd35929acb2ff83d075986513cad39df1a272c44e15a82f80f0c1caa614d05a6"
+      "path": "spec/sqlite-v18.sql",
+      "sha256": "sha256:a3c42dc0decdd790cd318ec12f7ddbe705af4348dfcec578abd90b4e66a955f7"
     },
     {
       "kind": "transition_matrix",
       "path": "spec/state-transition-matrix.csv",
-      "sha256": "sha256:79f8fcc4bb485ab39020c5f862497731344a84dafc4f7c4b932ed8a936e4e880"
+      "sha256": "sha256:a2b70f15a547d632e45e660ae8ed5fca705ad58f408c92fab6523c46d0157f4d"
     },
     {
       "kind": "known_answer_fixture",
@@ -986,7 +986,7 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:a365283bebf22e3519d7dbde4c123ebac8cdc78cf0579444c15822c630a3bfa9",
+  "digest": "sha256:c2a6e6df2c81f2a6fa2ceab4b1f82ce7da09aeb02a942d4eee426305bab45c3b",
   "product": "podway",
   "product_version": "0.2.19",
   "schema_version": "podway.contract-manifest/v2"

@@ -21,8 +21,9 @@ use podway_store::{
         DirectMaintenanceMarkerKindV1 as Kind, DirectMaintenanceMarkerV1 as Marker,
         DirectMutationRequestV1, DirectOutcomeScopeV1,
         DirectStoreClassificationV1 as Classification, DirectStoreErrorV1,
-        DirectTransactionBoundaryV1, ExclusiveMaintenanceLeaseV1, classify_direct_store_v1,
-        observe_direct_maintenance_marker_v1, require_destructive_generation_v1,
+        DirectTransactionBoundaryV1, ExclusiveMaintenanceLeaseV1,
+        ObservedDirectMaintenanceMarkerV1, classify_direct_store_v1,
+        observe_direct_maintenance_marker_state_v1, require_destructive_generation_v1,
     },
 };
 use sha2::{Digest as _, Sha256};
@@ -203,6 +204,12 @@ fn reset_inner<R: GitResolverContractV1>(
         None => store,
     };
     require_destructive_generation_v1(store.layout())?;
+    if matches!(
+        observe_direct_maintenance_marker_state_v1(store.layout())?,
+        Some(ObservedDirectMaintenanceMarkerV1::PriorSchema { .. })
+    ) {
+        return Err(DirectStoreErrorV1::Maintenance.into());
+    }
     notify(
         &observer,
         DirectMaintenanceBoundaryV1::BeforeLeaseAcquisition,
@@ -592,21 +599,27 @@ fn remove_inner<R: GitResolverContractV1>(
         }
         Classification::Maintenance => {
             // Final removal can retain only its operation marker after unlinking both locks.
-            // Refuse a mismatched recovery request before recreating them;
+            // Refuse a mismatched or prior-schema marker before recreating them;
             // the exclusive lease still revalidates every marker before effects.
-            if let Some(marker) = observe_direct_maintenance_marker_v1(store.layout())? {
-                let digest = identity("workspace.remove", &request, &initial)?;
-                let value = validate_marker(
-                    &marker,
-                    "workspace.remove",
-                    &request,
-                    &initial,
-                    resolver.manifest(),
-                    &digest,
-                )?;
-                if let Some(uuid) = workspace_from_marker(&value)? {
-                    guard_workspace(&request, &uuid)?;
+            match observe_direct_maintenance_marker_state_v1(store.layout())? {
+                Some(ObservedDirectMaintenanceMarkerV1::PriorSchema { .. }) => {
+                    return Err(DirectStoreErrorV1::Maintenance.into());
                 }
+                Some(ObservedDirectMaintenanceMarkerV1::Current(marker)) => {
+                    let digest = identity("workspace.remove", &request, &initial)?;
+                    let value = validate_marker(
+                        &marker,
+                        "workspace.remove",
+                        &request,
+                        &initial,
+                        resolver.manifest(),
+                        &digest,
+                    )?;
+                    if let Some(uuid) = workspace_from_marker(&value)? {
+                        guard_workspace(&request, &uuid)?;
+                    }
+                }
+                None => {}
             }
         }
         Classification::Current => {}
@@ -649,13 +662,13 @@ fn remove_inner<R: GitResolverContractV1>(
         )?;
         time_from_marker(&value)?;
         workspace_from_marker(&value)?;
-        value["schema"] = serde_json::json!("podway.workspace-maintenance-intent-marker/v1");
+        value["schema"] = serde_json::json!("podway.workspace-maintenance-intent-marker/v2");
         value
             .as_object_mut()
             .ok_or(DirectStoreErrorV1::Unreadable)?
             .remove("phase");
         if !validate_daemon_free_document_v1(
-            "podway.workspace-maintenance-intent-marker/v1",
+            "podway.workspace-maintenance-intent-marker/v2",
             &value,
         ) {
             return Err(DirectStoreErrorV1::Unreadable.into());
@@ -879,7 +892,8 @@ fn guard_workspace(
     Ok(())
 }
 fn root_identity(worktree: &ValidatedWorktreeV1) -> serde_json::Value {
-    serde_json::json!({"root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
+    serde_json::json!({"workspace_kind":"git_worktree",
+        "root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
         "common_dir_identity":worktree.identity().common_directory_fingerprint(),
         "worktree_admin_identity":worktree.identity().worktree_administration_fingerprint()})
 }
@@ -927,9 +941,9 @@ fn make_marker(
     phase: Option<&str>,
 ) -> Result<Marker, DirectMaintenanceErrorV1> {
     let schema = match kind {
-        Kind::Intent => "podway.workspace-maintenance-intent-marker/v1",
-        Kind::Reset => "podway.workspace-reset-marker/v1",
-        Kind::Removal => "podway.workspace-removal-marker/v2",
+        Kind::Intent => "podway.workspace-maintenance-intent-marker/v2",
+        Kind::Reset => "podway.workspace-reset-marker/v2",
+        Kind::Removal => "podway.workspace-removal-marker/v3",
     };
     let mut value = serde_json::json!({"schema":schema,"operation_id":response,"idempotency_key":request.key.as_str(),
         "request_digest":digest,"response_request_id":response,"workspace_uuid":uuid,

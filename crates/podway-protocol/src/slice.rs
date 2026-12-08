@@ -2,7 +2,7 @@ use crate::IdempotencyKeyV1;
 use podway_core::{
     AttemptId, BlockerId, CheckResultExecutorV2, CheckResultInputBasisV2, CheckResultOutcomeV2,
     CheckResultValueV2, CriterionId, GraphNodeId, ItemId, OperationId, OptionId, Revision,
-    SessionId, Sha256Digest, WorkspaceId, canonicalize_json_v1,
+    SessionId, Sha256Digest, WorkspaceId, WorkspaceKindV1, canonicalize_json_v1,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -151,6 +151,7 @@ pub struct WorkspaceResetAllPreconditionsWireV1 {
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceInitV1 {
     pub repair: bool,
+    pub workspace_kind: WorkspaceKindV1,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1830,7 +1831,10 @@ pub fn canonical_direct_slice_mutation_identity_v1(
     }
 
     let (preconditions, payload) = match command {
-        SliceCommandV1::WorkspaceInit(init) => (json!({}), json!({"repair": init.repair})),
+        SliceCommandV1::WorkspaceInit(init) => (
+            json!({}),
+            json!({"repair": init.repair, "workspace_kind": init.workspace_kind.as_str()}),
+        ),
         SliceCommandV1::WorkspaceRepair(_) => (json!({}), json!({})),
         SliceCommandV1::SessionArchivePurge(purge) => (
             json!({"session_id":purge.session_id,"session_revision":purge.expected_session_revision}),

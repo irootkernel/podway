@@ -4,9 +4,11 @@ Run this independent repository cluster during every full Aquarium release-QA
 pass. Select the branch by the exact writer generations and manifests. The
 `v0.2.12` to `v0.2.13` cutover established the daemon-era refusal boundary.
 The Procedure v3 and Execution Group v1 cutover introduced a direct-to-direct
-boundary from the `v0.2.17` Procedure v2 writer (Store 15) to Store 16, and
-Store generation 17 (ADR-0046) introduces the direct-to-direct boundary from
-`v0.2.18`–`v0.2.19` (Store 16) to Store 17.
+boundary from the `v0.2.17` Procedure v2 writer (Store 15) to Store 16,
+Store generation 17 (ADR-0046) introduced the boundary from `v0.2.18`–`v0.2.19`
+(Store 16) to Store 17, and Store generation 18 (ADR-0047) sets the active
+direct-to-direct boundary refusing generations 1 through 17 (including `v0.2.17`
+Store 15, `v0.2.18`–`v0.2.19` Store 16, and unreleased generation-17 dev builds).
 Retain the frozen daemon-era coverage and verify the applicable exact
 previous-release boundary. This hands-on QA is separate from `make dist` and
 its package provenance.
@@ -101,12 +103,43 @@ release. Use the independent [explicit reset](#explicit-reset-and-exact-replay)
 and [fresh lifecycle](#fresh-lifecycle-and-deletion-boundaries) scenarios for
 applicable recovery, using the actual candidate's supported Procedure model.
 
+## Direct-to-direct boundary for Store 18
+
+Store generation 18 under
+[ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md)
+builds on generation 17's `successor_session_context_refs` layout, adds
+discriminated `workspace_kind` and `directory_root_fingerprint` binding to
+`workspace_state` alongside kind-tagged maintenance markers (`v2`/`v3`), and
+declares no predecessor. Generations 1 through 17 are refused before SQLite
+admission, recovery, or shared-memory creation (`podway.legacy-runtime-state-unsupported-details/v4`).
+Same-filename prior-schema maintenance markers (`workspace-reset-marker/v1`,
+`workspace-removal-marker/v2`, and `workspace-maintenance-intent-marker/v1`)
+are refused before lease acquisition with `WORKSPACE_MAINTENANCE` and
+`diagnose_writer` guidance, creating no lockfiles or `-shm`.
+
+The frozen authentic generation-17 development Store fixture and companion
+prior-schema interrupted-marker fixture live at
+[direct-v17](../../tests/fixtures/storage/direct-v17/README.md):
+`generation-17-populated.sql` is the authentic SQL export produced by the
+unchanged generation-17 CLI at `6e2f50165ef95b24e11f7939fc9b8d00315eb6c1`,
+while `interrupted-markers.json` freezes prior-schema marker JSON payloads
+constructed to the canonical `6e2f5016` generation-17 marker schemas.
+
+| Executing writer and input | Expected refusal |
+| --- | --- |
+| Store 18 candidate opening an authentic `v0.2.17` Store 15 | Error v2, exit `5`, `LEGACY_RUNTIME_STATE_UNSUPPORTED`, `podway.legacy-runtime-state-unsupported-details/v4`, `store_schema_version: 15`. Human stderr appends the Store 15 hints. Byte-identical main/WAL, no `-shm` created. |
+| Store 18 candidate opening an authentic `v0.2.18`–`v0.2.19` Store 16 (or replayed `generation-16-populated.sql`) | Error v2, exit `5`, `LEGACY_RUNTIME_STATE_UNSUPPORTED`, `podway.legacy-runtime-state-unsupported-details/v4`, `store_schema_version: 16`. Human stderr appends the four Store 16 hints below. Byte-identical main/WAL, no `-shm` created. |
+| Store 18 candidate opening replayed `generation-17-populated.sql` (checkpointed or WAL-only) | Error v2, exit `5`, `LEGACY_RUNTIME_STATE_UNSUPPORTED`, `podway.legacy-runtime-state-unsupported-details/v4`, `store_schema_version: 17`. Byte-identical main/WAL, no `-shm` created. |
+| Store 18 candidate opening any marker from `direct-v17/interrupted-markers.json` (alone or over `generation-17-populated.sql`) | Error v2, exit `4`, `WORKSPACE_MAINTENANCE`, `podway.workspace-maintenance-details/v2`, `diagnose_writer` recovery recipe. Zero lockfiles or `-shm` created. |
+| Verified `v0.2.18`–`v0.2.19` writer opening a successor Store 18 | Error v2, exit `5`, `WORKSPACE_SCHEMA_UNSUPPORTED`, `podway.workspace-schema-unsupported-details/v2`, actual generation `18`, supported generation `16`. Byte-identical main/WAL, no `-shm` created. |
+
 ## Direct-to-direct boundary for Store 17
 
 Store generation 17 under
 [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md)
-declares no predecessor and performs no migration. Generations 1 through 16
-are refused before SQLite admission, recovery, or shared-memory creation.
+declared no predecessor and performed no migration (superseded before
+publication by Store generation 18). Generations 1 through 16
+were refused before SQLite admission, recovery, or shared-memory creation.
 The frozen authentic generation-16 fixture lives at
 [direct-v16](../../tests/fixtures/storage/direct-v16/README.md)
 (`generation-16-populated.sql`, produced by the unchanged generation-16 CLI at
@@ -238,7 +271,7 @@ retains the same request and marker-backed recovery boundary. See the
 
 ## Fresh lifecycle and deletion boundaries
 
-For Store 17, start and begin with a supported base such as `small-change-v3`.
+For Store 18, start and begin with a supported base such as `small-change-v3`.
 Record the current anchor's plan items and activate the exact expected default
 or custom group using its current cursor, plan binding, working-copy basis,
 digest and caller key. Use an empty `prior_work` for first activation. Follow

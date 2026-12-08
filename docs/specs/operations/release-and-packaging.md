@@ -16,7 +16,7 @@ Product releases use semantic versioning. Product and contract versions are
 independent. Current public identities are `podway.output/v4`, `podway.error/v2`,
 `podway.version-result/v2`, `podway.contract-manifest/v2`, workspace configuration
 v1/v2/v3, user-config v1, Procedure v3, Execution Group v1, and direct SQLite
-generation 17. The manifest has no
+generation 18. The manifest has no
 `supported_ipc_ids`. Breaking public changes require an explicit versioned
 contract and adopted compatibility plan; there is no inferred migration promise.
 
@@ -308,21 +308,36 @@ The `v0.2.13` cutover classifies generations 1–13 and old maintenance markers 
 unsupported legacy state. Its independent upgrade QA uses frozen inputs and
 does not start or retire an installed daemon.
 
+### Store generation 18 transition
+
+Store generation 18 under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+builds on generation 17's `successor_session_context_refs` layout, adds
+discriminated `workspace_kind` and `directory_root_fingerprint` binding to
+`workspace_state` with kind-tagged maintenance markers (`v2`/`v3`), and
+declares no predecessor. It refuses Store generations 1–17 (including
+`v0.2.18`–`v0.2.19` Store 16, `v0.2.13`–`v0.2.17` Store 15, and unreleased
+generation-17 development Stores) before SQLite recovery, mutation, or SHM
+creation, emitting `LEGACY_RUNTIME_STATE_UNSUPPORTED` with
+`podway.legacy-runtime-state-unsupported-details/v4` and an
+explicit-authorization reset recipe. Same-filename prior-schema maintenance
+markers (`workspace-reset-marker/v1`, `workspace-removal-marker/v2`, and
+`workspace-maintenance-intent-marker/v1`) fail closed before lease acquisition
+with `WORKSPACE_MAINTENANCE` and `diagnose_writer` guidance. On Store 18
+input, an older `v0.2.18`–`v0.2.19` writer refuses with
+`WORKSPACE_SCHEMA_UNSUPPORTED`
+(`podway.workspace-schema-unsupported-details/v2`, actual generation 18,
+supported generation 16). Finish or abandon older sessions with their original
+writer, or confirm an unfenced `reset --all --yes` to discard history and
+initialize fresh Store 18 state.
+
 ### Store generation 17 transition
 
 Store generation 17 under
 [ADR-0046](../../architecture-decision-records/0046-record-session-correlation-refs.md)
-adds `successor_session_context_refs` outside every record digest and declares
-no predecessor. It refuses Store generations 1–16 (including `v0.2.18`–`v0.2.19`
-Store 16 and `v0.2.13`–`v0.2.17` Store 15) before SQLite recovery, mutation, or
-SHM creation, emitting `LEGACY_RUNTIME_STATE_UNSUPPORTED` with
-`podway.legacy-runtime-state-unsupported-details/v3` and an explicit-authorization
-reset recipe. On Store 17 input, an older `v0.2.18`–`v0.2.19` writer refuses
-with `WORKSPACE_SCHEMA_UNSUPPORTED`
-(`podway.workspace-schema-unsupported-details/v2`, actual generation 17,
-supported generation 16). Finish or abandon older sessions with their original
-writer, or confirm an unfenced `reset --all --yes` to discard history and
-initialize fresh Store 17 state.
+added `successor_session_context_refs` outside every record digest and declared
+no predecessor; it remained an unreleased development boundary superseded by
+Store generation 18 before publication.
 
 ### Procedure v3 direct cutover
 
@@ -331,7 +346,7 @@ Procedure v3 and Execution Group v1 writers used generation 16 and declared no p
 refusing generations 1–15 before SQLite recovery, mutation or SHM creation.
 On an authentic Store 15, those `v0.2.18`–`v0.2.19` writers emitted `LEGACY_RUNTIME_STATE_UNSUPPORTED`
 with `podway.legacy-runtime-state-unsupported-details/v2`, generation 15 and
-an explicit-authorization reset recipe (the current generation-17 writer emits `v3`). Preserve the Store to continue v2 work
+an explicit-authorization reset recipe (the current generation-18 writer emits `v4`). Preserve the Store to continue v2 work
 with the original writer. Neither presentation selector changes the model or
 converts source, sessions, retained values or outcomes. Procedure v2 source
 selected for `start` on a readable successor workspace is refused separately.

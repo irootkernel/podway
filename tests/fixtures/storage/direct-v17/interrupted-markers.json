@@ -1,0 +1,65 @@
+{
+  "contract_manifest_digest": "sha256:a365283bebf22e3519d7dbde4c123ebac8cdc78cf0579444c15822c630a3bfa9",
+  "markers": {
+    "maintenance-intent.json": {
+      "command": "workspace.init",
+      "contract_manifest_digest": "sha256:a365283bebf22e3519d7dbde4c123ebac8cdc78cf0579444c15822c630a3bfa9",
+      "created_at": "2026-12-08T10:58:02.000Z",
+      "idempotency_key": "gen17-init-interrupted-1",
+      "operation_id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+      "request_digest": "sha256:ec706a6efc7eb44e30c0928d2e3f3271db7a62d23e1e0c5c7f97cf744fc24640",
+      "response_request_id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+      "root_identity": {
+        "common_dir_identity": "sha256:597064e265254f95d57b3c9563b27159bcddeb81f777db7819bfcd0cedc356fe",
+        "root_path_bytes_base64url": "L3ByaXZhdGUvdmFyL2ZvbGRlcnMvcjcvN25tZms2MjkwejkxMG5rODBwcmYwdzY0MDAwMGduL1QvZ2VuMTctZXhwb3J0LXRhcWVlYjF2",
+        "worktree_admin_identity": "sha256:b65af1352af86f4f45f74bfdc06dbf65e32056ebcd84ec21b387fbb4dd825a2f"
+      },
+      "schema": "podway.workspace-maintenance-intent-marker/v1",
+      "workspace_uuid": "5c044cc5-31c9-44d7-b64c-0bc34dc22d8d"
+    },
+    "removal.marker": {
+      "command": "workspace.remove",
+      "contract_manifest_digest": "sha256:a365283bebf22e3519d7dbde4c123ebac8cdc78cf0579444c15822c630a3bfa9",
+      "created_at": "2026-12-08T10:58:01.000Z",
+      "idempotency_key": "gen17-remove-interrupted-1",
+      "operation_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+      "phase": "prepared",
+      "request": {
+        "force": false,
+        "workspace_uuid": "5c044cc5-31c9-44d7-b64c-0bc34dc22d8d"
+      },
+      "request_digest": "sha256:ff6bbd44f2197dc1c7f32ddfae16f86826797550f405ed4ed60e49e258f01a5b",
+      "response_request_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+      "root_identity": {
+        "common_dir_identity": "sha256:597064e265254f95d57b3c9563b27159bcddeb81f777db7819bfcd0cedc356fe",
+        "root_path_bytes_base64url": "L3ByaXZhdGUvdmFyL2ZvbGRlcnMvcjcvN25tZms2MjkwejkxMG5rODBwcmYwdzY0MDAwMGduL1QvZ2VuMTctZXhwb3J0LXRhcWVlYjF2",
+        "worktree_admin_identity": "sha256:b65af1352af86f4f45f74bfdc06dbf65e32056ebcd84ec21b387fbb4dd825a2f"
+      },
+      "schema": "podway.workspace-removal-marker/v2",
+      "workspace_uuid": "5c044cc5-31c9-44d7-b64c-0bc34dc22d8d"
+    },
+    "reset-all.marker": {
+      "command": "workspace.reset_all",
+      "contract_manifest_digest": "sha256:a365283bebf22e3519d7dbde4c123ebac8cdc78cf0579444c15822c630a3bfa9",
+      "created_at": "2026-12-08T10:58:00.000Z",
+      "idempotency_key": "gen17-reset-interrupted-1",
+      "operation_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+      "phase": "prepared",
+      "request": {
+        "force": false,
+        "workspace_uuid": "5c044cc5-31c9-44d7-b64c-0bc34dc22d8d"
+      },
+      "request_digest": "sha256:8e5b6cfc25d91d08035c3f0f9d3c11c69ecc4c123b6bc4b7473eafc1a302b48c",
+      "response_request_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+      "root_identity": {
+        "common_dir_identity": "sha256:597064e265254f95d57b3c9563b27159bcddeb81f777db7819bfcd0cedc356fe",
+        "root_path_bytes_base64url": "L3ByaXZhdGUvdmFyL2ZvbGRlcnMvcjcvN25tZms2MjkwejkxMG5rODBwcmYwdzY0MDAwMGduL1QvZ2VuMTctZXhwb3J0LXRhcWVlYjF2",
+        "worktree_admin_identity": "sha256:b65af1352af86f4f45f74bfdc06dbf65e32056ebcd84ec21b387fbb4dd825a2f"
+      },
+      "schema": "podway.workspace-reset-marker/v1",
+      "workspace_uuid": "5c044cc5-31c9-44d7-b64c-0bc34dc22d8d"
+    }
+  },
+  "provenance_commit": "6e2f50165ef95b24e11f7939fc9b8d00315eb6c1",
+  "store_schema_version": 17
+}

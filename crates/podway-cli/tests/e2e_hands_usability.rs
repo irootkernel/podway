@@ -550,7 +550,7 @@ fn scaffold_v3_admits_a_distinct_custom_procedure() {
 const LEGACY_STORE_15_WRITER_SHA256: &str =
     "c9923c6c1fee8c31e595c8163863051ebc5d62ae651c3a947b8662cd3aa927a7";
 const LEGACY_STATUS_15_JSON: &str = concat!(
-    r#"{"code":"LEGACY_RUNTIME_STATE_UNSUPPORTED","command":"session.status","details":{"markers":[],"recovery":{"action":"reset_legacy_state","argv":["podway","--json","reset","--all","--yes","--idempotency-key","<new-idempotency-key>"],"command":"workspace.reset_all","reason":"Replace <new-idempotency-key> with a fresh caller-owned key, then explicitly reset unsupported older runtime state.","requires_explicit_authorization":true},"schema":"podway.legacy-runtime-state-unsupported-details/v3","store_schema_version":15},"exit_code":5,"generated_at":"<generated_at>","message":"Older workspace state requires an explicitly confirmed reset before initializing a current Store.","request_id":"<request_id>","retryable":false,"schema":"podway.error/v2"}"#,
+    r#"{"code":"LEGACY_RUNTIME_STATE_UNSUPPORTED","command":"session.status","details":{"markers":[],"recovery":{"action":"reset_legacy_state","argv":["podway","--json","reset","--all","--yes","--idempotency-key","<new-idempotency-key>"],"command":"workspace.reset_all","reason":"Replace <new-idempotency-key> with a fresh caller-owned key, then explicitly reset unsupported older runtime state.","requires_explicit_authorization":true},"schema":"podway.legacy-runtime-state-unsupported-details/v4","store_schema_version":15},"exit_code":5,"generated_at":"<generated_at>","message":"Older workspace state requires an explicitly confirmed reset before initializing a current Store.","request_id":"<request_id>","retryable":false,"schema":"podway.error/v2"}"#,
     "\n",
 );
 

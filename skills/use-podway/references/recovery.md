@@ -117,8 +117,11 @@ and retain the original stdin order for recovery.
 
 ## Older writers
 
-The v17 writer has no declared predecessor. It refuses legacy v1–v16 Stores
-before SQLite recovery or SHM creation. Preserve them byte-for-byte. Continue
+The v18 writer has no declared predecessor. It refuses legacy v1–v17 Stores
+before SQLite recovery or SHM creation, and refuses same-filename prior-schema
+maintenance markers (`reset-marker/v1`, `removal-marker/v2`, and
+`maintenance-intent-marker/v1`) before acquiring a maintenance lease with
+`WORKSPACE_MAINTENANCE` and `diagnose_writer`. Preserve them byte-for-byte. Continue
 older work with the original writer and its exact release-tagged skill
 and contract. Match `actual_contract_manifest_digest` when that mismatch detail
 is available, and require the original binary's `version --json --identity`

@@ -159,10 +159,10 @@ impl<'store, Admit: Fn(&WorkspaceBindingV1) -> Result<()>> NativeSuccessorStore<
     }
 
     fn admit_workspace(&self, binding: &WorkspaceBindingV1, workspace: &WorkspaceId) -> Result<()> {
-        if binding.identity().workspace_uuid() != workspace {
+        if binding.workspace_uuid() != workspace {
             return Err(DirectStoreErrorV1::ExpectedWorkspaceUuidMismatch {
                 expected: workspace.clone(),
-                actual: binding.identity().workspace_uuid().clone(),
+                actual: binding.workspace_uuid().clone(),
             }
             .into());
         }

@@ -103,12 +103,20 @@ witnesses and foreign markers remain excluded.
 
 The error boundary follows the observed marker kind: an intent-only window
 reports `intent_marker`, independently of the requested command. Interrupted
-initialization gives its original-key `init` recipe, preserving `--repair`. A
-foreign writer or root remains `WORKSPACE_MAINTENANCE`; its nonrecursive
-`version --json --identity` recipe identifies the current writer and directs
-recovery to the owning writer and worktree. A predecessor intent receives that
-identity diagnosis because this writer declares no production predecessor.
-Neither case authorizes the current writer to adopt or remove the marker.
+initialization gives its original-key `init` recipe, preserving `--repair`. Current
+generation-18 maintenance markers (`workspace-maintenance-intent-marker/v2`,
+`workspace-reset-marker/v2`, and `workspace-removal-marker/v3`) replace the
+Git-only `root_identity` object with a closed `workspace_kind`-discriminated
+`root_identity` union. A foreign writer or root remains `WORKSPACE_MAINTENANCE`;
+its nonrecursive `version --json --identity` recipe identifies the current
+writer and directs recovery to the owning writer and worktree. A prior-schema
+maintenance marker (`workspace-maintenance-intent-marker/v1`,
+`workspace-reset-marker/v1`, `workspace-removal-marker/v2`) receives that
+`diagnose_writer` diagnosis using `podway.workspace-maintenance-details/v2`
+before any lease acquisition because this writer declares no production
+predecessor; any declared predecessor-migration intent uses `WriterIdentity`
+(`podway.workspace-maintenance-details/v1`). Neither case authorizes the current
+writer to adopt or remove the marker.
 
 An exact supported retry resumes its own published operation. Another request,
 key, digest, writer, root, Git identity or UUID cannot adopt it. Ordinary commands
@@ -282,7 +290,7 @@ and its original recovery authority are unchanged.
 
 ## Legacy state and installed writers
 
-Classification detects Store generations 1–16 and retired `reset.marker`,
+Classification detects Store generations 1–17 and retired `reset.marker`,
 `workspace-removal.marker`, `development-v2.marker` and `.podway/mode-switch.json`
 without writes, migration or SHM creation. It returns
 `LEGACY_RUNTIME_STATE_UNSUPPORTED` and an explicitly authorized reset recipe with

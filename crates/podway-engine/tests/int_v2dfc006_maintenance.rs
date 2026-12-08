@@ -1183,10 +1183,10 @@ fn sigkill_between_final_removal_markers_preserves_exact_retry_and_original_resp
         canonicalize_json_v1(&restored).unwrap().as_bytes(),
         restored_bytes
     );
-    assert_eq!(original["schema"], "podway.workspace-removal-marker/v2");
+    assert_eq!(original["schema"], "podway.workspace-removal-marker/v3");
     assert_eq!(
         restored["schema"],
-        "podway.workspace-maintenance-intent-marker/v1"
+        "podway.workspace-maintenance-intent-marker/v2"
     );
     assert_eq!(original["phase"], "configuration_removed");
     assert!(restored.get("phase").is_none());

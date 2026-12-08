@@ -10,7 +10,7 @@ use crate::{
         DirectWorkspaceResolutionErrorV1, DirectWorkspaceResolverV1, WorkspaceResolutionErrorV1,
     },
 };
-use podway_core::{Sha256Digest, UnixMillis, WorkspaceId, canonicalize_json_v1};
+use podway_core::{Sha256Digest, UnixMillis, WorkspaceId, WorkspaceKindV1, canonicalize_json_v1};
 use podway_git::{
     GitResolverContractV1, ValidatedWorktreeV1, WorkspaceLayoutErrorV1,
     WorkspaceLayoutInitializerV1, WorktreeSelectorV1,
@@ -25,7 +25,9 @@ use podway_store::{
     direct_store::{
         DirectMaintenanceMarkerKindV1, DirectMaintenanceMarkerV1, DirectMutationRequestV1,
         DirectOutcomeScopeV1, DirectStoreClassificationV1, DirectStoreErrorV1,
-        DirectTransactionBoundaryV1, ExclusiveMaintenanceLeaseV1, classify_direct_store_v1,
+        DirectTransactionBoundaryV1, ExclusiveMaintenanceLeaseV1,
+        ObservedDirectMaintenanceMarkerV1, classify_direct_store_v1,
+        observe_direct_maintenance_marker_state_v1,
     },
 };
 use sha2::{Digest as _, Sha256};
@@ -267,7 +269,10 @@ fn existing_mutation<R: GitResolverContractV1>(
     )?;
     let plain_init = matches!(
         &command,
-        SliceCommandV1::WorkspaceInit(WorkspaceInitV1 { repair: false })
+        SliceCommandV1::WorkspaceInit(WorkspaceInitV1 {
+            repair: false,
+            workspace_kind: WorkspaceKindV1::GitWorktree,
+        })
     );
     if plain_init
         && store.read(request.deadline, |snapshot| {
@@ -341,7 +346,10 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
     ids: &impl DirectIdSourceV1,
     observer: Option<Arc<dyn Fn(DirectTransactionBoundaryV1) + Send + Sync>>,
 ) -> Result<OutputEnvelopeV4, DirectWorkspaceErrorV1> {
-    let command = SliceCommandV1::WorkspaceInit(WorkspaceInitV1 { repair });
+    let command = SliceCommandV1::WorkspaceInit(WorkspaceInitV1 {
+        repair,
+        workspace_kind: WorkspaceKindV1::GitWorktree,
+    });
     let (candidate, store) = resolver.resolve_candidate(request.selector.clone())?;
     let classification = classify_direct_store_v1(store.layout())?;
     if let DirectStoreClassificationV1::Newer { generation } = classification {
@@ -379,6 +387,12 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
     {
         return Err(DirectStoreErrorV1::NotInitialized.into());
     }
+    if matches!(
+        observe_direct_maintenance_marker_state_v1(store.layout())?,
+        Some(ObservedDirectMaintenanceMarkerV1::PriorSchema { .. })
+    ) {
+        return Err(DirectStoreErrorV1::Maintenance.into());
+    }
     let lease = ExclusiveMaintenanceLeaseV1::acquire(store.layout(), request.deadline, true)?;
     // Runtime directory creation is monotone; re-resolve it before taking it as Git authority.
     let (candidate, _) = resolver.resolve_candidate(request.selector.clone())?;
@@ -396,7 +410,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         let value: serde_json::Value = serde_json::from_str(marker.document().as_str())
             .map_err(|_| DirectStoreErrorV1::Unreadable)?;
         if !validate_daemon_free_document_v1(
-            "podway.workspace-maintenance-intent-marker/v1",
+            "podway.workspace-maintenance-intent-marker/v2",
             &value,
         ) || value["command"] != "workspace.init"
             || value["contract_manifest_digest"] != resolver.manifest().as_str()
@@ -453,14 +467,14 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
         let workspace = ids.next_workspace_id();
         let mutation = mutation(&command, &workspace, &request.key, &request.request_id)?;
         let now = clock.now();
-        let value = serde_json::json!({"schema":"podway.workspace-maintenance-intent-marker/v1",
+        let value = serde_json::json!({"schema":"podway.workspace-maintenance-intent-marker/v2",
             "operation_id":request.request_id, "idempotency_key":request.key.as_str(),
             "request_digest":mutation.digest(), "response_request_id":request.request_id,
             "workspace_uuid":workspace, "root_identity":root_identity(&candidate),
             "contract_manifest_digest":resolver.manifest(),
             "created_at":Rfc3339MillisV1::from_unix_millis(now.get())?, "command":"workspace.init"});
         if !validate_daemon_free_document_v1(
-            "podway.workspace-maintenance-intent-marker/v1",
+            "podway.workspace-maintenance-intent-marker/v2",
             &value,
         ) {
             return Err(DirectStoreErrorV1::InvalidInput {
@@ -530,7 +544,8 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
 }
 
 fn root_identity(worktree: &ValidatedWorktreeV1) -> serde_json::Value {
-    serde_json::json!({"root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
+    serde_json::json!({"workspace_kind":"git_worktree",
+        "root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
         "common_dir_identity":worktree.identity().common_directory_fingerprint(),
         "worktree_admin_identity":worktree.identity().worktree_administration_fingerprint()})
 }

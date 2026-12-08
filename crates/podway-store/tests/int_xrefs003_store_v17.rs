@@ -245,8 +245,8 @@ fn raw_context_ref_count(db_path: &Path, session: Option<&SessionId>) -> i64 {
 }
 
 #[test]
-fn xrefs003_writer_predecessor_registry_is_empty_and_generation_is_17() {
-    assert_eq!(DIRECT_SCHEMA_GENERATION_V1, 17);
+fn xrefs003_writer_predecessor_registry_is_empty_and_generation_is_current() {
+    assert_eq!(DIRECT_SCHEMA_GENERATION_V1, 18);
     assert_eq!(LEGACY_EXECUTION_GROUP_STORE_GENERATION_V1, 16);
     assert!(LEGACY_EXECUTION_GROUP_STORE_DDL_V1.contains("PRAGMA user_version = 16;"));
     assert!(writer_predecessor_manifests_v1().next().is_none());
@@ -397,7 +397,8 @@ fn xrefs003_frozen_generation_16_fixture_refused_byte_identically_without_shm() 
 }
 
 #[test]
-fn xrefs003_generation_18_is_classified_newer_without_opening_sqlite_or_creating_shm() {
+fn xrefs003_newer_generation_is_classified_newer_without_opening_sqlite_or_creating_shm() {
+    let newer_generation = DIRECT_SCHEMA_GENERATION_V1 + 1;
     for checkpointed in [true, false] {
         let root = TempDir::new().unwrap();
         let staging = TempDir::new().unwrap();
@@ -416,9 +417,9 @@ fn xrefs003_generation_18_is_classified_newer_without_opening_sqlite_or_creating
                 .unwrap();
         }
         connection
-            .execute_batch(
-                "CREATE TABLE future_state(id INTEGER PRIMARY KEY); PRAGMA user_version = 18;",
-            )
+            .execute_batch(&format!(
+                "CREATE TABLE future_state(id INTEGER PRIMARY KEY); PRAGMA user_version = {newer_generation};"
+            ))
             .unwrap();
         if checkpointed {
             connection
@@ -443,16 +444,18 @@ fn xrefs003_generation_18_is_classified_newer_without_opening_sqlite_or_creating
 
         assert_eq!(
             classify_direct_store_v1(direct.layout()).unwrap(),
-            DirectStoreClassificationV1::Newer { generation: 18 },
+            DirectStoreClassificationV1::Newer {
+                generation: newer_generation
+            },
             "checkpointed={checkpointed}"
         );
         assert!(matches!(
             require_destructive_generation_v1(direct.layout()),
-            Err(DirectStoreErrorV1::UnsupportedGeneration { generation: 18 })
+            Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) if generation == newer_generation
         ));
         assert!(matches!(
-            direct.read::<()>(deadline(), |_| panic!("gen-18 read must not open")),
-            Err(DirectStoreErrorV1::UnsupportedGeneration { generation: 18 })
+            direct.read::<()>(deadline(), |_| panic!("newer-gen read must not open")),
+            Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) if generation == newer_generation
         ));
 
         for (path, (bytes, ino)) in tracked_files.iter().zip(before) {

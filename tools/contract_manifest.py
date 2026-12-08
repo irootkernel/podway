@@ -38,7 +38,7 @@ STATIC_ASSETS = {
     "spec/error-codes.json": "catalog",
     "spec/read-profile-v1.json": "catalog",
     "spec/retired-commands-v1.json": "catalog",
-    "spec/sqlite-v17.sql": "store_schema",
+    "spec/sqlite-v18.sql": "store_schema",
     "spec/state-transition-matrix.csv": "transition_matrix",
     "spec/canonicalization-v1.json": "canonicalization_rules",
 }

@@ -585,19 +585,46 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
     observed_boundary: &mut &'static str,
 ) -> Result<Option<DirectMaintenanceRecoveryV1>, DirectExecutionErrorV1> {
     let (worktree, store) = resolver.resolve_candidate(selector)?;
-    let Some(marker) =
-        podway_store::direct_store::observe_direct_maintenance_marker_v1(store.layout())?
-    else {
-        if podway_store::direct_store::classify_direct_store_v1(store.layout())?
-            == podway_store::direct_store::DirectStoreClassificationV1::Missing
-        {
-            resolver.revalidate_candidate(&worktree)?;
-            return Ok(Some(DirectMaintenanceRecoveryV1::WriterIdentity {
-                boundary: "maintenance_lock",
-                reason: "Inspect writer identity without opening a Store. Wait for the maintenance owner to finish, then retry the original request with its key and fences.",
-            }));
+    let marker = match podway_store::direct_store::observe_direct_maintenance_marker_state_v1(
+        store.layout(),
+    )? {
+        Some(podway_store::direct_store::ObservedDirectMaintenanceMarkerV1::Current(marker)) => {
+            marker
         }
-        return Ok(None);
+        Some(podway_store::direct_store::ObservedDirectMaintenanceMarkerV1::PriorSchema {
+            kind,
+            ..
+        }) => {
+            let boundary = match kind {
+                podway_store::direct_store::DirectMaintenanceMarkerKindV1::Intent => {
+                    "intent_marker"
+                }
+                podway_store::direct_store::DirectMaintenanceMarkerKindV1::Reset => "reset_marker",
+                podway_store::direct_store::DirectMaintenanceMarkerKindV1::Removal => {
+                    "removal_marker"
+                }
+            };
+            *observed_boundary = boundary;
+            resolver.revalidate_candidate(&worktree)?;
+            return Ok(Some(
+                DirectMaintenanceRecoveryV1::PriorSchemaWriterIdentity {
+                    boundary,
+                    reason: "Prior-schema maintenance marker requires its original Podway writer. Inspect writer identity with version --identity and finish or recover with the original writer and workspace.",
+                },
+            ));
+        }
+        None => {
+            if podway_store::direct_store::classify_direct_store_v1(store.layout())?
+                == podway_store::direct_store::DirectStoreClassificationV1::Missing
+            {
+                resolver.revalidate_candidate(&worktree)?;
+                return Ok(Some(DirectMaintenanceRecoveryV1::WriterIdentity {
+                    boundary: "maintenance_lock",
+                    reason: "Inspect writer identity without opening a Store. Wait for the maintenance owner to finish, then retry the original request with its key and fences.",
+                }));
+            }
+            return Ok(None);
+        }
     };
     let value: serde_json::Value = serde_json::from_str(marker.document().as_str())
         .map_err(|_| DirectStoreErrorV1::Unreadable)?;
@@ -617,6 +644,7 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
     if value["contract_manifest_digest"] != resolver.manifest().as_str()
         || value["root_identity"]
             != serde_json::json!({
+            "workspace_kind":"git_worktree",
             "root_path_bytes_base64url":worktree.roots().worktree_root().path_bytes_base64url().as_str(),
             "common_dir_identity":worktree.identity().common_directory_fingerprint(),
             "worktree_admin_identity":worktree.identity().worktree_administration_fingerprint()})
@@ -677,23 +705,35 @@ fn observe_maintenance_snapshot<R: GitResolverContractV1>(
             )
             .map_err(|_| DirectStoreErrorV1::Unreadable)?;
             let mut matched = None;
-            for repair in [false, true] {
-                let command = podway_protocol::SliceCommandV1::WorkspaceInit(
-                    podway_protocol::WorkspaceInitV1 { repair },
-                );
-                let canonical = podway_protocol::canonical_direct_slice_mutation_identity_v1(
-                    &command, &workspace,
-                )
-                .map_err(|_| DirectStoreErrorV1::Unreadable)?;
-                if value["request_digest"]
-                    == format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()))
-                {
-                    matched = Some(repair);
-                    break;
+            'search: for workspace_kind in [
+                podway_core::WorkspaceKindV1::GitWorktree,
+                podway_core::WorkspaceKindV1::Directory,
+            ] {
+                for repair in [false, true] {
+                    let command = podway_protocol::SliceCommandV1::WorkspaceInit(
+                        podway_protocol::WorkspaceInitV1 {
+                            repair,
+                            workspace_kind,
+                        },
+                    );
+                    let canonical = podway_protocol::canonical_direct_slice_mutation_identity_v1(
+                        &command, &workspace,
+                    )
+                    .map_err(|_| DirectStoreErrorV1::Unreadable)?;
+                    if value["request_digest"]
+                        == format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()))
+                    {
+                        matched = Some((workspace_kind, repair));
+                        break 'search;
+                    }
                 }
             }
-            let repair = matched.ok_or(DirectStoreErrorV1::Unreadable)?;
-            Some(DirectMaintenanceRecoveryV1::Init { key, repair })
+            let (workspace_kind, repair) = matched.ok_or(DirectStoreErrorV1::Unreadable)?;
+            Some(DirectMaintenanceRecoveryV1::Init {
+                key,
+                repair,
+                workspace_kind,
+            })
         }
         Some("workspace.migrate") => Some(DirectMaintenanceRecoveryV1::WriterIdentity {
             boundary,

@@ -1629,7 +1629,7 @@ gaori --json run --tag rust --tag unit -- cargo test --locked -p podway-engine -
 ```
 
 The parent starts its current `int_suite` executable with an exact child test
-filter and an explicit fixture request. Each child opens its own generation-17
+filter and an explicit fixture request. Each child opens its own generation-18
 Store connection in an owned, standalone Git fixture. The ordinary child test
 returns immediately without that request. The parent reports the executable
 digest, database generation, writer identity and canonical DDL digest.
@@ -2048,28 +2048,56 @@ conformance checks remain part of `make test`. These results do not prove group
 persistence, concurrent activation, process recovery, history paging or product
 CLI availability.
 
-## Store generation 17 and frozen generation-16 checks
+## Store generation 18 and frozen generation-17 checks (`DIRWS-003`)
 
-Store generation 17 ([ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md))
-adds `successor_session_context_refs` outside every record digest and refuses
+Store generation 18 ([ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md))
+builds on generation 17's `successor_session_context_refs`, adds discriminated
+`workspace_kind` and `directory_root_fingerprint` binding to `workspace_state`,
+adopts kind-tagged maintenance markers (`v2`/`v3`), and refuses Store generations
+1 through 17 (`podway.legacy-runtime-state-unsupported-details/v4`) as well as
+prior-schema maintenance markers (`podway.workspace-maintenance-details/v2` with
+`diagnose_writer`) without opening SQLite or creating `-shm` or lockfiles.
+
+- Store `int_dirws003_store_v18` (registered in `podway-store::int_suite`)
+  verifies the empty predecessor registry, discriminated `workspace_state`
+  `CHECK` enforcement, byte-identical no-SHM refusal of the frozen
+  [generation-17 fixture](../../tests/fixtures/storage/direct-v17/README.md) in
+  both checkpointed main-header and WAL-only layouts, `KindConflict` exclusion from
+  `is_invalid_current_state()`, non-creating read-only Store kind inspection
+  (`create = false`) before writer/binding admission, kind-tagged markers (`v2`/`v3`),
+  1 MiB marker-size cap, prior-schema marker refusal before lease acquisition,
+  and `NativeSuccessorStore` UUID-mismatch error paths without panicking.
+- CLI `e2e_dirws003_store_v18` (registered in `podway-cli::e2e_suite`) runs the
+  real binary against the replayed generation-17 fixture (checkpointed and
+  WAL-only), generation-19 inputs (`podway.workspace-schema-unsupported-details/v4`),
+  prior-schema markers (`podway.workspace-maintenance-details/v2` with
+  `diagnose_writer`), combined generation-17 Store + prior-schema marker
+  precedence, `KindConflict` refusal (`WORKSPACE_ID_CONFLICT`), and kind-tagged
+  `v2`/`v3` reset/remove crash recovery.
+
+## Historical Store generation 17 and frozen generation-16 checks
+
+Before Store generation 18 superseded it under ADR-0047, Store generation 17 ([ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md))
+added `successor_session_context_refs` outside every record digest and refused
 Store generations 1 through 16 before SQLite admission, recovery, or
 shared-memory creation.
 
 - Store `int_xrefs003_store_v17` (registered in `podway-store::int_suite`)
   verifies the empty predecessor registry, byte-identical no-SHM refusal of the
   frozen [generation-16 fixture](../../tests/fixtures/storage/direct-v16/README.md)
-  in both checkpointed main-header and WAL-only layouts, newer generation 18
+  in both checkpointed main-header and WAL-only layouts, newer generation
   refusal, ordered 0/1/16 correlation-ref persistence, digest invariance, SQL
   constraint and fail-closed corruption handling, survival across archival, and
   cascade deletion across replacement deletion, session reset, archive purge,
   runtime reset, and workspace removal.
 - CLI `e2e_xrefs003_store_v17` (registered in `podway-cli::e2e_suite`) runs the
-  real binary against the replayed generation-16 fixture in both layouts for
+  real binary against the replayed generation-16 fixture (now refused alongside
+  generation 17 with generation-18 refusal details `v4`) in both layouts for
   `--json status`, `--contract-generation 2 --json status`, and human `status`,
   confirming exit 5, `LEGACY_RUNTIME_STATE_UNSUPPORTED`,
-  `podway.legacy-runtime-state-unsupported-details/v3`, `store_schema_version: 16`,
+  `podway.legacy-runtime-state-unsupported-details/v4`, `store_schema_version: 16`,
   generation-16 human hints, unchanged `.podway` bytes, zero `-shm` creation,
-  explicit `reset --all --yes` recovery to a working generation-17 Store, and
+  explicit `reset --all --yes` recovery to a working Store, and
   `xrefs003_cli_runtime_reset_and_workspace_remove_destroy_context_refs` proving
   real CLI `reset --all --yes` and `workspace remove --force --yes` destroy
   recorded current and archived `successor_session_context_refs` rows.
@@ -2180,7 +2208,7 @@ reset cascade removal is separately covered at Store level by
 frozen [generation-16 fixture](../../tests/fixtures/storage/direct-v16/README.md)
 in both checkpointed main-header and WAL-only layouts inside standalone Git
 worktrees containing tracked and untracked sentinel files. It confirms exit 5
-`LEGACY_RUNTIME_STATE_UNSUPPORTED` with `v3` details
+`LEGACY_RUNTIME_STATE_UNSUPPORTED` with `v4` details
 (`store_schema_version: 16`), generation-16 human hints, unchanged `.podway`
 bytes, zero `-shm` creation, and untouched sentinel files across human
 `status`, `--contract-generation 2 --json observe`, `--json context show`, and
@@ -2188,7 +2216,7 @@ bytes, zero `-shm` creation, and untouched sentinel files across human
 (verifying a fresh workspace UUID distinct from the generation-16 fixture,
 byte-identical exact replay, preserved `.podway/config.yaml` and
 `.podway/.gitignore`, and `SESSION_NOT_FOUND` before any new start) to a
-generation-17 Store (`PRAGMA user_version = 17`) and fresh ref recording
+generation-18 Store (`PRAGMA user_version = 18`) and fresh ref recording
 verified through `context show` in both Contract Generation 1 and Generation 2.
 
 The isolated release-profile binary qualification check runs in an owned

@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use podway_core::{DomainError, SessionLifecycle};
+use podway_core::{DomainError, SessionLifecycle, WorkspaceKindV1};
 use podway_protocol::{
     CommandNameV1, ContractGenerationV1, ErrorCodeV1, ErrorEnvelopeInputV2, ErrorEnvelopeV2,
     ExitCodeV1, ProtocolError, RecoveryRecipeV2, RequestIdV1, Rfc3339MillisV1,
@@ -48,6 +48,7 @@ pub enum DirectMaintenanceRecoveryV1 {
     Init {
         key: IdempotencyKeyV1,
         repair: bool,
+        workspace_kind: WorkspaceKindV1,
     },
     Reset {
         boundary: &'static str,
@@ -61,6 +62,10 @@ pub enum DirectMaintenanceRecoveryV1 {
         force: bool,
     },
     WriterIdentity {
+        boundary: &'static str,
+        reason: &'static str,
+    },
+    PriorSchemaWriterIdentity {
         boundary: &'static str,
         reason: &'static str,
     },
@@ -593,24 +598,46 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
     match error {
         E::NotInitialized => simple("WORKSPACE_NOT_INITIALIZED"),
         E::Maintenance => {
-            let (boundary, recipe) = match &context.maintenance {
-                Some(DirectMaintenanceRecoveryV1::Init { key, repair }) => {
-                    let mut argv = vec!["podway", "--json", "init"];
-                    if *repair {
-                        argv.push("--repair");
+            let (schema, boundary, recipe) = match &context.maintenance {
+                Some(DirectMaintenanceRecoveryV1::Init {
+                    key,
+                    repair,
+                    workspace_kind,
+                }) => match workspace_kind {
+                    WorkspaceKindV1::GitWorktree => {
+                        let mut argv = vec!["podway", "--json", "init"];
+                        if *repair {
+                            argv.push("--repair");
+                        }
+                        argv.extend(["--idempotency-key", key.as_str()]);
+                        (
+                            "podway.workspace-maintenance-details/v1",
+                            "intent_marker",
+                            json!({"action":"resume_maintenance","command":"workspace.init",
+                            "argv":argv,"reason":"Restore valid worktree configuration if needed, then resume initialization with its original idempotency key.","requires_explicit_authorization":true}),
+                        )
                     }
-                    argv.extend(["--idempotency-key", key.as_str()]);
-                    (
-                        "intent_marker",
-                        json!({"action":"resume_maintenance","command":"workspace.init",
-                        "argv":argv,"reason":"Restore valid worktree configuration if needed, then resume initialization with its original idempotency key.","requires_explicit_authorization":true}),
-                    )
-                }
+                    WorkspaceKindV1::Directory => {
+                        let mut argv =
+                            vec!["podway", "--json", "init", "--workspace-kind", "directory"];
+                        if *repair {
+                            argv.push("--repair");
+                        }
+                        argv.extend(["--idempotency-key", key.as_str()]);
+                        (
+                            "podway.workspace-maintenance-details/v2",
+                            "intent_marker",
+                            json!({"action":"resume_maintenance","command":"workspace.init",
+                            "argv":argv,"reason":"Resume the interrupted standalone directory workspace initialization with its original idempotency key and explicit --workspace <PATH>.","requires_explicit_authorization":true}),
+                        )
+                    }
+                },
                 Some(DirectMaintenanceRecoveryV1::Reset {
                     boundary,
                     key,
                     workspace,
                 }) => (
+                    "podway.workspace-maintenance-details/v1",
                     *boundary,
                     json!({
                     "action":"resume_maintenance","command":"workspace.reset_all",
@@ -622,7 +649,7 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                     key,
                     workspace,
                     force,
-                }) => (*boundary, {
+                }) => ("podway.workspace-maintenance-details/v1", *boundary, {
                     let mut argv = maintenance_argv(true, key, workspace.as_ref(), *force);
                     let reason = if workspace.is_none() || !force {
                         argv = vec!["podway".into(), "workspace".into(), "remove".into()];
@@ -645,21 +672,35 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                     "action":"resume_maintenance","command":"workspace.remove",
                     "argv":argv,"reason":reason,"requires_explicit_authorization":true})
                 }),
-                Some(DirectMaintenanceRecoveryV1::WriterIdentity { boundary, reason }) => {
-                    (*boundary, diagnose_writer(reason))
-                }
-                None => ("maintenance_lock", {
-                    let mut recipe = refresh();
-                    recipe["reason"] = json!(
-                        "Wait for the maintenance owner to finish, then read the current committed state before retrying."
-                    );
-                    recipe
-                }),
+                Some(DirectMaintenanceRecoveryV1::WriterIdentity { boundary, reason }) => (
+                    "podway.workspace-maintenance-details/v1",
+                    *boundary,
+                    diagnose_writer(reason),
+                ),
+                Some(DirectMaintenanceRecoveryV1::PriorSchemaWriterIdentity {
+                    boundary,
+                    reason,
+                }) => (
+                    "podway.workspace-maintenance-details/v2",
+                    *boundary,
+                    diagnose_writer(reason),
+                ),
+                None => (
+                    "podway.workspace-maintenance-details/v1",
+                    "maintenance_lock",
+                    {
+                        let mut recipe = refresh();
+                        recipe["reason"] = json!(
+                            "Wait for the maintenance owner to finish, then read the current committed state before retrying."
+                        );
+                        recipe
+                    },
+                ),
             };
             Presentation {
                 message_suffix: None,
                 code: "WORKSPACE_MAINTENANCE",
-                details: json!({"schema":"podway.workspace-maintenance-details/v1",
+                details: json!({"schema":schema,
                 "boundary":boundary,"timeout_ms":context.timeout_ms,"recovery":recipe}),
             }
         }
@@ -677,7 +718,7 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
             code: "LEGACY_RUNTIME_STATE_UNSUPPORTED",
             details: json!({
             "schema": if context.successor_store {
-                "podway.legacy-runtime-state-unsupported-details/v3"
+                "podway.legacy-runtime-state-unsupported-details/v4"
             } else {
                 "podway.legacy-runtime-state-unsupported-details/v1"
             }, "store_schema_version":generation,
@@ -695,7 +736,7 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
                 code: "WORKSPACE_SCHEMA_UNSUPPORTED",
                 details: json!({
                     "schema": if context.successor_store {
-                        "podway.workspace-schema-unsupported-details/v3"
+                        "podway.workspace-schema-unsupported-details/v4"
                     } else {
                         "podway.workspace-schema-unsupported-details/v1"
                     },
@@ -729,6 +770,15 @@ fn store(error: &DirectStoreErrorV1, context: &DirectErrorContextV1) -> Presenta
             }
         },
         E::BindingMismatch => simple("WORKSPACE_ID_CONFLICT"),
+        E::KindConflict { expected, actual } => {
+            let guidance = match (expected, actual) {
+                (WorkspaceKindV1::GitWorktree, WorkspaceKindV1::Directory) => {
+                    "This root contains both .git metadata and a standalone directory workspace. Do not run reset --all; remove the unintended .git entry to restore standalone directory workspace access. If a Git worktree was intended instead, keep .git and update .podway/config.yaml or remove the misplaced .podway/ directory."
+                }
+                _ => "Workspace kind conflicts with the stored workspace state.",
+            };
+            simple("WORKSPACE_ID_CONFLICT").with_message_suffix(guidance)
+        }
         E::ExpectedWorkspaceUuidMismatch { expected, actual } => workspace(expected, actual),
         E::IdempotencyKeyReused => Presentation {
             message_suffix: None,
@@ -1190,7 +1240,20 @@ pub fn render_direct_error_v1(
             json!({"schema":"podway.internal-error-details/v2","diagnostic_id":context.request_id});
     }
     if let Some(value) = presentation.details.get("recovery") {
-        RecoveryRecipeV2::from_value(value.clone())?;
+        if presentation.details.get("schema").and_then(Value::as_str)
+            == Some("podway.workspace-maintenance-details/v2")
+        {
+            if !podway_protocol::validate_daemon_free_document_v1(
+                "podway.workspace-maintenance-details/v2",
+                &presentation.details,
+            ) {
+                return Err(ProtocolError::InvalidErrorDetails {
+                    code: presentation.code.to_owned(),
+                });
+            }
+        } else {
+            RecoveryRecipeV2::from_value(value.clone())?;
+        }
     }
     static CATALOG: OnceLock<Value> = OnceLock::new();
     let catalog = CATALOG.get_or_init(|| {

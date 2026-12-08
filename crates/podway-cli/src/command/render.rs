@@ -1031,6 +1031,7 @@ mod tests {
             (Some(14), unknown_writer, None),
             (Some(15), store_15_writer, Some(store_15_observe)),
             (Some(16), store_16_writer, Some(store_16_observe)),
+            (Some(17), unknown_writer, None),
             (None, unknown_writer, None),
         ] {
             let error = podway_protocol::ErrorEnvelopeV2::from_value(json!({
@@ -1043,7 +1044,7 @@ mod tests {
                 "retryable":false,
                 "exit_code":5,
                 "details":{
-                    "schema":"podway.legacy-runtime-state-unsupported-details/v3",
+                    "schema":"podway.legacy-runtime-state-unsupported-details/v4",
                     "store_schema_version":generation,
                     "markers":[],
                     "recovery":{
@@ -1093,10 +1094,10 @@ mod tests {
             "retryable":false,
             "exit_code":5,
             "details":{
-                "schema":"podway.workspace-schema-unsupported-details/v3",
-                "store_schema_version":18,
-                "supported_store_schema_version":17,
-                "guidance":"Use a Podway version that supports Store generation 18. This binary supports generation 17 and cannot open, reset or remove this newer Store.",
+                "schema":"podway.workspace-schema-unsupported-details/v4",
+                "store_schema_version":19,
+                "supported_store_schema_version":18,
+                "guidance":"Use a Podway version that supports Store generation 19. This binary supports generation 18 and cannot open, reset or remove this newer Store.",
             },
         }))
         .unwrap();
@@ -1106,7 +1107,7 @@ mod tests {
             String::from_utf8(stderr).unwrap(),
             concat!(
                 "error: WORKSPACE_SCHEMA_UNSUPPORTED: The Store generation is newer than this Podway supports.\n",
-                "hint: Use a Podway version that supports Store generation 18. This binary supports generation 17 and cannot open, reset or remove this newer Store.\n",
+                "hint: Use a Podway version that supports Store generation 19. This binary supports generation 18 and cannot open, reset or remove this newer Store.\n",
             )
         );
     }

@@ -465,7 +465,7 @@ fn initialize_fixture(
         .map_err(|_| corrupt("candidate fixture clock is outside SQLite range"))?;
     // Candidate binding uses exact workspace/root identity and fixture-only Git fingerprints.
     transaction.execute(
-        "INSERT INTO workspace_state VALUES (1, ?1, ?2, ?2, ?3, 0, ?4, ?4)",
+        "INSERT INTO workspace_state (singleton, workspace_uuid, workspace_kind, git_common_fingerprint, git_worktree_fingerprint, directory_root_fingerprint, last_validated_root, next_workspace_sequence, created_at_ms, updated_at_ms) VALUES (1, ?1, 'git_worktree', ?2, ?2, NULL, ?3, 0, ?4, ?4)",
         params![
             workspace.as_str(),
             initial.base_digest().as_str(),
@@ -576,7 +576,7 @@ impl<'transaction, 'connection> CandidateExecutionTransaction<'transaction, 'con
         Ok(Self {
             transaction,
             root,
-            workspace: binding.identity().workspace_uuid(),
+            workspace: binding.workspace_uuid(),
             session,
             verify_progress: verify_progress.map(|verify| (binding, verify)),
             task_title: Some(metadata.task_title),

@@ -8,7 +8,7 @@ outside Podway and retain their actual outputs.
 
 Use the examples in an owned Git fixture with a verified successor CLI. The
 example group requires Procedure v3, Execution Group v1 and a compatible
-Store-generation-17 writer. A previous Procedure v2 writer cannot execute it.
+Store-generation-18 writer. A previous Procedure v2 writer cannot execute it.
 Both output presentation generations use the same successor model. The commands
 below use generation 2. [CLI specification](../specs/interfaces/cli-specification.md)
 

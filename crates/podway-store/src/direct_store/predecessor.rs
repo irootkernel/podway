@@ -226,11 +226,7 @@ impl DirectStoreV1 {
         }
         super::connection::verify_declared_schema(connection, predecessor.ddl)?;
         let binding = super::connection::read_binding(connection)?;
-        if binding.identity().common_dir_identity() != &self.common
-            || binding.identity().worktree_admin_identity() != &self.admin
-        {
-            return Err(DirectStoreErrorV1::BindingMismatch);
-        }
+        self.matches_binding(&binding)?;
         Ok(())
     }
 }

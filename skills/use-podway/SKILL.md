@@ -23,7 +23,7 @@ deletion advisory below apply only to explicitly authorized session operations.
 1. Resolve the owning Git worktree and `.podway/config.yaml`. Read `podway
    version --json --identity` and match the exact build and contract manifest to
    the applicable source or release. This edition requires Procedure v3,
-   Execution Group v1 and Store generation 17. To continue older work use its
+   Execution Group v1 and Store generation 18. To continue older work use its
    original writer and guidance. See [recovery](references/recovery.md#older-writers).
 2. Run `podway --contract-generation 2 --worktree <absolute-root> --json observe`.
    Require `podway.output/v4` with `result.schema` equal to

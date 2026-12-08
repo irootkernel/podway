@@ -70,7 +70,8 @@ def stored(worktree):
             outcomes = {row[0]:{'request_digest':row[1], 'command':row[2], 'sequence':row[3],
                                  'response_json':row[6], 'response_sha256':sha(row[6].encode())}
                         for row in tables['mutation_outcomes']}
-            result = {'tables':tables, 'sequence':tables['workspace_state'][0][5],
+            result = {'tables':tables,
+                      'sequence':connection.execute('SELECT next_workspace_sequence FROM workspace_state WHERE singleton=1').fetchone()[0],
                       'writer':tables['writer_contract'], 'snapshots':tables.get('successor_definitions', tables.get('v2_procedure_snapshots')),
                       'outcomes':outcomes, 'schema_version':connection.execute('PRAGMA user_version').fetchone()[0]}
     assert not Path(directory).exists()

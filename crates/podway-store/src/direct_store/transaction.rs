@@ -527,7 +527,7 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
         Ok(v2_delegation::receipt_snapshot_connection_v1(
             self.transaction,
             graph,
-            self.binding.identity().workspace_uuid(),
+            self.binding.workspace_uuid(),
             v2_delegation::DelegationReadinessAcquisitionV1::PointQuery,
         )?)
     }
@@ -727,7 +727,7 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
             })?;
         v2_delegation::validate_acceptance_v1(
             current,
-            self.binding.identity().workspace_uuid(),
+            self.binding.workspace_uuid(),
             expected_package_digest,
             receipt,
         )?;
@@ -736,7 +736,7 @@ impl<Clock: FnOnce() -> UnixMillis> DirectTransactionV1<'_, '_, Clock> {
             self.transaction,
             receipt,
             next,
-            self.binding.identity().workspace_uuid(),
+            self.binding.workspace_uuid(),
         )?;
         Ok(())
     }
@@ -1012,8 +1012,39 @@ impl DirectStoreV1 {
         // pure preparation is complete before bootstrap is entered.
         let now = clock();
         let millis = sqlite_time(now)?;
-        transaction.execute("INSERT INTO workspace_state (singleton,workspace_uuid,git_common_fingerprint,git_worktree_fingerprint,last_validated_root,next_workspace_sequence,created_at_ms,updated_at_ms) VALUES(1,?1,?2,?3,?4,0,?5,?5)",
-            params![workspace.as_str(), self.common.as_str(), self.admin.as_str(), self.layout.root().as_encoded(), millis])?;
+        if self.layout.schema.generation == super::LEGACY_DIRECT_SCHEMA_GENERATION_V1 {
+            let super::DirectStoreIdentityV1::GitWorktree { common, admin } =
+                &self.expected_identity
+            else {
+                return Err(DirectStoreErrorV1::InvalidInput {
+                    reason: "legacy Store generation supports git_worktree only",
+                });
+            };
+            transaction.execute(
+                "INSERT INTO workspace_state (singleton,workspace_uuid,git_common_fingerprint,git_worktree_fingerprint,last_validated_root,next_workspace_sequence,created_at_ms,updated_at_ms) VALUES(1,?1,?2,?3,?4,0,?5,?5)",
+                params![workspace.as_str(), common.as_str(), admin.as_str(), self.layout.root().as_encoded(), millis],
+            )?;
+        } else {
+            let (kind, common, admin, dir_root): (&str, Option<&str>, Option<&str>, Option<&str>) =
+                match &self.expected_identity {
+                    super::DirectStoreIdentityV1::GitWorktree { common, admin } => (
+                        podway_core::WorkspaceKindV1::GitWorktree.as_str(),
+                        Some(common.as_str()),
+                        Some(admin.as_str()),
+                        None,
+                    ),
+                    super::DirectStoreIdentityV1::Directory { directory_root } => (
+                        podway_core::WorkspaceKindV1::Directory.as_str(),
+                        None,
+                        None,
+                        Some(directory_root.as_str()),
+                    ),
+                };
+            transaction.execute(
+                "INSERT INTO workspace_state (singleton,workspace_uuid,workspace_kind,git_common_fingerprint,git_worktree_fingerprint,directory_root_fingerprint,last_validated_root,next_workspace_sequence,created_at_ms,updated_at_ms) VALUES(1,?1,?2,?3,?4,?5,?6,0,?7,?7)",
+                params![workspace.as_str(), kind, common, admin, dir_root, self.layout.root().as_encoded(), millis],
+            )?;
+        }
         transaction.execute(
             "INSERT INTO writer_contract VALUES(1,?1,?2,?3)",
             params![self.manifest.as_str(), generation_id, millis],

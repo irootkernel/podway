@@ -4,7 +4,8 @@
 - `authoring-diagnostics.json`: stable authoring-time diagnostic catalog with ambiguity-based option replacements.
 - `command-catalog.yaml`: command classification, direct execution behavior, and preconditions.
 - `read-profile-v1.json`: cockpit read selectors, active and reserved result families, legacy local reads, and static per-code action classes under [ADR-0045](../../docs/architecture-decision-records/0045-declare-the-cockpit-read-profile.md).
-- `sqlite-v17.sql`: current Direct Store layout for scoped execution and session correlation refs under [ADR-0046](../../docs/architecture-decision-records/0046-record-session-correlation-refs.md).
+- `sqlite-v18.sql`: current Direct Store layout for scoped execution, session correlation refs, and discriminated workspace kinds under [ADR-0047](../../docs/architecture-decision-records/0047-standalone-directory-workspaces.md).
+- `sqlite-v17.sql`: prior Direct writer layout retained for explicit compatibility fixtures.
 - `sqlite-v16.sql`: prior Direct writer layout retained for explicit compatibility fixtures.
 - `sqlite-v15.sql`: prior Direct writer layout retained for explicit compatibility fixtures.
 - `state-transition-matrix.csv`: compact transition reference.

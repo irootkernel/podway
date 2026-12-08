@@ -47,7 +47,7 @@
       "proof": {
         "failpoint": "MarkerPublished, RuntimeCleared, PhaseAdvanced, BeforeFinalRemoval, AfterFirstRemovalMarker, AfterLastRemovalMarker, and DirectoriesRemoved",
         "test": "crates/podway-cli/tests/e2e_v2dfc007_direct_cli.rs::removal_resumes_after_sigkill_through_final_marker_retirement",
-        "termination": "Seven actual generation-17 CLI child SIGKILLs, one at each named remove boundary before successful output",
+        "termination": "Seven actual generation-18 CLI child SIGKILLs, one at each named remove boundary before successful output",
         "recovery": "A fresh CLI invocation with the exact original workspace UUID, remove request, and key succeeds at each stage and observes final namespace absence",
         "invariant": "The Git config bytes are unchanged and the .podway namespace is removed after recovery",
         "source_locator": "crates/podway-engine/src/direct_maintenance.rs::remove_inner"
@@ -113,8 +113,8 @@
       "proof": {
         "failpoint": "BeforeBegin",
         "test": "crates/podway-engine/tests/int_v2dfc006_crashes.rs::successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recovery",
-        "termination": "One actual child SIGKILL at generation-17 BeforeBegin, four owned children across DE01–DE04",
-        "recovery": "Fresh v17 Store and Direct lookup see the original cursor, item and sequence with no outcome; same-key retry commits once and subsequent replay returns the recorded success",
+        "termination": "One actual child SIGKILL at generation-18 BeforeBegin, four owned children across DE01–DE04",
+        "recovery": "Fresh v18 Store and Direct lookup see the original cursor, item and sequence with no outcome; same-key retry commits once and subsequent replay returns the recorded success",
         "invariant": "An interrupted uncommitted scoped item mutation has no visible state or outcome",
         "source_locator": "crates/podway-engine/src/successor_execution/native_items.rs::dispatch_successor_write"
       }
@@ -124,8 +124,8 @@
       "proof": {
         "failpoint": "AfterBegin",
         "test": "crates/podway-engine/tests/int_v2dfc006_crashes.rs::successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recovery",
-        "termination": "One actual child SIGKILL at generation-17 AfterBegin, four owned children across DE01–DE04",
-        "recovery": "Fresh v17 Store and Direct lookup see the original cursor, item and sequence with no outcome; same-key retry commits once and subsequent replay returns the recorded success",
+        "termination": "One actual child SIGKILL at generation-18 AfterBegin, four owned children across DE01–DE04",
+        "recovery": "Fresh v18 Store and Direct lookup see the original cursor, item and sequence with no outcome; same-key retry commits once and subsequent replay returns the recorded success",
         "invariant": "An interrupted uncommitted scoped item mutation has no visible state or outcome",
         "source_locator": "crates/podway-engine/src/successor_execution/native_items.rs::dispatch_successor_write"
       }
@@ -135,8 +135,8 @@
       "proof": {
         "failpoint": "AfterStateBeforeOutcome",
         "test": "crates/podway-engine/tests/int_v2dfc006_crashes.rs::successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recovery",
-        "termination": "One actual child SIGKILL at generation-17 AfterStateBeforeOutcome, four owned children across DE01–DE04",
-        "recovery": "Fresh v17 Store and Direct lookup see the original cursor, item and sequence with no outcome; same-key retry commits once and subsequent replay returns the recorded success",
+        "termination": "One actual child SIGKILL at generation-18 AfterStateBeforeOutcome, four owned children across DE01–DE04",
+        "recovery": "Fresh v18 Store and Direct lookup see the original cursor, item and sequence with no outcome; same-key retry commits once and subsequent replay returns the recorded success",
         "invariant": "An interrupted uncommitted scoped item mutation has no visible state or outcome",
         "source_locator": "crates/podway-engine/src/successor_execution/native_items.rs::dispatch_successor_write"
       }
@@ -146,8 +146,8 @@
       "proof": {
         "failpoint": "AfterCommitBeforeOutput",
         "test": "crates/podway-engine/tests/int_v2dfc006_crashes.rs::successor_sigkill_at_four_engine_item_boundaries_preserves_effect_once_recovery",
-        "termination": "One actual child SIGKILL at generation-17 AfterCommitBeforeOutput, four owned children across DE01–DE04",
-        "recovery": "Fresh v17 Store and Direct lookup retain the original request ID and response; exact original-key retry bypasses the clock and ID source",
+        "termination": "One actual child SIGKILL at generation-18 AfterCommitBeforeOutput, four owned children across DE01–DE04",
+        "recovery": "Fresh v18 Store and Direct lookup retain the original request ID and response; exact original-key retry bypasses the clock and ID source",
         "invariant": "One committed item revision, session revision, workspace sequence and canonical success envelope survive lost output",
         "source_locator": "crates/podway-engine/src/successor_execution/native_items.rs::dispatch_successor_write"
       }
@@ -159,7 +159,7 @@
         "test": "crates/podway-engine/tests/int_v2dfc006_crashes.rs::sigkill_at_all_five_engine_boundaries_preserves_effect_once_recovery",
         "termination": "Historical generation-15 fixture only: 20 child SIGKILLs at exact private Store publication in the release-profile qualification",
         "recovery": "In the historical fixture, retry with the original reset key resumes its published marker, publishes one complete Store, and replays the recorded result",
-        "invariant": "Historical exact reset prepublication locator. Current generation-17 reset CLI separately covers intent-published, marker-published, runtime-cleared, and phase-advanced; those are not this Store publication boundary.",
+        "invariant": "Historical exact reset prepublication locator. Current generation-18 reset CLI separately covers intent-published, marker-published, runtime-cleared, and phase-advanced; those are not this Store publication boundary.",
         "source_locator": "crates/podway-engine/src/direct_maintenance.rs::reset_inner"
       }
     },
@@ -168,7 +168,7 @@
       "proof": {
         "failpoint": "AfterFirstRemovalMarker",
         "test": "crates/podway-cli/tests/e2e_v2dfc007_direct_cli.rs::removal_resumes_after_sigkill_through_final_marker_retirement",
-        "termination": "One actual generation-17 CLI child SIGKILL after first removal marker retirement and before the last marker retirement, included in the seven-stage D03 test",
+        "termination": "One actual generation-18 CLI child SIGKILL after first removal marker retirement and before the last marker retirement, included in the seven-stage D03 test",
         "recovery": "A fresh CLI invocation with the exact original workspace UUID, remove request, and key resumes from the remaining marker state and returns workspace.remove",
         "invariant": "The .podway namespace is removed and the Git config bytes are unchanged; this case does not assert replay retention after namespace deletion",
         "source_locator": "crates/podway-engine/src/workspace.rs::ValidatedPodwayRemovalDirectoryV1::finish_direct_removal"

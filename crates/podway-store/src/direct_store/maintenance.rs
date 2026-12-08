@@ -195,6 +195,9 @@ impl ExclusiveMaintenanceLeaseV1 {
         deadline: Instant,
         create: bool,
     ) -> DirectStoreResultV1<Self> {
+        if super::markers::has_prior_schema_marker(layout)? {
+            return Err(DirectStoreErrorV1::Maintenance);
+        }
         loop {
             if create {
                 match ensure_runtime_directories(layout) {

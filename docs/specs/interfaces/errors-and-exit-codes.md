@@ -209,8 +209,8 @@ Named details contain no admission or job facts.
 | Code or family | Current detail schema | Gen | Important facts |
 |---|---|---|---|
 | `WORKSPACE_BUSY` | `workspace-busy-details/v1` | 1, 2 | `boundary`: `connection_gate`, `sqlite_read_admission`, or `sqlite_write_lock`; `timeout_ms`, refresh |
-| `WORKSPACE_MAINTENANCE` | `workspace-maintenance-details/v1` (`v2` admitted via `oneOf`) | 1, 2 | Boundary, timeout, boundary-specific recovery (`v2` uses `recovery-recipe/v3` under ADR-0047) |
-| `LEGACY_RUNTIME_STATE_UNSUPPORTED` | `legacy-runtime-state-unsupported-details/v3` | 1, 2 | Store generation, marker names, authorized reset |
+| `WORKSPACE_MAINTENANCE` | `workspace-maintenance-details/v1` (`v2` admitted via `oneOf`) | 1, 2 | Boundary, timeout, boundary-specific recovery (`v2` emitted on prior-schema maintenance markers under Store 18 and ADR-0047 `workspace.init` directory markers using `recovery-recipe/v3`) |
+| `LEGACY_RUNTIME_STATE_UNSUPPORTED` | `legacy-runtime-state-unsupported-details/v4` | 1, 2 | Store generation, marker names, authorized reset |
 | `WORKSPACE_CONTRACT_MISMATCH` | `workspace-contract-mismatch-details/v1` | 1 | Expected/actual writer manifest digest, diagnosis |
 | `WORKSPACE_CONTRACT_MISMATCH` (generation 2) | `workspace-contract-mismatch-details/v2` | 2 | Adds `actual_product_version` from the released-manifest table (null for an unknown digest); the recovery reason names the original writer |
 | `COMMAND_RETIRED` | `command-retired-details/v1` | 1, 2 | `retired`, nullable `replacement`, bounded `guidance` |
@@ -232,7 +232,7 @@ Named details contain no admission or job facts.
 | `IDEMPOTENCY_KEY_REUSED` | `idempotency-key-reused-details/v2` | 1, 2 | Closed schema marker |
 | `MUTATION_OUTCOME_UNKNOWN` | `mutation-outcome-unknown-details/v3` | 1, 2 | Original key and matching lookup/recovery key |
 | `WORKSPACE_STATE_UNREADABLE` | `workspace-recovery-details/v2` | 1, 2 | Diagnosis |
-| `WORKSPACE_SCHEMA_UNSUPPORTED` | `workspace-schema-unsupported-details/v3` | 1, 2 | Actual/supported Store generations and compatible-Podway guidance; no recovery recipe |
+| `WORKSPACE_SCHEMA_UNSUPPORTED` | `workspace-schema-unsupported-details/v4` | 1, 2 | Actual/supported Store generations and compatible-Podway guidance; no recovery recipe |
 | `SESSION_RESET_NOT_ELIGIBLE` | `session-reset-not-eligible-details/v2` | 1, 2 | Lifecycle, disposition, required action |
 | `SESSION_START_DECISION_REQUIRED` | `session-start-decision-required-details/v2` | 1, 2 | Lifecycle, disposition, allowed actions |
 | `SESSION_START_STATE_CONFLICT` | `session-start-state-conflict-details/v2` | 1, 2 | Current lifecycle/disposition, allowed actions |
@@ -277,12 +277,12 @@ original maintenance refusal remains with read-only `version --identity` guidanc
 Its boundary names the observed marker, or `maintenance_lock` when no marker was
 observed; the changed diagnostic snapshot grants no recovery authority.
 
-Normal reads, writes and replay refuse Store generations 1–16 and supported
+Normal reads, writes and replay refuse Store generations 1–17 and supported
 legacy input markers without conversion, deletion or SHM creation. The
 `LEGACY_RUNTIME_STATE_UNSUPPORTED` details carry the explicit reset recipe.
 Human stderr follows the recovery reason with the known Store generation, the
 original-writer guidance for keeping history, the generation-15 or
-generation-16 writer release lookup hint, and the warning that `reset --all`
+generation-16 writer release lookup hint (when applicable), and the warning that `reset --all`
 destroys current and retained history and requires explicit authorization. See
 the ordered hints in the [CLI specification](cli-specification.md). Both
 contract generations preserve the JSON error and recovery recipe.
@@ -358,13 +358,13 @@ Argv has 2..10 nonempty strings of at most 256 Unicode scalars each; reason has
 at most 256. Recipes omit `--worktree` and `--workspace`: retain the original
 selected workspace in the client's controlled invocation context.
 Under [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md),
-`DIRWS-001` registers `podway.recovery-recipe/v3` (adding 7- and 8-item
+Store generation 18 (`DIRWS-001` / `DIRWS-003`) registers `podway.recovery-recipe/v3` (adding 7- and 8-item
 path-free `podway --json init --workspace-kind directory [--repair] --idempotency-key <key>`
 `argv` forms), admits `podway.workspace-maintenance-details/v2` via `oneOf` in
-`error-v2.schema.json`, enrolls `legacy-runtime-state-unsupported-details/v4`
-and `workspace-schema-unsupported-details/v4` ahead of Store generation 18, and
+`error-v2.schema.json` (actively emitted for prior-schema maintenance markers), enrolls `legacy-runtime-state-unsupported-details/v4`
+and `workspace-schema-unsupported-details/v4` for Store generation 18 bounds, and
 pins the D-01 directory refusal error-code and kind-aware guidance table while
-serving no directory runtime yet.
+serving no directory runtime until `DIRWS-004`–`DIRWS-005`.
 
 | Owning condition | Allowed recipe | Authorization flag |
 |---|---|---|

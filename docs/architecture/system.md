@@ -118,7 +118,7 @@ Procedure v3 and Execution Group v1 documents.
 
 The CLI selects the scoped runtime for both presentation generations. The Direct
 Engine executes activation, return, replan, scoped reads and mutations against
-Store generation 17. The Store admits and reconstructs retained state and
+Store generation 18. The Store admits and reconstructs retained state and
 commits each mutation with its exact success envelope in the existing outcome
 ledger. [ADR-0044](../architecture-decision-records/0044-versioned-execution-groups.md)
 owns this cutover. The [Store layout](../specs/storage/sqlite-model.md) and

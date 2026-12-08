@@ -9,18 +9,19 @@ use std::{
 
 use podway_core::{
     AttemptId, SessionId, Sha256Digest, TerminalDispositionV2, UnixMillis, WorkspaceId,
+    WorkspaceKindV1,
 };
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, config::DbConfig};
 
 use crate::{
-    DurableWorktreeIdentityV1, GraphSessionStateV2, IdempotencyKeyV1, SessionArchiveListPageV2,
-    WorkspaceBindingV1, v2_delegation, v2_state,
+    DurableWorkspaceIdentityV1, DurableWorktreeIdentityV1, GraphSessionStateV2, IdempotencyKeyV1,
+    SessionArchiveListPageV2, WorkspaceBindingV1, v2_delegation, v2_state,
 };
 
 use super::{
-    DirectRecordedOutcomeV1, DirectStoreErrorV1, DirectStoreResultV1, DirectStoreSchema,
-    DirectTransactionBoundaryV1, DirectWorkspaceLayoutV1, LEGACY_DIRECT_SCHEMA_GENERATION_V1,
-    maintenance::DirectOpenLease,
+    DIRECT_SCHEMA_GENERATION_V1, DirectRecordedOutcomeV1, DirectStoreErrorV1, DirectStoreResultV1,
+    DirectStoreSchema, DirectTransactionBoundaryV1, DirectWorkspaceLayoutV1,
+    LEGACY_DIRECT_SCHEMA_GENERATION_V1, maintenance::DirectOpenLease,
 };
 
 type BoundaryObserver = Arc<dyn Fn(DirectTransactionBoundaryV1) + Send + Sync>;
@@ -94,14 +95,216 @@ pub(super) fn connection_gate(deadline: Instant) -> DirectStoreResultV1<MutexGua
     }
 }
 
+/// Expected durable root fingerprints for Direct Store admission and bootstrap.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DirectStoreIdentityV1 {
+    GitWorktree {
+        common: Sha256Digest,
+        admin: Sha256Digest,
+    },
+    Directory {
+        directory_root: Sha256Digest,
+    },
+}
+
+impl DirectStoreIdentityV1 {
+    pub fn workspace_kind(&self) -> WorkspaceKindV1 {
+        match self {
+            Self::GitWorktree { .. } => WorkspaceKindV1::GitWorktree,
+            Self::Directory { .. } => WorkspaceKindV1::Directory,
+        }
+    }
+}
+
+/// Non-creating read-only Store kind inspection outcome (`create = false`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DirectStoreKindInspectionV1 {
+    Absent,
+    Kind(WorkspaceKindV1),
+    Legacy {
+        generation: Option<u32>,
+        marker: Option<&'static str>,
+    },
+    Newer {
+        generation: u32,
+    },
+    Maintenance,
+    Unrecognized,
+}
+
+/// Inspect an existing Store's persisted `workspace_kind` via a non-creating
+/// read-only path (`create = false`) running before writer-digest and binding
+/// admission. Creates zero database, WAL, SHM, or lockfile bytes.
+pub fn inspect_direct_store_workspace_kind_v1(
+    layout: &DirectWorkspaceLayoutV1,
+    deadline: Instant,
+) -> DirectStoreResultV1<DirectStoreKindInspectionV1> {
+    use super::DirectStoreClassificationV1;
+    let directories = super::classification::ClassificationDirectories::open(layout)?;
+    let marked = super::classification::maintenance_marked(layout)?;
+    let classification = super::classification::classify_unmarked_store_v1(layout)?;
+    match classification {
+        DirectStoreClassificationV1::Missing => {
+            directories.revalidate(layout)?;
+            return Ok(if marked {
+                DirectStoreKindInspectionV1::Maintenance
+            } else {
+                DirectStoreKindInspectionV1::Absent
+            });
+        }
+        DirectStoreClassificationV1::Legacy { generation, marker } => {
+            directories.revalidate(layout)?;
+            return Ok(DirectStoreKindInspectionV1::Legacy { generation, marker });
+        }
+        DirectStoreClassificationV1::Newer { generation } => {
+            directories.revalidate(layout)?;
+            return Ok(DirectStoreKindInspectionV1::Newer { generation });
+        }
+        DirectStoreClassificationV1::Unrecognized => {
+            directories.revalidate(layout)?;
+            return Ok(if marked {
+                DirectStoreKindInspectionV1::Maintenance
+            } else {
+                DirectStoreKindInspectionV1::Unrecognized
+            });
+        }
+        DirectStoreClassificationV1::Maintenance => {
+            directories.revalidate(layout)?;
+            return Ok(DirectStoreKindInspectionV1::Maintenance);
+        }
+        DirectStoreClassificationV1::Current => {}
+    }
+    if marked {
+        directories.revalidate(layout)?;
+        return Ok(DirectStoreKindInspectionV1::Maintenance);
+    }
+
+    let shared_lease = if super::classification::path_exists(&layout.maintenance_lock())?
+        && super::classification::path_exists(&layout.intent_lock())?
+    {
+        match super::maintenance::SharedMaintenanceLeaseV1::acquire(layout, deadline) {
+            Ok(lease) => Some(lease),
+            Err(DirectStoreErrorV1::Legacy { generation, marker }) => {
+                directories.revalidate(layout)?;
+                return Ok(DirectStoreKindInspectionV1::Legacy { generation, marker });
+            }
+            Err(DirectStoreErrorV1::UnsupportedGeneration { generation }) => {
+                directories.revalidate(layout)?;
+                return Ok(DirectStoreKindInspectionV1::Newer { generation });
+            }
+            Err(DirectStoreErrorV1::Unreadable) => {
+                directories.revalidate(layout)?;
+                return Ok(DirectStoreKindInspectionV1::Unrecognized);
+            }
+            Err(DirectStoreErrorV1::Maintenance) => {
+                directories.revalidate(layout)?;
+                return Ok(DirectStoreKindInspectionV1::Maintenance);
+            }
+            Err(DirectStoreErrorV1::NotInitialized) => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let _gate = connection_gate(deadline)?;
+    let database = match super::classification::open_read_nofollow(&layout.database()) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            directories.revalidate(layout)?;
+            return Ok(if marked {
+                DirectStoreKindInspectionV1::Maintenance
+            } else {
+                DirectStoreKindInspectionV1::Absent
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if database.metadata()?.len() < 100 {
+        return Err(DirectStoreErrorV1::SchemaMismatch);
+    }
+
+    let wal_exists = super::classification::path_exists(&layout.wal())?;
+    let shm_exists = super::classification::path_exists(&layout.shm())?;
+    let mut use_heap_snapshot = !wal_exists || !shm_exists;
+
+    let kind = loop {
+        let open_result = open_readonly_connection_for_layout(layout, deadline, use_heap_snapshot)
+            .map_err(invalid_admission_error);
+        let (mut connection, immutable) = match open_result {
+            Ok(pair) => pair,
+            Err(error) if readonly_recovery(&error) && !use_heap_snapshot => {
+                use_heap_snapshot = true;
+                continue;
+            }
+            Err(error) if readonly_recovery(&error) => {
+                recovery_wait(deadline)?;
+                continue;
+            }
+            Err(error) => return Err(read_admission_error(error)),
+        };
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(DirectStoreErrorV1::from)
+            .map_err(read_admission_error)?;
+        let inspect = (|| -> DirectStoreResultV1<WorkspaceKindV1> {
+            let generation: u32 =
+                transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if generation != layout.schema.generation {
+                return Err(if generation > layout.schema.generation {
+                    DirectStoreErrorV1::UnsupportedGeneration { generation }
+                } else {
+                    DirectStoreErrorV1::Legacy {
+                        generation: Some(generation),
+                        marker: None,
+                    }
+                });
+            }
+            let mode: String =
+                transaction.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+            if mode != if immutable { "delete" } else { "wal" } {
+                return Err(DirectStoreErrorV1::SchemaMismatch);
+            }
+            verify_schema(&transaction, layout.schema)?;
+            read_workspace_kind(&transaction)
+        })()
+        .map_err(invalid_admission_error);
+        match inspect {
+            Ok(kind) => break kind,
+            Err(error) if readonly_recovery(&error) && !use_heap_snapshot => {
+                drop(transaction);
+                drop(connection);
+                use_heap_snapshot = true;
+            }
+            Err(error) if readonly_recovery(&error) => {
+                drop(transaction);
+                drop(connection);
+                recovery_wait(deadline)?;
+            }
+            Err(error) => return Err(read_admission_error(error)),
+        }
+    };
+
+    if let Some(lease) = &shared_lease {
+        lease.revalidate(layout)?;
+    } else {
+        directories.revalidate(layout)?;
+        if super::classification::maintenance_marked(layout)? {
+            return Ok(DirectStoreKindInspectionV1::Maintenance);
+        }
+    }
+    if !super::maintenance::same_file(&database, &layout.database())? {
+        return Err(DirectStoreErrorV1::Maintenance);
+    }
+    Ok(DirectStoreKindInspectionV1::Kind(kind))
+}
+
 /// The production direct Store has no queue, worker, runtime mode or IPC dependency.
 /// Each invocation obtains its own lease and connection; this value owns no process.
 #[derive(Clone)]
 pub struct DirectStoreV1 {
     pub(super) layout: DirectWorkspaceLayoutV1,
     pub(super) manifest: Sha256Digest,
-    pub(super) common: Sha256Digest,
-    pub(super) admin: Sha256Digest,
+    pub(super) expected_identity: DirectStoreIdentityV1,
     pub(super) observer: Option<BoundaryObserver>,
 }
 
@@ -119,8 +322,7 @@ impl std::fmt::Debug for DirectStoreV1 {
             .debug_struct("DirectStoreV1")
             .field("layout", &self.layout)
             .field("manifest", &self.manifest)
-            .field("common", &self.common)
-            .field("admin", &self.admin)
+            .field("expected_identity", &self.expected_identity)
             .finish_non_exhaustive()
     }
 }
@@ -136,10 +338,31 @@ impl DirectStoreV1 {
         Self {
             layout,
             manifest,
-            common,
-            admin,
+            expected_identity: DirectStoreIdentityV1::GitWorktree { common, admin },
             observer: None,
         }
+    }
+
+    /// Standalone directory root fingerprint supplied by the canonical directory resolver.
+    pub fn new_directory(
+        layout: DirectWorkspaceLayoutV1,
+        manifest: Sha256Digest,
+        directory_root: Sha256Digest,
+    ) -> Self {
+        Self {
+            layout,
+            manifest,
+            expected_identity: DirectStoreIdentityV1::Directory { directory_root },
+            observer: None,
+        }
+    }
+
+    pub fn workspace_kind(&self) -> WorkspaceKindV1 {
+        self.expected_identity.workspace_kind()
+    }
+
+    pub fn expected_identity(&self) -> &DirectStoreIdentityV1 {
+        &self.expected_identity
     }
 
     pub fn layout(&self) -> &DirectWorkspaceLayoutV1 {
@@ -346,7 +569,7 @@ impl DirectStoreV1 {
                 |row| row.get(0),
             )?;
             if found_generation != generation
-                || binding.identity().workspace_uuid() != workspace
+                || binding.workspace_uuid() != workspace
                 || binding.last_validated_root() != self.layout.root()
             {
                 continue;
@@ -484,24 +707,7 @@ impl DirectStoreV1 {
         deadline: Instant,
         heap_snapshot: bool,
     ) -> DirectStoreResultV1<(Connection, bool)> {
-        // The exclusive native lease makes an absent-WAL main file immutable
-        // for this snapshot. Never use immutable mode while a WAL is present:
-        // SQLite would omit its committed frames.
-        let immutable = heap_snapshot && !super::classification::path_exists(&self.layout.wal())?;
-        if immutable {
-            let mut header = [0; 20];
-            super::classification::open_read_nofollow(&self.layout.database())?
-                .read_exact(&mut header)?;
-            // Immutable SQLite reports journal_mode=delete. Qualify the actual
-            // persistent WAL format before accepting that connection-local mode.
-            if &header[..16] != b"SQLite format 3\0" || header[18..20] != [2, 2] {
-                return Err(DirectStoreErrorV1::SchemaMismatch);
-            }
-        }
-        Ok((
-            self.open_sqlite_connection(true, heap_snapshot, immutable, deadline)?,
-            immutable,
-        ))
+        open_readonly_connection_for_layout(&self.layout, deadline, heap_snapshot)
     }
 
     fn open_sqlite_connection(
@@ -511,26 +717,52 @@ impl DirectStoreV1 {
         immutable: bool,
         deadline: Instant,
     ) -> DirectStoreResultV1<Connection> {
-        let flags = OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | OpenFlags::SQLITE_OPEN_NOFOLLOW
-            | if readonly {
-                OpenFlags::SQLITE_OPEN_READ_ONLY
-            } else {
-                OpenFlags::SQLITE_OPEN_READ_WRITE
-            };
-        let mut uri = file_uri(&self.layout.database(), readonly);
-        if immutable {
-            uri.push_str("&immutable=1");
-        } else if heap_snapshot {
-            uri.push_str("&vfs=unix-flock");
+        open_sqlite_connection_for_layout(
+            &self.layout,
+            readonly,
+            heap_snapshot,
+            immutable,
+            deadline,
+        )
+    }
+
+    pub(super) fn matches_binding(&self, binding: &WorkspaceBindingV1) -> DirectStoreResultV1<()> {
+        if binding.workspace_kind() != self.workspace_kind() {
+            return Err(DirectStoreErrorV1::KindConflict {
+                expected: self.workspace_kind(),
+                actual: binding.workspace_kind(),
+            });
         }
-        let mut connection = Connection::open_with_flags(uri, flags)?;
-        if heap_snapshot && !immutable {
-            connection.execute_batch("PRAGMA locking_mode=EXCLUSIVE;")?;
+        match (&self.expected_identity, binding.workspace_identity()) {
+            (
+                DirectStoreIdentityV1::GitWorktree { common, admin },
+                DurableWorkspaceIdentityV1::GitWorktree(stored),
+            ) => {
+                if stored.common_dir_identity() != common
+                    || stored.worktree_admin_identity() != admin
+                {
+                    return Err(DirectStoreErrorV1::BindingMismatch);
+                }
+            }
+            (
+                DirectStoreIdentityV1::Directory { directory_root },
+                DurableWorkspaceIdentityV1::Directory {
+                    directory_root_identity,
+                    ..
+                },
+            ) => {
+                if directory_root_identity != directory_root {
+                    return Err(DirectStoreErrorV1::BindingMismatch);
+                }
+            }
+            _ => {
+                return Err(DirectStoreErrorV1::KindConflict {
+                    expected: self.workspace_kind(),
+                    actual: binding.workspace_kind(),
+                });
+            }
         }
-        configure_connection(&mut connection, readonly, deadline, self.layout.schema)?;
-        Ok(connection)
+        Ok(())
     }
 
     pub(super) fn validate_connection(
@@ -571,6 +803,15 @@ impl DirectStoreV1 {
             return Err(DirectStoreErrorV1::SchemaMismatch);
         }
         verify_schema(connection, self.layout.schema)?;
+        if self.layout.schema.generation >= DIRECT_SCHEMA_GENERATION_V1 {
+            let stored_kind = read_workspace_kind(connection)?;
+            if stored_kind != self.workspace_kind() {
+                return Err(DirectStoreErrorV1::KindConflict {
+                    expected: self.workspace_kind(),
+                    actual: stored_kind,
+                });
+            }
+        }
         let writer: (String, String, i64) = connection.query_row(
             "SELECT contract_manifest_digest, generation_id, recorded_at_ms FROM writer_contract WHERE singleton = 1",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
@@ -584,11 +825,7 @@ impl DirectStoreV1 {
             return Err(DirectStoreErrorV1::Unreadable);
         }
         let binding = read_binding(connection)?;
-        if binding.identity().common_dir_identity() != &self.common
-            || binding.identity().worktree_admin_identity() != &self.admin
-        {
-            return Err(DirectStoreErrorV1::BindingMismatch);
-        }
+        self.matches_binding(&binding)?;
         Ok((binding, writer.1))
     }
 
@@ -1047,7 +1284,7 @@ impl DirectReadSnapshotV1<'_> {
     ) -> DirectStoreResultV1<Option<crate::DelegationReceiptV1>> {
         Ok(v2_delegation::read_receipt_connection_v1(
             self.connection,
-            self.binding.identity().workspace_uuid(),
+            self.binding.workspace_uuid(),
             session,
             attempt,
         )?)
@@ -1066,7 +1303,7 @@ impl DirectReadSnapshotV1<'_> {
         let receipts = v2_delegation::receipt_snapshot_connection_v1(
             self.connection,
             &admitted.graph,
-            self.binding.identity().workspace_uuid(),
+            self.binding.workspace_uuid(),
             v2_delegation::DelegationReadinessAcquisitionV1::AdmittedWindow,
         )?;
         Ok(Some(DirectWorkspaceViewV1 {
@@ -1106,7 +1343,7 @@ impl DirectReadSnapshotV1<'_> {
                 let receipts = v2_delegation::receipt_snapshot_connection_v1(
                     self.connection,
                     &admitted.graph,
-                    self.binding.identity().workspace_uuid(),
+                    self.binding.workspace_uuid(),
                     v2_delegation::DelegationReadinessAcquisitionV1::AdmittedWindow,
                 )?;
                 (receipts, admitted.dispositions, Some(admitted.graph))
@@ -1157,7 +1394,7 @@ impl DirectWorkspaceViewV1 {
             root: admission.root,
             manifest: admission.manifest,
             generation_id: admission.generation,
-            workspace: self.binding.identity().workspace_uuid().clone(),
+            workspace: self.binding.workspace_uuid().clone(),
             sequence: self.sequence,
             graph: Arc::new(self.graph?),
         })
@@ -1259,7 +1496,7 @@ impl DirectStoreV1 {
                     root: admission.root.clone(),
                     manifest: admission.manifest.clone(),
                     generation_id: admission.generation.clone(),
-                    workspace: snapshot.binding.identity().workspace_uuid().clone(),
+                    workspace: snapshot.binding.workspace_uuid().clone(),
                     sequence: prepared.sequence,
                     graph: prepared.graph,
                 }));
@@ -1291,7 +1528,7 @@ impl DirectStoreV1 {
             root: self.layout.root().clone(),
             manifest: self.manifest.clone(),
             generation_id,
-            workspace: snapshot.binding.identity().workspace_uuid().clone(),
+            workspace: snapshot.binding.workspace_uuid().clone(),
             sequence: u64::try_from(sequence).map_err(|_| DirectStoreErrorV1::Unreadable)?,
             graph: Arc::new(graph),
         }))
@@ -1313,7 +1550,7 @@ impl DirectReadSnapshotV1<'_> {
         if prepared.root != admission.root
             || prepared.manifest != admission.manifest
             || prepared.generation_id != admission.generation
-            || &prepared.workspace != self.binding.identity().workspace_uuid()
+            || &prepared.workspace != self.binding.workspace_uuid()
         {
             return Ok(false);
         }
@@ -1359,27 +1596,145 @@ fn file_uri(path: &std::path::Path, readonly: bool) -> String {
     uri
 }
 
+fn open_readonly_connection_for_layout(
+    layout: &DirectWorkspaceLayoutV1,
+    deadline: Instant,
+    heap_snapshot: bool,
+) -> DirectStoreResultV1<(Connection, bool)> {
+    // An absent-WAL main file can be opened immutable without creating sidecars.
+    // Never use immutable mode while a WAL is present: SQLite would omit its committed frames.
+    let immutable = heap_snapshot && !super::classification::path_exists(&layout.wal())?;
+    if immutable {
+        let mut header = [0; 20];
+        super::classification::open_read_nofollow(&layout.database())?.read_exact(&mut header)?;
+        // Immutable SQLite reports journal_mode=delete. Qualify the actual
+        // persistent WAL format before accepting that connection-local mode.
+        if &header[..16] != b"SQLite format 3\0" || header[18..20] != [2, 2] {
+            return Err(DirectStoreErrorV1::SchemaMismatch);
+        }
+    }
+    Ok((
+        open_sqlite_connection_for_layout(layout, true, heap_snapshot, immutable, deadline)?,
+        immutable,
+    ))
+}
+
+fn open_sqlite_connection_for_layout(
+    layout: &DirectWorkspaceLayoutV1,
+    readonly: bool,
+    heap_snapshot: bool,
+    immutable: bool,
+    deadline: Instant,
+) -> DirectStoreResultV1<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW
+        | if readonly {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        };
+    let mut uri = file_uri(&layout.database(), readonly);
+    if immutable {
+        uri.push_str("&immutable=1");
+    } else if heap_snapshot {
+        uri.push_str("&vfs=unix-flock");
+    }
+    let mut connection = Connection::open_with_flags(uri, flags)?;
+    if heap_snapshot && !immutable {
+        connection.execute_batch("PRAGMA locking_mode=EXCLUSIVE;")?;
+    }
+    configure_connection(&mut connection, readonly, deadline, layout.schema)?;
+    Ok(connection)
+}
+
+fn read_workspace_kind(connection: &Connection) -> DirectStoreResultV1<WorkspaceKindV1> {
+    let kind: String = crate::query_accounting::accounted_query_row(
+        connection,
+        "SELECT workspace_kind FROM workspace_state WHERE singleton = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    WorkspaceKindV1::parse(&kind).map_err(|_| DirectStoreErrorV1::Unreadable)
+}
+
 pub(super) fn read_binding(connection: &Connection) -> DirectStoreResultV1<WorkspaceBindingV1> {
-    let generation = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let (uuid, common, admin, root): (String, String, String, String) =
-        crate::query_accounting::accounted_query_row(
-            connection,
-            "SELECT workspace_uuid, git_common_fingerprint, git_worktree_fingerprint, last_validated_root FROM workspace_state WHERE singleton = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
-    let identity = DurableWorktreeIdentityV1::new(
-        Sha256Digest::new(common).map_err(|_| DirectStoreErrorV1::Unreadable)?,
-        WorkspaceId::new(uuid).map_err(|_| DirectStoreErrorV1::Unreadable)?,
-        Sha256Digest::new(admin).map_err(|_| DirectStoreErrorV1::Unreadable)?,
-    );
+    let generation: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if generation < 18 {
+        let (uuid, common, admin, root): (String, String, String, String) =
+            crate::query_accounting::accounted_query_row(
+                connection,
+                "SELECT workspace_uuid, git_common_fingerprint, git_worktree_fingerprint, last_validated_root FROM workspace_state WHERE singleton = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+        let identity = DurableWorktreeIdentityV1::new(
+            Sha256Digest::new(common).map_err(|_| DirectStoreErrorV1::Unreadable)?,
+            WorkspaceId::new(uuid).map_err(|_| DirectStoreErrorV1::Unreadable)?,
+            Sha256Digest::new(admin).map_err(|_| DirectStoreErrorV1::Unreadable)?,
+        );
+        let root = crate::ValidatedWorkspaceRootV1::from_encoded(root)
+            .map_err(|_| DirectStoreErrorV1::Unreadable)?;
+        if !root.to_path_buf().is_absolute() {
+            return Err(DirectStoreErrorV1::Unreadable);
+        }
+        return Ok(WorkspaceBindingV1::new_with_identity(
+            DurableWorkspaceIdentityV1::GitWorktree(identity),
+            root,
+            generation,
+        ));
+    }
+
+    let (uuid, kind, common, admin, dir_root, root): (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    ) = crate::query_accounting::accounted_query_row(
+        connection,
+        "SELECT workspace_uuid, workspace_kind, git_common_fingerprint, git_worktree_fingerprint, directory_root_fingerprint, last_validated_root FROM workspace_state WHERE singleton = 1",
+        [],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
+    )?;
+    let kind = WorkspaceKindV1::parse(&kind).map_err(|_| DirectStoreErrorV1::Unreadable)?;
+    let uuid = WorkspaceId::new(uuid).map_err(|_| DirectStoreErrorV1::Unreadable)?;
+    let workspace_identity = match (kind, common, admin, dir_root) {
+        (WorkspaceKindV1::GitWorktree, Some(common), Some(admin), None) => {
+            DurableWorkspaceIdentityV1::GitWorktree(DurableWorktreeIdentityV1::new(
+                Sha256Digest::new(common).map_err(|_| DirectStoreErrorV1::Unreadable)?,
+                uuid,
+                Sha256Digest::new(admin).map_err(|_| DirectStoreErrorV1::Unreadable)?,
+            ))
+        }
+        (WorkspaceKindV1::Directory, None, None, Some(dir_root)) => {
+            DurableWorkspaceIdentityV1::Directory {
+                workspace_uuid: uuid,
+                directory_root_identity: Sha256Digest::new(dir_root)
+                    .map_err(|_| DirectStoreErrorV1::Unreadable)?,
+            }
+        }
+        _ => return Err(DirectStoreErrorV1::Unreadable),
+    };
     let root = crate::ValidatedWorkspaceRootV1::from_encoded(root)
         .map_err(|_| DirectStoreErrorV1::Unreadable)?;
     if !root.to_path_buf().is_absolute() {
         return Err(DirectStoreErrorV1::Unreadable);
     }
-    Ok(WorkspaceBindingV1::new_with_schema_version(
-        identity, root, generation,
+    Ok(WorkspaceBindingV1::new_with_identity(
+        workspace_identity,
+        root,
+        generation,
     ))
 }
 

@@ -22,20 +22,20 @@ use super::int_v2dfc005_direct_store::{deadline, digest, fixture, request, store
 fn marker(kind: DirectMaintenanceMarkerKindV1, phase: &str) -> DirectMaintenanceMarkerV1 {
     let (schema, command) = match kind {
         DirectMaintenanceMarkerKindV1::Intent => (
-            "podway.workspace-maintenance-intent-marker/v1",
+            "podway.workspace-maintenance-intent-marker/v2",
             "workspace.init",
         ),
         DirectMaintenanceMarkerKindV1::Reset => {
-            ("podway.workspace-reset-marker/v1", "workspace.reset_all")
+            ("podway.workspace-reset-marker/v2", "workspace.reset_all")
         }
         DirectMaintenanceMarkerKindV1::Removal => {
-            ("podway.workspace-removal-marker/v2", "workspace.remove")
+            ("podway.workspace-removal-marker/v3", "workspace.remove")
         }
     };
     let mut document = json!({"schema":schema,"command":command,"operation_id":"00000000-0000-4000-8000-000000000003",
         "response_request_id":"00000000-0000-4000-8000-000000000002","workspace_uuid":null,
         "idempotency_key":"maintenance","request_digest":digest('d'),"contract_manifest_digest":digest('c'),
-        "created_at":"1970-01-01T00:00:00.010Z","root_identity":{"root_path_bytes_base64url":"L3RtcA",
+        "created_at":"1970-01-01T00:00:00.010Z","root_identity":{"workspace_kind":"git_worktree","root_path_bytes_base64url":"L3RtcA",
             "common_dir_identity":digest('a'),"worktree_admin_identity":digest('b')}});
     if kind != DirectMaintenanceMarkerKindV1::Intent {
         document["request"] = json!({"workspace_uuid":null,"force":false});

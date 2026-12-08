@@ -60,7 +60,7 @@ workspace runtime delivery (`DIRWS-002` through `DIRWS-005`):
   (admitted via `oneOf` in `error-v2.schema.json`);
 - `legacy-runtime-state-unsupported-details-v4.schema.json` (`<= 17`) and
   `workspace-schema-unsupported-details-v4.schema.json` (supported `18`, newer
-  `>= 19`) register the Store generation 18 refusal bounds ahead of `DIRWS-003`.
+  `>= 19`) register the active Store generation 18 refusal bounds (`DIRWS-003`).
 
 Delegation documents, receipts, current projections and authoring views retain
 their semantic and byte bounds. `x-podway-max-utf8-bytes` records byte caps that

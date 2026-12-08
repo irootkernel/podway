@@ -1214,12 +1214,12 @@ impl Fixture {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!(schema, 17);
+        assert_eq!(schema, 18);
         assert_eq!(writer.0, "execution-groups-candidate");
         assert_eq!(
             writer.1,
             digest(include_bytes!(
-                "../../../assets/specifications/sqlite-v17.sql"
+                "../../../assets/specifications/sqlite-v18.sql"
             ))
             .as_str()
         );

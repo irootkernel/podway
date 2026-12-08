@@ -9,7 +9,7 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 
-use podway_core::{Revision, SessionId, Sha256Digest, UnixMillis, WorkspaceId};
+use podway_core::{Revision, SessionId, Sha256Digest, UnixMillis, WorkspaceId, WorkspaceKindV1};
 
 pub mod direct_store;
 mod query_accounting;
@@ -180,9 +180,52 @@ impl ValidatedWorkspaceRootV1 {
     }
 }
 
+/// Durable workspace identity bound to `workspace_state` under Store generation 18 (ADR-0047).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DurableWorkspaceIdentityV1 {
+    GitWorktree(DurableWorktreeIdentityV1),
+    Directory {
+        workspace_uuid: WorkspaceUuidV1,
+        directory_root_identity: Sha256Digest,
+    },
+}
+
+impl DurableWorkspaceIdentityV1 {
+    pub fn workspace_kind(&self) -> WorkspaceKindV1 {
+        match self {
+            Self::GitWorktree(_) => WorkspaceKindV1::GitWorktree,
+            Self::Directory { .. } => WorkspaceKindV1::Directory,
+        }
+    }
+
+    pub fn workspace_uuid(&self) -> &WorkspaceUuidV1 {
+        match self {
+            Self::GitWorktree(identity) => identity.workspace_uuid(),
+            Self::Directory { workspace_uuid, .. } => workspace_uuid,
+        }
+    }
+
+    pub fn git_worktree(&self) -> Option<&DurableWorktreeIdentityV1> {
+        match self {
+            Self::GitWorktree(identity) => Some(identity),
+            Self::Directory { .. } => None,
+        }
+    }
+
+    pub fn directory_root_identity(&self) -> Option<&Sha256Digest> {
+        match self {
+            Self::GitWorktree(_) => None,
+            Self::Directory {
+                directory_root_identity,
+                ..
+            } => Some(directory_root_identity),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceBindingV1 {
-    identity: DurableWorktreeIdentityV1,
+    workspace_identity: DurableWorkspaceIdentityV1,
     last_validated_root: ValidatedWorkspaceRootV1,
     schema_version: u32,
 }
@@ -193,26 +236,68 @@ impl WorkspaceBindingV1 {
         last_validated_root: ValidatedWorkspaceRootV1,
     ) -> Self {
         Self {
-            identity,
+            workspace_identity: DurableWorkspaceIdentityV1::GitWorktree(identity),
             last_validated_root,
             schema_version: direct_store::DIRECT_SCHEMA_GENERATION_V1,
         }
     }
 
-    pub(crate) fn new_with_schema_version(
-        identity: DurableWorktreeIdentityV1,
+    pub fn new_directory(
+        workspace_uuid: WorkspaceUuidV1,
+        directory_root_identity: Sha256Digest,
+        last_validated_root: ValidatedWorkspaceRootV1,
+    ) -> Self {
+        Self {
+            workspace_identity: DurableWorkspaceIdentityV1::Directory {
+                workspace_uuid,
+                directory_root_identity,
+            },
+            last_validated_root,
+            schema_version: direct_store::DIRECT_SCHEMA_GENERATION_V1,
+        }
+    }
+
+    pub(crate) fn new_with_identity(
+        workspace_identity: DurableWorkspaceIdentityV1,
         last_validated_root: ValidatedWorkspaceRootV1,
         schema_version: u32,
     ) -> Self {
         Self {
-            identity,
+            workspace_identity,
             last_validated_root,
             schema_version,
         }
     }
 
+    pub fn workspace_kind(&self) -> WorkspaceKindV1 {
+        self.workspace_identity.workspace_kind()
+    }
+
+    pub fn workspace_identity(&self) -> &DurableWorkspaceIdentityV1 {
+        &self.workspace_identity
+    }
+
+    pub fn workspace_uuid(&self) -> &WorkspaceUuidV1 {
+        self.workspace_identity.workspace_uuid()
+    }
+
+    pub fn git_identity(&self) -> Option<&DurableWorktreeIdentityV1> {
+        self.workspace_identity.git_worktree()
+    }
+
+    pub fn directory_root_identity(&self) -> Option<&Sha256Digest> {
+        self.workspace_identity.directory_root_identity()
+    }
+
+    /// Returns the Git worktree durable identity for `git_worktree` bindings.
+    ///
+    /// Callers handling both `git_worktree` and `directory` bindings should use
+    /// [`Self::workspace_identity`], [`Self::workspace_uuid`], [`Self::git_identity`],
+    /// or [`Self::directory_root_identity`].
     pub fn identity(&self) -> &DurableWorktreeIdentityV1 {
-        &self.identity
+        self.workspace_identity
+            .git_worktree()
+            .expect("git_worktree identity requested on a directory workspace binding")
     }
 
     pub fn last_validated_root(&self) -> &ValidatedWorkspaceRootV1 {
