@@ -3,19 +3,22 @@
 use podway_core::{Sha256Digest, WorkspaceId};
 use sha2::{Digest, Sha256};
 use std::fs::File;
+use std::path::Path;
 #[cfg(test)]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::{Arc, Barrier, Mutex};
 use uuid::Uuid;
 
 use crate::native;
 use crate::{
-    ContainmentMetadataV1, DurableWorktreeIdentityV1, GitInvariantViolationV1, GitReadOperationV1,
-    GitResolverContractV1, GitResolverErrorV1, HashedLocalArtifactV1, LocalArtifactStampV1,
-    LocalPathPresenceV1, LosslessPathV1, ReadLocalFileV1, TransientWorktreeEvidenceV1,
-    ValidatedWorktreeV1, WorkspaceIdentityStateV1, WorktreeMoveMetadataV1, WorktreeRootsV1,
-    WorktreeSelectorV1,
+    ContainmentMetadataV1, DurableDirectoryIdentityV1, DurableWorkspaceIdentityV1,
+    DurableWorktreeIdentityV1, GitInvariantViolationV1, GitReadOperationV1, GitResolverContractV1,
+    GitResolverErrorV1, HashedLocalArtifactV1, LocalArtifactStampV1, LocalPathPresenceV1,
+    LosslessPathV1, PodwayCandidateHandleV1, ReadLocalFileV1, TransientDirectoryEvidenceV1,
+    TransientWorktreeEvidenceV1, ValidatedDirectoryWorkspaceV1, ValidatedWorktreeV1,
+    WORKTREE_SELECTOR_VERSION_V1, WorkspaceIdentityStateV1, WorktreeMoveMetadataV1,
+    WorktreePodwayInspectionV1, WorktreeRootsV1, WorktreeSelectorV1,
 };
 
 /// A zero-configuration, read-only resolver for supported native Unix Git worktrees.
@@ -85,6 +88,249 @@ impl NativeGitResolverV1 {
         directory: &File,
     ) -> Result<(), GitResolverErrorV1> {
         native::validate_open_worktree_root(directory, worktree)
+    }
+
+    /// Revalidates a caller-opened descriptor against one exact resolved standalone directory root.
+    pub fn validate_open_directory_root(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        directory: &File,
+    ) -> Result<(), GitResolverErrorV1> {
+        native::validate_open_directory_root(directory, workspace)
+    }
+
+    /// Re-verifies that a validated standalone directory workspace has not been replaced and that
+    /// no enclosing or same-root `.git` or bare repository signature appeared concurrently.
+    pub fn verify_no_enclosing_git(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+    ) -> Result<(), GitResolverErrorV1> {
+        let layout = self.reestablish_directory_layout(
+            workspace,
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )?;
+        layout.validate_resolution()
+    }
+
+    /// Hashes a stable regular artifact strictly beneath a freshly revalidated standalone
+    /// directory workspace root, re-verifying root object evidence and absence of enclosing Git.
+    pub fn hash_directory_local_artifact(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        artifact: &LosslessPathV1,
+    ) -> Result<HashedLocalArtifactV1, GitResolverErrorV1> {
+        self.hash_directory_artifact(workspace, artifact, None)
+    }
+
+    /// Observes actual streaming beneath a standalone directory workspace root.
+    #[doc(hidden)]
+    pub fn hash_directory_local_artifact_with_observer_v1(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        artifact: &LosslessPathV1,
+        observer: &dyn Fn(u64),
+    ) -> Result<HashedLocalArtifactV1, GitResolverErrorV1> {
+        self.hash_directory_artifact(workspace, artifact, Some(observer))
+    }
+
+    fn hash_directory_artifact(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        artifact: &LosslessPathV1,
+        observer: Option<&dyn Fn(u64)>,
+    ) -> Result<HashedLocalArtifactV1, GitResolverErrorV1> {
+        let layout = self.reestablish_directory_layout(
+            workspace,
+            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+        )?;
+        let supplied = native::decode_lossless_path(artifact)?;
+        if !native::is_strictly_contained(layout.root.path(), &supplied) {
+            return Err(GitResolverErrorV1::PathEscape {
+                path: artifact.clone(),
+            });
+        }
+
+        let mut opened = native::open_artifact_beneath(&layout.root, &supplied)
+            .map_err(map_snapshot_change_to_artifact)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        let mut byte_length = 0_u64;
+        loop {
+            let count = opened.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+            byte_length = byte_length
+                .checked_add(count as u64)
+                .ok_or_else(artifact_metadata_changed)?;
+            if byte_length > opened.expected_size() {
+                return Err(artifact_metadata_changed());
+            }
+            if let Some(observer) = observer {
+                observer(byte_length);
+            }
+        }
+
+        #[cfg(test)]
+        native::synchronize_artifact_hash_replacement_for_test(opened.path());
+        if byte_length != opened.expected_size() {
+            return Err(artifact_metadata_changed());
+        }
+        layout.validate_artifact_snapshot()?;
+        self.ensure_directory_layout_matches(
+            workspace,
+            &layout,
+            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+        )?;
+        opened.validate()?;
+
+        Ok(HashedLocalArtifactV1::new(
+            native::lossless_path(opened.path())?,
+            sha256_digest(hasher)?,
+            byte_length,
+            opened.stamp(),
+        ))
+    }
+
+    /// Reobserves a regular file beneath a standalone directory workspace root without reading bytes.
+    pub fn observe_directory_local_artifact_stamp_v1(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        artifact: &LosslessPathV1,
+    ) -> Result<LocalArtifactStampV1, GitResolverErrorV1> {
+        let layout = self.reestablish_directory_layout(
+            workspace,
+            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+        )?;
+        let supplied = native::decode_lossless_path(artifact)?;
+        if !native::is_strictly_contained(layout.root.path(), &supplied) {
+            return Err(GitResolverErrorV1::PathEscape {
+                path: artifact.clone(),
+            });
+        }
+        let opened = native::open_artifact_beneath(&layout.root, &supplied)
+            .map_err(map_snapshot_change_to_artifact)?;
+        layout.validate_artifact_snapshot()?;
+        self.ensure_directory_layout_matches(
+            workspace,
+            &layout,
+            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+        )?;
+        opened.validate()?;
+        Ok(opened.stamp())
+    }
+
+    /// Reads one stable regular file beneath a freshly revalidated standalone directory root.
+    pub fn read_bounded_directory_local_file(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        file: &LosslessPathV1,
+        max_bytes: usize,
+    ) -> Result<ReadLocalFileV1, GitResolverErrorV1> {
+        let layout = self.reestablish_directory_layout(
+            workspace,
+            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+        )?;
+        let supplied = native::decode_lossless_path(file)?;
+        if !native::is_strictly_contained(layout.root.path(), &supplied) {
+            return Err(GitResolverErrorV1::PathEscape { path: file.clone() });
+        }
+
+        let mut opened = native::open_artifact_beneath(&layout.root, &supplied)
+            .map_err(map_snapshot_change_to_artifact)?;
+        if opened.expected_size() > max_bytes as u64 {
+            return Err(GitResolverErrorV1::Representation {
+                problem: crate::GitRepresentationProblemV1::LocalFileTooLarge,
+            });
+        }
+        let mut bytes = Vec::with_capacity(opened.expected_size() as usize);
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = opened.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            if bytes.len().saturating_add(count) > max_bytes {
+                return Err(GitResolverErrorV1::Representation {
+                    problem: crate::GitRepresentationProblemV1::LocalFileTooLarge,
+                });
+            }
+            bytes.extend_from_slice(&buffer[..count]);
+        }
+
+        #[cfg(test)]
+        native::synchronize_artifact_hash_replacement_for_test(opened.path());
+        if bytes.len() as u64 != opened.expected_size() {
+            return Err(artifact_metadata_changed());
+        }
+        layout.validate_artifact_snapshot()?;
+        self.ensure_directory_layout_matches(
+            workspace,
+            &layout,
+            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+        )?;
+        opened.validate()?;
+
+        Ok(ReadLocalFileV1::new(
+            native::lossless_path(opened.path())?,
+            bytes,
+        ))
+    }
+
+    /// Enumerates bounded nofollow `.podway` candidates along `P .. G` (excluding `G`) and at
+    /// `G` itself without taking any lease or creating any files.
+    pub fn inspect_worktree_podway_candidates(
+        &self,
+        selector_path: &LosslessPathV1,
+        worktree: &ValidatedWorktreeV1,
+    ) -> Result<WorktreePodwayInspectionV1, GitResolverErrorV1> {
+        let selected = native::decode_lossless_path(selector_path)?;
+        let layout = native::discover_worktree(selected)?;
+        self.ensure_resolution_layout_matches(worktree, &layout)?;
+
+        let mut intermediate_candidates = Vec::new();
+        for candidate in &layout.discovery_candidates {
+            if let Some(opened) =
+                native::inspect_podway_candidate_at(&candidate.directory, false, true)?
+            {
+                intermediate_candidates.push(PodwayCandidateHandleV1::new(opened));
+            }
+        }
+        let worktree_root_candidate =
+            native::inspect_podway_candidate_at(&layout.worktree_root, true, false)?
+                .map(PodwayCandidateHandleV1::new);
+
+        layout.validate_resolution()?;
+        for candidate in &intermediate_candidates {
+            candidate.validate_unchanged()?;
+        }
+        if let Some(root_candidate) = &worktree_root_candidate {
+            root_candidate.validate_unchanged()?;
+        }
+        Ok(WorktreePodwayInspectionV1::new(
+            intermediate_candidates,
+            worktree_root_candidate,
+        ))
+    }
+
+    /// Inspects a validated standalone directory workspace's `.podway` directory without taking
+    /// any lease or creating any files.
+    pub fn inspect_directory_podway(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+    ) -> Result<Option<PodwayCandidateHandleV1>, GitResolverErrorV1> {
+        let layout = self.reestablish_directory_layout(
+            workspace,
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )?;
+        let candidate = native::inspect_podway_candidate_at(&layout.root, false, false)?
+            .map(PodwayCandidateHandleV1::new);
+        layout.validate_resolution()?;
+        if let Some(candidate) = &candidate {
+            candidate.validate_unchanged()?;
+        }
+        Ok(candidate)
     }
 
     /// Hashes a stable regular artifact strictly beneath a freshly revalidated worktree root.
@@ -248,6 +494,160 @@ impl NativeGitResolverV1 {
         self.resolve_native_with_containment(selector, false)
     }
 
+    /// Validates an exact standalone non-Git directory workspace root and its `.podway`
+    /// containment without walking upward to discover `.podway`.
+    pub fn resolve_directory(
+        &self,
+        selector: WorktreeSelectorV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, GitResolverErrorV1> {
+        self.resolve_directory_with_containment(selector, true)
+    }
+
+    /// Validates an exact standalone non-Git directory workspace root without inspecting `.podway`
+    /// containment (for maintenance and pre-init checks).
+    pub fn resolve_directory_without_containment(
+        &self,
+        selector: WorktreeSelectorV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, GitResolverErrorV1> {
+        self.resolve_directory_with_containment(selector, false)
+    }
+
+    /// Validates a raw filesystem path selector pre-canonicalization (rejecting `/` and symlink
+    /// target leaves while preserving OS ancestor symlinks) and resolves it as a standalone
+    /// directory workspace.
+    pub fn resolve_directory_path(
+        &self,
+        raw_path: &Path,
+        durable_identity: Option<DurableDirectoryIdentityV1>,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, GitResolverErrorV1> {
+        let canonical = native::canonicalize_directory_selector_v1(raw_path)?;
+        let selector = WorktreeSelectorV1::new_directory(
+            WORKTREE_SELECTOR_VERSION_V1,
+            durable_identity,
+            canonical,
+        )
+        .map_err(GitResolverErrorV1::Selector)?;
+        self.resolve_directory(selector)
+    }
+
+    fn resolve_directory_with_containment(
+        &self,
+        selector: WorktreeSelectorV1,
+        inspect_workspace: bool,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, GitResolverErrorV1> {
+        if let Some(DurableWorkspaceIdentityV1::GitWorktree(expected)) =
+            selector.workspace_durable_identity()
+        {
+            return Err(GitResolverErrorV1::MoveConflict {
+                previous_root: expected.last_validated_root().clone(),
+                current_root: selector.path().clone(),
+            });
+        }
+        let selected = native::decode_lossless_path(selector.path())?;
+        if let Some(durable_identity) = selector.directory_durable_identity()
+            && native::path_is_missing(&selected, GitReadOperationV1::CanonicalizePath)?
+        {
+            let durable_root =
+                native::decode_lossless_path(durable_identity.last_validated_root())?;
+            if native::path_is_missing(&durable_root, GitReadOperationV1::CanonicalizePath)? {
+                return Err(GitResolverErrorV1::WorktreeDeleted);
+            }
+        }
+
+        let layout = native::discover_directory_root(selected)?;
+        let directory_root_identity = native::fingerprint_directory_root(
+            &layout.root,
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )?;
+        let root_object_evidence = native::object_evidence_directory_root(
+            &layout.root,
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )?;
+        let containment_snapshot = if inspect_workspace {
+            Some(native::inspect_containment(&layout.root)?)
+        } else {
+            None
+        };
+        #[cfg(test)]
+        if inspect_workspace {
+            synchronize_containment_snapshot_for_test(layout.root.path());
+        }
+
+        layout.validate_resolution()?;
+        if let Some(containment_snapshot) = &containment_snapshot {
+            containment_snapshot.validate(
+                &layout.root,
+                GitInvariantViolationV1::MetadataChangedDuringResolution,
+            )?;
+        }
+        layout.validate_resolution()?;
+
+        let directory_root = native::lossless_path(layout.root.path())?;
+        let containment = ContainmentMetadataV1::new(
+            directory_root.clone(),
+            native::lossless_path(
+                &containment_snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.podway_path(layout.root.path()))
+                    .unwrap_or_else(|| layout.root.path().join(".podway")),
+            )?,
+            native::lossless_path(
+                &containment_snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.runtime_path(layout.root.path()))
+                    .unwrap_or_else(|| layout.root.path().join(".podway/runtime")),
+            )?,
+        );
+
+        let identity = match selector.directory_durable_identity() {
+            Some(expected) => {
+                if expected.state() == &WorkspaceIdentityStateV1::UnvalidatedLegacy
+                    || expected.directory_root_identity() != &directory_root_identity
+                    || expected.last_validated_root() != &directory_root
+                {
+                    return Err(GitResolverErrorV1::MoveConflict {
+                        previous_root: expected.last_validated_root().clone(),
+                        current_root: directory_root,
+                    });
+                }
+                match expected.state() {
+                    WorkspaceIdentityStateV1::Candidate => {
+                        DurableDirectoryIdentityV1::new_candidate(
+                            expected.workspace_id().clone(),
+                            directory_root_identity,
+                            directory_root.clone(),
+                        )
+                    }
+                    WorkspaceIdentityStateV1::Bound
+                    | WorkspaceIdentityStateV1::UnvalidatedLegacy => {
+                        DurableDirectoryIdentityV1::new(
+                            expected.workspace_id().clone(),
+                            directory_root_identity,
+                            directory_root.clone(),
+                        )
+                    }
+                }
+            }
+            None => DurableDirectoryIdentityV1::new_candidate(
+                fresh_workspace_id()?,
+                directory_root_identity,
+                directory_root.clone(),
+            ),
+        };
+
+        let held_root = native::retain_directory(&layout.root)?;
+        let object_evidence = TransientDirectoryEvidenceV1::native(root_object_evidence, held_root);
+        ValidatedDirectoryWorkspaceV1::new_with_object_evidence(
+            identity,
+            object_evidence,
+            directory_root,
+            containment,
+        )
+        .map_err(|_| GitResolverErrorV1::Invariant {
+            problem: GitInvariantViolationV1::MetadataChangedDuringResolution,
+        })
+    }
+
     fn resolve_native(
         &self,
         selector: WorktreeSelectorV1,
@@ -260,6 +660,14 @@ impl NativeGitResolverV1 {
         selector: WorktreeSelectorV1,
         inspect_workspace: bool,
     ) -> Result<ValidatedWorktreeV1, GitResolverErrorV1> {
+        if let Some(DurableWorkspaceIdentityV1::Directory(expected)) =
+            selector.workspace_durable_identity()
+        {
+            return Err(GitResolverErrorV1::MoveConflict {
+                previous_root: expected.last_validated_root().clone(),
+                current_root: selector.path().clone(),
+            });
+        }
         let selected = native::decode_lossless_path(selector.path())?;
         match selector.durable_identity() {
             Some(durable_identity)
@@ -496,6 +904,68 @@ impl NativeGitResolverV1 {
         }
         Ok(())
     }
+
+    fn ensure_resolution_layout_matches(
+        &self,
+        worktree: &ValidatedWorktreeV1,
+        layout: &native::DiscoveredLayout,
+    ) -> Result<(), GitResolverErrorV1> {
+        self.ensure_artifact_layout_matches(worktree, layout)
+            .map_err(|error| match error {
+                GitResolverErrorV1::Invariant {
+                    problem: GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+                } => GitResolverErrorV1::Invariant {
+                    problem: GitInvariantViolationV1::MetadataChangedDuringResolution,
+                },
+                other => other,
+            })
+    }
+
+    fn reestablish_directory_layout(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        invariant: GitInvariantViolationV1,
+    ) -> Result<native::DiscoveredDirectoryLayout, GitResolverErrorV1> {
+        let declared_root = native::decode_lossless_path(workspace.root())?;
+        let layout = native::discover_directory_root(declared_root).map_err(|error| {
+            if invariant == GitInvariantViolationV1::MetadataChangedDuringArtifactHash {
+                map_snapshot_change_to_artifact(error)
+            } else {
+                error
+            }
+        })?;
+        self.ensure_directory_layout_matches(workspace, &layout, invariant.clone())?;
+        if invariant == GitInvariantViolationV1::MetadataChangedDuringArtifactHash {
+            layout.validate_artifact_snapshot()?;
+        } else {
+            layout.validate_resolution()?;
+        }
+        Ok(layout)
+    }
+
+    fn ensure_directory_layout_matches(
+        &self,
+        workspace: &ValidatedDirectoryWorkspaceV1,
+        layout: &native::DiscoveredDirectoryLayout,
+        invariant: GitInvariantViolationV1,
+    ) -> Result<(), GitResolverErrorV1> {
+        let declared_root = native::decode_lossless_path(workspace.root())?;
+        let durable_root =
+            native::decode_lossless_path(workspace.identity().last_validated_root())?;
+        if layout.root.path() != declared_root || layout.root.path() != durable_root {
+            return Err(GitResolverErrorV1::Invariant { problem: invariant });
+        }
+        let root_fingerprint = native::fingerprint_directory_root(&layout.root, invariant.clone())?;
+        if workspace.directory_root_identity() != &root_fingerprint {
+            return Err(GitResolverErrorV1::Invariant { problem: invariant });
+        }
+        let root_object_evidence =
+            native::object_evidence_directory_root(&layout.root, invariant.clone())?;
+        if workspace.root_object_evidence() != Some(&root_object_evidence) {
+            return Err(GitResolverErrorV1::Invariant { problem: invariant });
+        }
+        Ok(())
+    }
 }
 
 impl GitResolverContractV1 for NativeGitResolverV1 {
@@ -504,6 +974,13 @@ impl GitResolverContractV1 for NativeGitResolverV1 {
         selector: WorktreeSelectorV1,
     ) -> Result<ValidatedWorktreeV1, GitResolverErrorV1> {
         self.resolve_native(selector)
+    }
+
+    fn resolve_directory(
+        &self,
+        selector: WorktreeSelectorV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, GitResolverErrorV1> {
+        self.resolve_directory_with_containment(selector, true)
     }
 }
 
@@ -971,6 +1448,90 @@ mod tests {
         create_main(&worktree);
         fs::write(worktree.join("procedure.yaml"), b"replacement procedure")
             .expect("replacement procedure");
+        barrier.wait();
+
+        assert!(matches!(
+            worker.join().expect("read worker"),
+            Err(GitResolverErrorV1::Invariant {
+                problem: GitInvariantViolationV1::MetadataChangedDuringArtifactHash
+            })
+        ));
+    }
+
+    #[test]
+    fn dirws002_synchronized_directory_artifact_hash_rejects_post_open_root_replacement() {
+        let _hook_guard = ARTIFACT_HASH_TEST_LOCK
+            .lock()
+            .expect("artifact hash test lock");
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let dir_root = temporary.path().join("standalone");
+        fs::create_dir_all(&dir_root).expect("standalone directory");
+        let dir_root = fs::canonicalize(&dir_root).expect("canonical directory");
+        let artifact_file = dir_root.join("evidence.txt");
+        fs::write(&artifact_file, b"original directory evidence").expect("evidence bytes");
+
+        let resolver = NativeGitResolverV1::new();
+        let validated = resolver
+            .resolve_directory(selector(&dir_root))
+            .expect("validated directory workspace");
+        let artifact = native::lossless_path(&artifact_file).expect("lossless artifact path");
+        let barrier = Arc::new(Barrier::new(2));
+        native::install_artifact_hash_replacement_hook_for_test(
+            artifact_file.clone(),
+            Arc::clone(&barrier),
+        );
+
+        let worker =
+            thread::spawn(move || resolver.hash_directory_local_artifact(&validated, &artifact));
+        barrier.wait();
+        let retired = temporary.path().join("retired-standalone");
+        fs::rename(&dir_root, &retired).expect("retire original directory");
+        fs::create_dir_all(&dir_root).expect("replacement directory");
+        fs::write(
+            dir_root.join("evidence.txt"),
+            b"replaced directory evidence",
+        )
+        .expect("replacement evidence");
+        barrier.wait();
+
+        assert!(matches!(
+            worker.join().expect("hash worker"),
+            Err(GitResolverErrorV1::Invariant {
+                problem: GitInvariantViolationV1::MetadataChangedDuringArtifactHash
+            })
+        ));
+    }
+
+    #[test]
+    fn dirws002_synchronized_directory_bounded_read_rejects_concurrent_ancestor_git_creation() {
+        let _hook_guard = ARTIFACT_HASH_TEST_LOCK
+            .lock()
+            .expect("artifact hash test lock");
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let parent = temporary.path().join("parent");
+        let dir_root = parent.join("standalone");
+        fs::create_dir_all(&dir_root).expect("standalone directory");
+        let parent = fs::canonicalize(&parent).expect("canonical parent");
+        let dir_root = fs::canonicalize(&dir_root).expect("canonical directory");
+        let config_file = dir_root.join("note.yaml");
+        fs::write(&config_file, b"original note bytes").expect("note bytes");
+
+        let resolver = NativeGitResolverV1::new();
+        let validated = resolver
+            .resolve_directory(selector(&dir_root))
+            .expect("validated directory workspace");
+        let note_path = native::lossless_path(&config_file).expect("lossless note path");
+        let barrier = Arc::new(Barrier::new(2));
+        native::install_artifact_hash_replacement_hook_for_test(
+            config_file.clone(),
+            Arc::clone(&barrier),
+        );
+
+        let worker = thread::spawn(move || {
+            resolver.read_bounded_directory_local_file(&validated, &note_path, 64)
+        });
+        barrier.wait();
+        create_main(&parent);
         barrier.wait();
 
         assert!(matches!(

@@ -4,6 +4,8 @@ use std::{
     fmt,
 };
 
+use podway_core::WorkspaceKindV1;
+use serde::Deserialize;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use yaml_rust2::{
@@ -11,7 +13,10 @@ use yaml_rust2::{
     scanner::{Scanner, TScalarStyle, TokenType},
 };
 
-use crate::{ConfigError, WorkspaceConfigV1};
+use crate::{
+    ConfigError, IntegrationSettingsV1, UiConfigV1, WORKSPACE_SCHEMA_V4, WorkspaceConfigV1,
+    default_preset, default_procedure_paths,
+};
 
 pub const MAX_PROCEDURE_DOCUMENT_BYTES: usize = podway_core::MAX_PROCEDURE_DOCUMENT_BYTES;
 pub const MAX_PROCEDURE_DOCUMENT_DEPTH: usize = 64;
@@ -217,7 +222,10 @@ impl From<WorkspaceConfigParseLimitsV1> for BoundedYamlLimitsV1 {
     }
 }
 
-/// Parses, default-expands, and semantically validates a workspace config v1 document.
+/// Parses, default-expands, and semantically validates a Git-worktree workspace config document.
+///
+/// Admits `podway.workspace/v1`, `v2`, `v3`, and `v4` (`workspace_kind: git_worktree`), and
+/// rejects `workspace_kind: directory` immediately.
 pub fn parse_workspace_config_v1(
     input: impl AsRef<[u8]>,
 ) -> Result<WorkspaceConfigV1, ConfigError> {
@@ -227,6 +235,63 @@ pub fn parse_workspace_config_v1(
 /// As [`parse_workspace_config_v1`], with explicit resource limits for a trusted caller's
 /// boundary.
 pub fn parse_workspace_config_v1_with_limits(
+    input: impl AsRef<[u8]>,
+    limits: WorkspaceConfigParseLimitsV1,
+) -> Result<WorkspaceConfigV1, ConfigError> {
+    parse_workspace_config_for_kind_v1_with_limits(input, WorkspaceKindV1::GitWorktree, limits)
+}
+
+/// Parses, default-expands, and validates a closed `podway.workspace/v4` standalone directory
+/// workspace configuration (`workspace_kind: directory`).
+pub fn parse_directory_workspace_config_v4(
+    input: impl AsRef<[u8]>,
+) -> Result<WorkspaceConfigV1, ConfigError> {
+    parse_directory_workspace_config_v4_with_limits(input, WorkspaceConfigParseLimitsV1::default())
+}
+
+/// As [`parse_directory_workspace_config_v4`], with explicit resource limits.
+pub fn parse_directory_workspace_config_v4_with_limits(
+    input: impl AsRef<[u8]>,
+    limits: WorkspaceConfigParseLimitsV1,
+) -> Result<WorkspaceConfigV1, ConfigError> {
+    parse_workspace_config_for_kind_v1_with_limits(input, WorkspaceKindV1::Directory, limits)
+}
+
+/// Parses, default-expands, and validates a workspace config document for an expected kind.
+pub fn parse_workspace_config_for_kind_v1(
+    input: impl AsRef<[u8]>,
+    expected_kind: WorkspaceKindV1,
+) -> Result<WorkspaceConfigV1, ConfigError> {
+    parse_workspace_config_for_kind_v1_with_limits(
+        input,
+        expected_kind,
+        WorkspaceConfigParseLimitsV1::default(),
+    )
+}
+
+/// As [`parse_workspace_config_for_kind_v1`], with explicit resource limits.
+pub fn parse_workspace_config_for_kind_v1_with_limits(
+    input: impl AsRef<[u8]>,
+    expected_kind: WorkspaceKindV1,
+    limits: WorkspaceConfigParseLimitsV1,
+) -> Result<WorkspaceConfigV1, ConfigError> {
+    let config = parse_workspace_config_any_kind_v1_with_limits(input, limits)?;
+    config.validate_for_workspace_kind(expected_kind)?;
+    Ok(config)
+}
+
+/// Parses, default-expands, and validates a workspace config document without restricting kind.
+///
+/// Used by conflict-classification paths that need to distinguish a valid `directory` config
+/// from a valid `git_worktree` config or an invalid document.
+pub fn parse_workspace_config_any_kind_v1(
+    input: impl AsRef<[u8]>,
+) -> Result<WorkspaceConfigV1, ConfigError> {
+    parse_workspace_config_any_kind_v1_with_limits(input, WorkspaceConfigParseLimitsV1::default())
+}
+
+/// As [`parse_workspace_config_any_kind_v1`], with explicit resource limits.
+pub fn parse_workspace_config_any_kind_v1_with_limits(
     input: impl AsRef<[u8]>,
     limits: WorkspaceConfigParseLimitsV1,
 ) -> Result<WorkspaceConfigV1, ConfigError> {
@@ -242,7 +307,7 @@ pub fn parse_workspace_config_v1_with_limits(
     })?;
 
     let config = parse_yaml_workspace_config(text, limits)?;
-    config.validate()?;
+    config.validate_any_workspace_kind()?;
     Ok(config)
 }
 
@@ -291,6 +356,26 @@ fn parse_yaml_value(
         reason: error.to_string(),
     })
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWorkspaceConfig {
+    schema: String,
+    #[serde(default)]
+    workspace_kind: Option<WorkspaceKindV1>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default = "default_procedure_paths")]
+    procedure_paths: Vec<String>,
+    #[serde(default)]
+    default_preset: Option<String>,
+    #[serde(default)]
+    job_queue: Option<serde_json::Value>,
+    #[serde(default)]
+    ui: UiConfigV1,
+    #[serde(default)]
+    integrations: Option<IntegrationSettingsV1>,
+}
+
 fn parse_yaml_workspace_config(
     input: &str,
     limits: WorkspaceConfigParseLimitsV1,
@@ -331,9 +416,53 @@ fn parse_yaml_workspace_config(
         });
     }
 
-    serde_norway::from_str(input).map_err(|error| ConfigError::InvalidDocument {
-        reason: error.to_string(),
+    let raw: RawWorkspaceConfig =
+        serde_norway::from_str(input).map_err(|error| ConfigError::InvalidDocument {
+            reason: error.to_string(),
+        })?;
+    if raw.schema == WORKSPACE_SCHEMA_V4 {
+        if raw.default_preset.is_some() {
+            return Err(ConfigError::InvalidValue {
+                field: "default_preset",
+                reason: "legacy default_preset is not allowed in workspace v4",
+            });
+        }
+        ensure_v4_procedure_paths_are_strings(input)?;
+    }
+    Ok(WorkspaceConfigV1 {
+        schema: raw.schema,
+        workspace_kind: raw.workspace_kind,
+        mode: raw.mode,
+        procedure_paths: raw.procedure_paths,
+        default_preset: raw.default_preset.unwrap_or_else(default_preset),
+        job_queue: raw.job_queue,
+        ui: raw.ui,
+        integrations: raw.integrations,
     })
+}
+
+fn ensure_v4_procedure_paths_are_strings(input: &str) -> Result<(), ConfigError> {
+    let value: serde_norway::Value =
+        serde_norway::from_str(input).map_err(|error| ConfigError::InvalidDocument {
+            reason: error.to_string(),
+        })?;
+    let Some(sequence) = value
+        .as_mapping()
+        .and_then(|map| map.get(serde_norway::Value::String("procedure_paths".to_owned())))
+        .and_then(serde_norway::Value::as_sequence)
+    else {
+        return Ok(());
+    };
+    if sequence
+        .iter()
+        .any(|entry| !matches!(entry, serde_norway::Value::String(_)))
+    {
+        return Err(ConfigError::InvalidValue {
+            field: "procedure_paths",
+            reason: "must contain string entries",
+        });
+    }
+    Ok(())
 }
 fn reject_nulls(value: &Value, document_name: &str) -> Result<(), ConfigError> {
     match value {

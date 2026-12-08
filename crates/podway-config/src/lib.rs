@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use podway_core::{CanonicalJsonErrorV1, Sha256Digest, canonicalize_json_v1};
+use podway_core::{CanonicalJsonErrorV1, Sha256Digest, WorkspaceKindV1, canonicalize_json_v1};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -39,7 +39,10 @@ pub use parser::{
     MAX_WORKSPACE_CONFIG_BYTES_V1, MAX_WORKSPACE_CONFIG_DEPTH_V1, MAX_WORKSPACE_CONFIG_NODES_V1,
     ParsedProcedure, ProcedureDocumentFormat, ProcedureDocumentLimits,
     WorkspaceConfigParseLimitsV1, decode_procedure_document, decode_procedure_document_with_limits,
-    parse_procedure_document, parse_procedure_yaml, parse_workspace_config_v1,
+    parse_directory_workspace_config_v4, parse_directory_workspace_config_v4_with_limits,
+    parse_procedure_document, parse_procedure_yaml, parse_workspace_config_any_kind_v1,
+    parse_workspace_config_any_kind_v1_with_limits, parse_workspace_config_for_kind_v1,
+    parse_workspace_config_for_kind_v1_with_limits, parse_workspace_config_v1,
     parse_workspace_config_v1_with_limits, sniff_procedure_schema,
 };
 pub use procedure_v2_budget::{
@@ -88,13 +91,16 @@ pub use procedure_v2_vet::vet_procedure_v2;
 pub const WORKSPACE_SCHEMA_V1: &str = "podway.workspace/v1";
 pub const WORKSPACE_SCHEMA_V2: &str = "podway.workspace/v2";
 pub const WORKSPACE_SCHEMA_V3: &str = "podway.workspace/v3";
+pub const WORKSPACE_SCHEMA_V4: &str = "podway.workspace/v4";
 pub use integration_settings::{
     DolgoraeIntegrationV1, IntegrationSettingsSourceV1, IntegrationSettingsV1,
     ResolvedIntegrationSettingsV1, USER_CONFIG_SCHEMA_V1, UserConfigV1, parse_user_config_v1,
     parse_user_config_v1_with_limits, resolve_integration_settings_v1,
 };
-/// The complete, explicit v1 workspace configuration written for a new workspace.
+/// The complete, explicit v1 workspace configuration written for a new Git worktree workspace.
 pub const DEFAULT_WORKSPACE_CONFIG_YAML_V1: &[u8] = b"schema: podway.workspace/v1\nprocedure_paths:\n  - .podway/procedures\nui:\n  show_stage_in_prompt: false\n";
+/// The complete, explicit v4 workspace configuration written for a new standalone directory workspace.
+pub const DEFAULT_DIRECTORY_WORKSPACE_CONFIG_YAML_V4: &[u8] = b"schema: podway.workspace/v4\nworkspace_kind: directory\nprocedure_paths:\n  - .podway/procedures\nui:\n  show_stage_in_prompt: false\n";
 
 #[doc(hidden)]
 pub const V15_FIXTURE_WORKSPACE_CONFIG_YAML_V1: &[u8] = b"schema: podway.workspace/v1\nprocedure_paths:\n  - .podway/procedures\ndefault_preset: sw-dev-v2\nui:\n  show_stage_in_prompt: false\n";
@@ -170,6 +176,8 @@ pub enum ConfigError {
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceConfigV1 {
     pub schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_kind: Option<WorkspaceKindV1>,
     #[serde(default, skip_serializing)]
     pub mode: Option<String>,
     #[serde(default = "default_procedure_paths")]
@@ -189,6 +197,7 @@ impl Default for WorkspaceConfigV1 {
     fn default() -> Self {
         Self {
             schema: WORKSPACE_SCHEMA_V1.to_owned(),
+            workspace_kind: None,
             mode: None,
             procedure_paths: default_procedure_paths(),
             default_preset: default_preset(),
@@ -207,6 +216,7 @@ impl WorkspaceConfigV1 {
     ) -> Result<Self, ConfigError> {
         let config = Self {
             schema: WORKSPACE_SCHEMA_V1.to_owned(),
+            workspace_kind: None,
             mode: None,
             procedure_paths,
             default_preset: default_preset.into(),
@@ -218,11 +228,104 @@ impl WorkspaceConfigV1 {
         Ok(config)
     }
 
+    pub fn default_directory_v4() -> Self {
+        Self {
+            schema: WORKSPACE_SCHEMA_V4.to_owned(),
+            workspace_kind: Some(WorkspaceKindV1::Directory),
+            mode: None,
+            procedure_paths: default_procedure_paths(),
+            default_preset: default_preset(),
+            job_queue: None,
+            ui: UiConfigV1::default(),
+            integrations: None,
+        }
+    }
+
+    pub fn new_v4(
+        workspace_kind: WorkspaceKindV1,
+        procedure_paths: Vec<String>,
+        ui: UiConfigV1,
+        integrations: Option<IntegrationSettingsV1>,
+    ) -> Result<Self, ConfigError> {
+        let config = Self {
+            schema: WORKSPACE_SCHEMA_V4.to_owned(),
+            workspace_kind: Some(workspace_kind),
+            mode: None,
+            procedure_paths,
+            default_preset: default_preset(),
+            job_queue: None,
+            ui,
+            integrations,
+        };
+        config.validate_any_workspace_kind()?;
+        Ok(config)
+    }
+
+    /// Returns the effective workspace kind declared by this config (`git_worktree` for v1-v3).
+    pub const fn resolved_workspace_kind(&self) -> WorkspaceKindV1 {
+        match self.workspace_kind {
+            Some(kind) => kind,
+            None => WorkspaceKindV1::GitWorktree,
+        }
+    }
+
+    /// Validates this configuration for a Git worktree workspace.
+    ///
+    /// Admits `v1`, `v2`, `v3`, and `v4` (`workspace_kind: git_worktree`), and immediately
+    /// rejects `workspace_kind: directory`.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if self.schema != WORKSPACE_SCHEMA_V3 && self.integrations.is_some() {
+        self.validate_for_workspace_kind(WorkspaceKindV1::GitWorktree)
+    }
+
+    /// Validates this configuration against an explicit expected workspace kind.
+    pub fn validate_for_workspace_kind(
+        &self,
+        expected: WorkspaceKindV1,
+    ) -> Result<(), ConfigError> {
+        self.validate_any_workspace_kind()?;
+        match expected {
+            WorkspaceKindV1::GitWorktree => {
+                if self.resolved_workspace_kind() != WorkspaceKindV1::GitWorktree {
+                    return Err(ConfigError::InvalidValue {
+                        field: "workspace_kind",
+                        reason: "git_worktree workspace cannot declare workspace_kind directory",
+                    });
+                }
+            }
+            WorkspaceKindV1::Directory => {
+                if self.schema != WORKSPACE_SCHEMA_V4 {
+                    return Err(ConfigError::InvalidSchema {
+                        expected: WORKSPACE_SCHEMA_V4,
+                        actual: self.schema.clone(),
+                    });
+                }
+                if self.workspace_kind != Some(WorkspaceKindV1::Directory) {
+                    return Err(ConfigError::InvalidValue {
+                        field: "workspace_kind",
+                        reason: "directory workspace requires workspace_kind directory",
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates schema and field invariants without restricting to one workspace kind.
+    pub fn validate_any_workspace_kind(&self) -> Result<(), ConfigError> {
+        if !matches!(
+            self.schema.as_str(),
+            WORKSPACE_SCHEMA_V3 | WORKSPACE_SCHEMA_V4
+        ) && self.integrations.is_some()
+        {
             return Err(ConfigError::InvalidValue {
                 field: "integrations",
-                reason: "requires workspace schema v3",
+                reason: "requires workspace schema v3 or v4",
+            });
+        }
+        if self.schema != WORKSPACE_SCHEMA_V4 && self.workspace_kind.is_some() {
+            return Err(ConfigError::InvalidValue {
+                field: "workspace_kind",
+                reason: "requires workspace schema v4",
             });
         }
         match self.schema.as_str() {
@@ -247,9 +350,35 @@ impl WorkspaceConfigV1 {
                     reason: "legacy mode and job_queue are not allowed",
                 });
             }
+            WORKSPACE_SCHEMA_V4 => {
+                if self.workspace_kind.is_none() {
+                    return Err(ConfigError::InvalidValue {
+                        field: "workspace_kind",
+                        reason: "required for workspace schema v4",
+                    });
+                }
+                if self.mode.is_some() {
+                    return Err(ConfigError::InvalidValue {
+                        field: "mode",
+                        reason: "legacy mode is not allowed in workspace v4",
+                    });
+                }
+                if self.job_queue.is_some() {
+                    return Err(ConfigError::InvalidValue {
+                        field: "job_queue",
+                        reason: "legacy job_queue is not allowed in workspace v4",
+                    });
+                }
+                if self.default_preset != DEFAULT_PRESET {
+                    return Err(ConfigError::InvalidValue {
+                        field: "default_preset",
+                        reason: "legacy default_preset is not allowed in workspace v4",
+                    });
+                }
+            }
             _ => {
                 return Err(ConfigError::InvalidSchema {
-                    expected: "podway.workspace/v1, podway.workspace/v2 or podway.workspace/v3",
+                    expected: "podway.workspace/v1, podway.workspace/v2, podway.workspace/v3 or podway.workspace/v4",
                     actual: self.schema.clone(),
                 });
             }
@@ -267,9 +396,44 @@ impl WorkspaceConfigV1 {
             }
         }
 
-        validate_identifier("default_preset", &self.default_preset)?;
+        if self.schema != WORKSPACE_SCHEMA_V4 {
+            validate_identifier("default_preset", &self.default_preset)?;
+        }
         Ok(())
     }
+}
+
+/// Renders a validated standalone directory `podway.workspace/v4` configuration to YAML bytes.
+pub fn render_directory_workspace_config_yaml_v4(
+    config: &WorkspaceConfigV1,
+) -> Result<Vec<u8>, ConfigError> {
+    config.validate_for_workspace_kind(WorkspaceKindV1::Directory)?;
+    let mut rendered =
+        String::from("schema: podway.workspace/v4\nworkspace_kind: directory\nprocedure_paths:\n");
+    for path in &config.procedure_paths {
+        rendered.push_str("  - ");
+        rendered.push_str(&crate::procedure_v2_format::text_token(path));
+        rendered.push('\n');
+    }
+    rendered.push_str("ui:\n  show_stage_in_prompt: ");
+    rendered.push_str(if config.ui.show_stage_in_prompt {
+        "true\n"
+    } else {
+        "false\n"
+    });
+    if let Some(integrations) = &config.integrations {
+        if let Some(dolgorae) = &integrations.dolgorae {
+            if let Some(enabled) = dolgorae.enabled {
+                rendered.push_str("integrations:\n  dolgorae:\n    enabled: ");
+                rendered.push_str(if enabled { "true\n" } else { "false\n" });
+            } else {
+                rendered.push_str("integrations:\n  dolgorae: {}\n");
+            }
+        } else {
+            rendered.push_str("integrations: {}\n");
+        }
+    }
+    Ok(rendered.into_bytes())
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -384,8 +548,41 @@ impl<T: CanonicalJson + ?Sized> CanonicalDigest for T {}
 
 impl CanonicalJson for WorkspaceConfigV1 {
     fn canonical_json_v1(&self) -> Result<CanonicalJsonV1, ConfigError> {
-        self.validate()?;
-        canonical_json_from_serializable(self)
+        self.validate_any_workspace_kind()?;
+        if self.schema == WORKSPACE_SCHEMA_V4 {
+            #[derive(Serialize)]
+            struct CanonicalWorkspaceConfigV4<'a> {
+                schema: &'a str,
+                workspace_kind: WorkspaceKindV1,
+                procedure_paths: &'a [String],
+                ui: &'a UiConfigV1,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                integrations: Option<&'a IntegrationSettingsV1>,
+            }
+            return canonical_json_from_serializable(&CanonicalWorkspaceConfigV4 {
+                schema: &self.schema,
+                workspace_kind: self.resolved_workspace_kind(),
+                procedure_paths: &self.procedure_paths,
+                ui: &self.ui,
+                integrations: self.integrations.as_ref(),
+            });
+        }
+        #[derive(Serialize)]
+        struct CanonicalWorkspaceConfigLegacy<'a> {
+            schema: &'a str,
+            procedure_paths: &'a [String],
+            default_preset: &'a str,
+            ui: &'a UiConfigV1,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            integrations: Option<&'a IntegrationSettingsV1>,
+        }
+        canonical_json_from_serializable(&CanonicalWorkspaceConfigLegacy {
+            schema: &self.schema,
+            procedure_paths: &self.procedure_paths,
+            default_preset: &self.default_preset,
+            ui: &self.ui,
+            integrations: self.integrations.as_ref(),
+        })
     }
 }
 

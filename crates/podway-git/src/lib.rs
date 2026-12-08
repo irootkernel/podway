@@ -5,8 +5,9 @@
 //! The contract carries encoded native path bytes alongside bounded diagnostic
 //! display strings. It deliberately exposes no Git mutation operation.
 
-use podway_core::{Sha256Digest, WorkspaceId};
+use podway_core::{Sha256Digest, WorkspaceId, WorkspaceKindV1};
 use std::fs::File;
+use std::path::Path;
 use std::sync::Arc;
 
 mod layout;
@@ -17,20 +18,31 @@ mod resolver;
 pub mod test_support;
 
 pub use layout::{
-    WorkspaceLayoutElementStatusV1, WorkspaceLayoutInitializerV1, WorkspaceLayoutReportV1,
+    DirectoryWorkspaceLayoutReportV1, WorkspaceLayoutElementStatusV1, WorkspaceLayoutInitializerV1,
+    WorkspaceLayoutReportV1,
 };
-pub use native::observe_local_artifact_presence_v1;
+pub use native::{canonicalize_directory_selector_v1, observe_local_artifact_presence_v1};
 pub use resolver::NativeGitResolverV1;
 
 pub const WORKTREE_SELECTOR_VERSION_V1: u16 = 1;
 pub const MAX_SELECTOR_COMPONENT_BYTES_V1: usize = 16 * 1024;
+pub const MAX_INTERMEDIATE_PODWAY_CANDIDATES_V1: usize = MAX_SELECTOR_COMPONENT_BYTES_V1 / 64;
 
-/// Resolves one selector into a verified, non-bare Git worktree.
+/// Resolves one selector into a verified, non-bare Git worktree or standalone directory workspace.
 pub trait GitResolverContractV1: Send + Sync {
     fn resolve(
         &self,
         selector: WorktreeSelectorV1,
     ) -> Result<ValidatedWorktreeV1, GitResolveErrorV1>;
+
+    fn resolve_directory(
+        &self,
+        _selector: WorktreeSelectorV1,
+    ) -> Result<ValidatedDirectoryWorkspaceV1, GitResolveErrorV1> {
+        Err(GitResolveErrorV1::Representation {
+            problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        })
+    }
 }
 
 /// One no-follow observation of a canonical local path.
@@ -255,11 +267,117 @@ impl DurableWorktreeIdentityV1 {
     }
 }
 
+/// Standalone directory workspace identity bound to a canonical root path digest.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DurableDirectoryIdentityV1 {
+    workspace_id: WorkspaceId,
+    directory_root_identity: Sha256Digest,
+    last_validated_root: LosslessPathV1,
+    state: WorkspaceIdentityStateV1,
+}
+
+impl DurableDirectoryIdentityV1 {
+    /// Constructs a store-bound standalone directory identity.
+    pub fn new(
+        workspace_id: WorkspaceId,
+        directory_root_identity: Sha256Digest,
+        last_validated_root: LosslessPathV1,
+    ) -> Self {
+        Self {
+            workspace_id,
+            directory_root_identity,
+            last_validated_root,
+            state: WorkspaceIdentityStateV1::Bound,
+        }
+    }
+
+    pub(crate) fn new_candidate(
+        workspace_id: WorkspaceId,
+        directory_root_identity: Sha256Digest,
+        last_validated_root: LosslessPathV1,
+    ) -> Self {
+        Self {
+            workspace_id,
+            directory_root_identity,
+            last_validated_root,
+            state: WorkspaceIdentityStateV1::Candidate,
+        }
+    }
+
+    pub fn workspace_id(&self) -> &WorkspaceId {
+        &self.workspace_id
+    }
+
+    pub const fn workspace_kind(&self) -> WorkspaceKindV1 {
+        WorkspaceKindV1::Directory
+    }
+
+    pub fn directory_root_identity(&self) -> &Sha256Digest {
+        &self.directory_root_identity
+    }
+
+    pub fn last_validated_root(&self) -> &LosslessPathV1 {
+        &self.last_validated_root
+    }
+
+    pub fn state(&self) -> &WorkspaceIdentityStateV1 {
+        &self.state
+    }
+
+    pub fn is_store_bound(&self) -> bool {
+        self.state == WorkspaceIdentityStateV1::Bound
+    }
+}
+
+/// Discriminated durable workspace identity for either a Git worktree or a standalone directory.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DurableWorkspaceIdentityV1 {
+    GitWorktree(DurableWorktreeIdentityV1),
+    Directory(DurableDirectoryIdentityV1),
+}
+
+impl DurableWorkspaceIdentityV1 {
+    pub fn workspace_id(&self) -> &WorkspaceId {
+        match self {
+            Self::GitWorktree(identity) => identity.workspace_id(),
+            Self::Directory(identity) => identity.workspace_id(),
+        }
+    }
+
+    pub const fn workspace_kind(&self) -> WorkspaceKindV1 {
+        match self {
+            Self::GitWorktree(_) => WorkspaceKindV1::GitWorktree,
+            Self::Directory(_) => WorkspaceKindV1::Directory,
+        }
+    }
+
+    pub fn last_validated_root(&self) -> &LosslessPathV1 {
+        match self {
+            Self::GitWorktree(identity) => identity.last_validated_root(),
+            Self::Directory(identity) => identity.last_validated_root(),
+        }
+    }
+
+    pub fn state(&self) -> &WorkspaceIdentityStateV1 {
+        match self {
+            Self::GitWorktree(identity) => identity.state(),
+            Self::Directory(identity) => identity.state(),
+        }
+    }
+
+    pub fn is_store_bound(&self) -> bool {
+        match self {
+            Self::GitWorktree(identity) => identity.is_store_bound(),
+            Self::Directory(identity) => identity.is_store_bound(),
+        }
+    }
+}
+
 /// Versioned resolver input with an optional previously durable identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorktreeSelectorV1 {
     version: u16,
-    durable_identity: Option<DurableWorktreeIdentityV1>,
+    durable_identity: Option<DurableWorkspaceIdentityV1>,
     path: LosslessPathV1,
 }
 
@@ -267,6 +385,30 @@ impl WorktreeSelectorV1 {
     pub fn new(
         version: u16,
         durable_identity: Option<DurableWorktreeIdentityV1>,
+        path: LosslessPathV1,
+    ) -> Result<Self, SelectorValidationErrorV1> {
+        Self::new_with_workspace_identity(
+            version,
+            durable_identity.map(DurableWorkspaceIdentityV1::GitWorktree),
+            path,
+        )
+    }
+
+    pub fn new_directory(
+        version: u16,
+        durable_identity: Option<DurableDirectoryIdentityV1>,
+        path: LosslessPathV1,
+    ) -> Result<Self, SelectorValidationErrorV1> {
+        Self::new_with_workspace_identity(
+            version,
+            durable_identity.map(DurableWorkspaceIdentityV1::Directory),
+            path,
+        )
+    }
+
+    pub fn new_with_workspace_identity(
+        version: u16,
+        durable_identity: Option<DurableWorkspaceIdentityV1>,
         path: LosslessPathV1,
     ) -> Result<Self, SelectorValidationErrorV1> {
         if version != WORKTREE_SELECTOR_VERSION_V1 {
@@ -284,6 +426,20 @@ impl WorktreeSelectorV1 {
     }
 
     pub fn durable_identity(&self) -> Option<&DurableWorktreeIdentityV1> {
+        match &self.durable_identity {
+            Some(DurableWorkspaceIdentityV1::GitWorktree(identity)) => Some(identity),
+            _ => None,
+        }
+    }
+
+    pub fn directory_durable_identity(&self) -> Option<&DurableDirectoryIdentityV1> {
+        match &self.durable_identity {
+            Some(DurableWorkspaceIdentityV1::Directory(identity)) => Some(identity),
+            _ => None,
+        }
+    }
+
+    pub fn workspace_durable_identity(&self) -> Option<&DurableWorkspaceIdentityV1> {
         self.durable_identity.as_ref()
     }
 
@@ -643,6 +799,256 @@ impl ValidatedWorktreeV1 {
     }
 }
 
+/// Complete result of read-only standalone directory workspace validation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValidatedDirectoryWorkspaceV1 {
+    identity: DurableDirectoryIdentityV1,
+    object_evidence: TransientDirectoryEvidenceV1,
+    root: LosslessPathV1,
+    containment: ContainmentMetadataV1,
+}
+
+#[derive(Clone)]
+pub(crate) enum TransientDirectoryEvidenceV1 {
+    Unavailable,
+    Native {
+        root: Sha256Digest,
+        _held_root: Arc<File>,
+    },
+}
+
+impl std::fmt::Debug for TransientDirectoryEvidenceV1 {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => formatter.write_str("TransientDirectoryEvidenceV1::Unavailable"),
+            Self::Native { root, .. } => formatter
+                .debug_struct("TransientDirectoryEvidenceV1::Native")
+                .field("root", root)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl PartialEq for TransientDirectoryEvidenceV1 {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unavailable, Self::Unavailable) => true,
+            (Self::Native { root, .. }, Self::Native { root: other, .. }) => root == other,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for TransientDirectoryEvidenceV1 {}
+
+impl TransientDirectoryEvidenceV1 {
+    pub(crate) fn native(root: Sha256Digest, held_root: File) -> Self {
+        Self::Native {
+            root,
+            _held_root: Arc::new(held_root),
+        }
+    }
+
+    fn root(&self) -> Option<&Sha256Digest> {
+        match self {
+            Self::Unavailable => None,
+            Self::Native { root, .. } => Some(root),
+        }
+    }
+
+    fn same_native(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Native { .. }, Self::Native { .. })) && self == other
+    }
+}
+
+impl ValidatedDirectoryWorkspaceV1 {
+    pub fn new(
+        identity: DurableDirectoryIdentityV1,
+        root: LosslessPathV1,
+        containment: ContainmentMetadataV1,
+    ) -> Result<Self, ValidatedWorktreeValidationErrorV1> {
+        Self::new_with_object_evidence(
+            identity,
+            TransientDirectoryEvidenceV1::Unavailable,
+            root,
+            containment,
+        )
+    }
+
+    pub(crate) fn new_with_object_evidence(
+        identity: DurableDirectoryIdentityV1,
+        object_evidence: TransientDirectoryEvidenceV1,
+        root: LosslessPathV1,
+        containment: ContainmentMetadataV1,
+    ) -> Result<Self, ValidatedWorktreeValidationErrorV1> {
+        if identity.state() == &WorkspaceIdentityStateV1::UnvalidatedLegacy {
+            return Err(ValidatedWorktreeValidationErrorV1::UnvalidatedLegacyIdentity);
+        }
+        if root.decode_path_bytes().is_ok_and(|bytes| bytes == b"/") {
+            return Err(ValidatedWorktreeValidationErrorV1::FilesystemRootUnsupported);
+        }
+        if !identity.last_validated_root().same_canonical_path(&root) {
+            return Err(ValidatedWorktreeValidationErrorV1::IdentityRootMismatch);
+        }
+        if !containment.workspace_root().same_canonical_path(&root) {
+            return Err(ValidatedWorktreeValidationErrorV1::ContainmentRootMismatch);
+        }
+        if !has_exact_containment_path(&root, containment.podway_directory(), b".podway") {
+            return Err(ValidatedWorktreeValidationErrorV1::PodwayDirectoryOutsideWorkspace);
+        }
+        if !has_exact_containment_path(&root, containment.runtime_directory(), b".podway/runtime") {
+            return Err(ValidatedWorktreeValidationErrorV1::RuntimeDirectoryOutsidePodway);
+        }
+        Ok(Self {
+            identity,
+            object_evidence,
+            root,
+            containment,
+        })
+    }
+
+    pub fn identity(&self) -> &DurableDirectoryIdentityV1 {
+        &self.identity
+    }
+
+    pub const fn workspace_kind(&self) -> WorkspaceKindV1 {
+        WorkspaceKindV1::Directory
+    }
+
+    pub fn directory_root_identity(&self) -> &Sha256Digest {
+        self.identity.directory_root_identity()
+    }
+
+    pub fn root(&self) -> &LosslessPathV1 {
+        &self.root
+    }
+
+    pub fn containment(&self) -> &ContainmentMetadataV1 {
+        &self.containment
+    }
+
+    pub(crate) fn root_object_evidence(&self) -> Option<&Sha256Digest> {
+        self.object_evidence.root()
+    }
+
+    /// Returns true only for two native observations of the same request-local root directory.
+    pub fn same_transient_object_evidence(&self, other: &Self) -> bool {
+        self.object_evidence.same_native(&other.object_evidence)
+    }
+
+    /// Returns a long-lived snapshot with the retained filesystem descriptor removed.
+    pub fn long_lived_snapshot(&self) -> Self {
+        let mut snapshot = self.clone();
+        snapshot.object_evidence = TransientDirectoryEvidenceV1::Unavailable;
+        snapshot
+    }
+}
+
+/// Descriptor-anchored, nofollow read-only inspection handle for one `.podway` directory.
+///
+/// Takes no lease, creates no lockfile or SHM, and supports bounded reads of config and
+/// runtime marker files so `podway-engine` can classify workspace-kind conflicts safely.
+#[derive(Debug)]
+pub struct PodwayCandidateHandleV1 {
+    inner: native::OpenedPodwayCandidate,
+}
+
+impl PodwayCandidateHandleV1 {
+    pub(crate) fn new(inner: native::OpenedPodwayCandidate) -> Self {
+        Self { inner }
+    }
+
+    pub fn candidate_root(&self) -> &LosslessPathV1 {
+        self.inner.candidate_root()
+    }
+
+    pub fn podway_directory(&self) -> &LosslessPathV1 {
+        self.inner.podway_directory()
+    }
+
+    pub fn runtime_directory(&self) -> Option<&LosslessPathV1> {
+        self.inner.runtime_directory()
+    }
+
+    pub fn is_worktree_root(&self) -> bool {
+        self.inner.is_worktree_root()
+    }
+
+    /// Reads one regular file relative to `.podway/` using nofollow descriptor traversal.
+    /// Returns `Ok(None)` when the file or an intermediate directory does not exist.
+    pub fn read_bounded_file(
+        &self,
+        relative_path: &Path,
+        max_bytes: usize,
+    ) -> Result<Option<ReadLocalFileV1>, GitResolverErrorV1> {
+        self.inner
+            .read_bounded_relative_file(relative_path, max_bytes)
+    }
+
+    /// Reads `.podway/config.yaml` with a caller-supplied byte ceiling, returning `Ok(None)`
+    /// if absent.
+    pub fn read_bounded_config(
+        &self,
+        max_bytes: usize,
+    ) -> Result<Option<ReadLocalFileV1>, GitResolverErrorV1> {
+        self.read_bounded_file(Path::new("config.yaml"), max_bytes)
+    }
+
+    /// Reads one single-component regular file inside `.podway/runtime/` without taking a lease.
+    pub fn read_bounded_runtime_file(
+        &self,
+        file_name: &str,
+        max_bytes: usize,
+    ) -> Result<Option<ReadLocalFileV1>, GitResolverErrorV1> {
+        self.inner.read_bounded_runtime_file(file_name, max_bytes)
+    }
+
+    /// Observes whether one single-component regular file exists inside `.podway/runtime/`
+    /// without following symlinks or creating any file.
+    pub fn runtime_file_presence(
+        &self,
+        file_name: &str,
+    ) -> Result<LocalPathPresenceV1, GitResolverErrorV1> {
+        self.inner.runtime_file_presence(file_name)
+    }
+
+    /// Re-verifies that the inspected root, `.podway/`, and `.podway/runtime/` descriptors have
+    /// not been replaced since enumeration.
+    pub fn validate_unchanged(&self) -> Result<(), GitResolverErrorV1> {
+        self.inner.validate()
+    }
+}
+
+/// Bounded nofollow enumeration of `.podway` candidates along `P .. G` and at `G` itself.
+#[derive(Debug)]
+pub struct WorktreePodwayInspectionV1 {
+    intermediate_candidates: Vec<PodwayCandidateHandleV1>,
+    worktree_root_candidate: Option<PodwayCandidateHandleV1>,
+}
+
+impl WorktreePodwayInspectionV1 {
+    pub(crate) fn new(
+        intermediate_candidates: Vec<PodwayCandidateHandleV1>,
+        worktree_root_candidate: Option<PodwayCandidateHandleV1>,
+    ) -> Self {
+        Self {
+            intermediate_candidates,
+            worktree_root_candidate,
+        }
+    }
+
+    /// Intermediate `.podway` candidates from selector `P` (inclusive) up to worktree root `G`
+    /// (exclusive), ordered nearest-to-`P` first. Empty when `P == G`.
+    pub fn intermediate_candidates(&self) -> &[PodwayCandidateHandleV1] {
+        &self.intermediate_candidates
+    }
+
+    /// The `.podway` directory at the discovered Git worktree root `G`, when present.
+    pub fn worktree_root_candidate(&self) -> Option<&PodwayCandidateHandleV1> {
+        self.worktree_root_candidate.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SelectorValidationErrorV1 {
     UnsupportedVersion {
@@ -668,6 +1074,7 @@ pub enum ValidatedWorktreeValidationErrorV1 {
     RelocationWithoutRootChange,
     MissingRootDirectoryFingerprint,
     UnvalidatedLegacyIdentity,
+    FilesystemRootUnsupported,
     IdentityRootMismatch,
     ContainmentRootMismatch,
     MoveRootMismatch,
@@ -815,6 +1222,8 @@ pub enum GitReadOperationV1 {
     ValidateWorktreeAdministration,
     /// Inspects `.podway` and its runtime directory.
     InspectRuntimeDirectory,
+    /// Inspects a `.podway` candidate without taking a maintenance lease.
+    InspectPodwayCandidate,
     /// Opens a local artifact with no-follow semantics.
     OpenLocalArtifact,
     /// Streams a local artifact after it was opened.
@@ -845,6 +1254,12 @@ pub enum GitRepresentationProblemV1 {
     WorkspaceLayoutIgnoreNotRegular,
     /// The worktree-local ignore file exceeds the bounded initialization size.
     WorkspaceLayoutIgnoreFileTooLarge,
+    /// Standalone directory workspaces cannot use filesystem root `/`.
+    FilesystemRootUnsupported,
+    /// Standalone directory workspace target lies inside a non-bare Git repository or worktree.
+    DirectoryInsideGitRepository,
+    /// Standalone directory workspace target does not exist.
+    DirectoryTargetNotFound,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -495,7 +495,7 @@ fn scalar_token(value: &AuthoringValue) -> String {
     }
 }
 
-fn text_token(value: &str) -> String {
+pub(crate) fn text_token(value: &str) -> String {
     if is_plain_safe(value) {
         value.to_owned()
     } else {
@@ -515,7 +515,11 @@ fn is_plain_safe(value: &str) -> bool {
     // 2. No control character and no character a YAML reader may treat as a line break or as
     //    invisible. This is also what forces every multi-line string to be quoted.
     if value.chars().any(|character| {
-        character.is_control() || matches!(character, '\u{2028}' | '\u{2029}' | '\u{feff}')
+        character.is_control()
+            || matches!(
+                character,
+                '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+            )
     }) {
         return false;
     }
@@ -597,7 +601,10 @@ fn double_quoted(value: &str) -> String {
             '\u{c}' => out.push_str("\\f"),
             character
                 if character.is_control()
-                    || matches!(character, '\u{2028}' | '\u{2029}' | '\u{feff}') =>
+                    || matches!(
+                        character,
+                        '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+                    ) =>
             {
                 out.push_str(&format!("\\u{:04x}", character as u32));
             }

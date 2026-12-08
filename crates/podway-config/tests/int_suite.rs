@@ -1,3 +1,5 @@
+#[path = "int_dirws002_workspace_v4.rs"]
+mod int_dirws002_workspace_v4;
 #[path = "int_execution_groups.rs"]
 mod int_execution_groups;
 #[path = "int_integ002_settings.rs"]

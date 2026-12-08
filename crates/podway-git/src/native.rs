@@ -19,8 +19,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     DiagnosticPathDisplayV1, GitInvariantViolationV1, GitReadOperationV1,
-    GitRepresentationProblemV1, GitResolverErrorV1, LosslessPathV1,
-    MAX_SELECTOR_COMPONENT_BYTES_V1, ValidatedWorktreeV1, WorktreeKindV1,
+    GitRepresentationProblemV1, GitResolverErrorV1, LocalPathPresenceV1, LosslessPathV1,
+    MAX_INTERMEDIATE_PODWAY_CANDIDATES_V1, MAX_SELECTOR_COMPONENT_BYTES_V1, ReadLocalFileV1,
+    SelectorValidationErrorV1, ValidatedDirectoryWorkspaceV1, ValidatedWorktreeV1, WorktreeKindV1,
+    is_non_local_path_representation,
 };
 use podway_core::Sha256Digest;
 
@@ -29,8 +31,6 @@ const MAX_LAYOUT_IGNORE_BYTES: usize = 1024 * 1024;
 const MAX_LAYOUT_TEMP_ATTEMPTS: usize = 32;
 const MAX_LAYOUT_CONFIG_BYTES: usize = 64 * 1024;
 static LAYOUT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-// Retained candidate descriptors are capped well below the selector byte bound.
-const MAX_DISCOVERY_CANDIDATES: usize = MAX_SELECTOR_COMPONENT_BYTES_V1 / 64;
 #[cfg(test)]
 static DISCOVERY_MARKER_CREATION_TARGET: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 #[cfg(all(test, target_os = "linux"))]
@@ -487,8 +487,8 @@ impl GitMarker {
     }
 }
 
-struct DiscoveryCandidate {
-    directory: OpenedDirectory,
+pub(crate) struct DiscoveryCandidate {
+    pub(crate) directory: OpenedDirectory,
 }
 
 impl DiscoveryCandidate {
@@ -511,7 +511,7 @@ pub(crate) struct DiscoveredLayout {
     git_marker: GitMarker,
     pub(crate) common_directory_root: OpenedDirectory,
     pub(crate) worktree_administration_root: OpenedDirectory,
-    discovery_candidates: Vec<DiscoveryCandidate>,
+    pub(crate) discovery_candidates: Vec<DiscoveryCandidate>,
     supporting_directories: Vec<OpenedDirectory>,
     metadata_records: Vec<OpenedRegularFile>,
     pub(crate) kind: WorktreeKindV1,
@@ -543,6 +543,317 @@ impl DiscoveredLayout {
         }
         Ok(())
     }
+}
+
+pub(crate) struct DiscoveredDirectoryLayout {
+    pub(crate) root: OpenedDirectory,
+    ancestor_candidates: Vec<DiscoveryCandidate>,
+}
+
+impl DiscoveredDirectoryLayout {
+    pub(crate) fn validate_resolution(&self) -> Result<(), GitResolverErrorV1> {
+        self.validate(GitInvariantViolationV1::MetadataChangedDuringResolution)
+    }
+
+    pub(crate) fn validate_artifact_snapshot(&self) -> Result<(), GitResolverErrorV1> {
+        self.validate(GitInvariantViolationV1::MetadataChangedDuringArtifactHash)
+    }
+
+    fn validate(&self, invariant: GitInvariantViolationV1) -> Result<(), GitResolverErrorV1> {
+        self.root.verify(invariant.clone())?;
+        for candidate in &self.ancestor_candidates {
+            candidate.validate(invariant.clone())?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct OpenedPodwayCandidate {
+    candidate_root: OpenedDirectory,
+    podway: OpenedDirectory,
+    runtime: Option<OpenedDirectory>,
+    candidate_root_path: LosslessPathV1,
+    podway_path: LosslessPathV1,
+    runtime_path: Option<LosslessPathV1>,
+    is_worktree_root: bool,
+}
+
+impl std::fmt::Debug for OpenedPodwayCandidate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpenedPodwayCandidate")
+            .field("candidate_root_path", &self.candidate_root_path)
+            .field("podway_path", &self.podway_path)
+            .field("runtime_path", &self.runtime_path)
+            .field("is_worktree_root", &self.is_worktree_root)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenedPodwayCandidate {
+    pub(crate) fn candidate_root(&self) -> &LosslessPathV1 {
+        &self.candidate_root_path
+    }
+
+    pub(crate) fn podway_directory(&self) -> &LosslessPathV1 {
+        &self.podway_path
+    }
+
+    pub(crate) fn runtime_directory(&self) -> Option<&LosslessPathV1> {
+        self.runtime_path.as_ref()
+    }
+
+    pub(crate) fn is_worktree_root(&self) -> bool {
+        self.is_worktree_root
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), GitResolverErrorV1> {
+        let invariant = GitInvariantViolationV1::MetadataChangedDuringResolution;
+        self.candidate_root.verify(invariant.clone())?;
+        self.podway.verify(invariant.clone())?;
+        match &self.runtime {
+            Some(runtime) => runtime.verify(invariant)?,
+            None => ensure_child_missing(&self.podway, OsStr::new("runtime"), invariant)?,
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read_bounded_relative_file(
+        &self,
+        relative: &Path,
+        max_bytes: usize,
+    ) -> Result<Option<ReadLocalFileV1>, GitResolverErrorV1> {
+        let operation = GitReadOperationV1::InspectPodwayCandidate;
+        let problem = GitRepresentationProblemV1::NonRegularArtifact;
+        let components = relative
+            .components()
+            .map(|component| match component {
+                Component::Normal(name) => Ok(name),
+                _ => Err(GitResolverErrorV1::Representation {
+                    problem: problem.clone(),
+                }),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (last, parents) =
+            components
+                .split_last()
+                .ok_or_else(|| GitResolverErrorV1::Representation {
+                    problem: problem.clone(),
+                })?;
+        self.validate()?;
+        let mut parent = duplicate_directory_with_invariant(
+            &self.podway,
+            operation.clone(),
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )?;
+        for name in parents {
+            let child_path = parent.path.join(name);
+            match entry_stat_if_exists(&parent, name, operation.clone())? {
+                None => return Ok(None),
+                Some(stat) if file_type(&stat) == FileType::Symlink => {
+                    return Err(GitResolverErrorV1::SymlinkEscape {
+                        path: lossless_path(&child_path)?,
+                    });
+                }
+                Some(stat) if file_type(&stat) == FileType::Directory => {
+                    parent = open_directory_at(&parent, name, operation.clone(), problem.clone())?;
+                }
+                Some(_) => {
+                    return Err(GitResolverErrorV1::Representation {
+                        problem: problem.clone(),
+                    });
+                }
+            }
+        }
+        let read =
+            self.read_bounded_candidate_file_at(&parent, last, operation, problem, max_bytes)?;
+        parent.verify(GitInvariantViolationV1::MetadataChangedDuringResolution)?;
+        Ok(read)
+    }
+
+    pub(crate) fn read_bounded_runtime_file(
+        &self,
+        file_name: &str,
+        max_bytes: usize,
+    ) -> Result<Option<ReadLocalFileV1>, GitResolverErrorV1> {
+        let name = validate_single_normal_filename(file_name)?;
+        self.validate()?;
+        let Some(runtime) = &self.runtime else {
+            return Ok(None);
+        };
+        self.read_bounded_candidate_file_at(
+            runtime,
+            name,
+            GitReadOperationV1::InspectPodwayCandidate,
+            GitRepresentationProblemV1::NonRegularArtifact,
+            max_bytes,
+        )
+    }
+
+    fn read_bounded_candidate_file_at(
+        &self,
+        parent: &OpenedDirectory,
+        name: &OsStr,
+        operation: GitReadOperationV1,
+        problem: GitRepresentationProblemV1,
+        max_bytes: usize,
+    ) -> Result<Option<ReadLocalFileV1>, GitResolverErrorV1> {
+        let target_path = parent.path.join(name);
+        match entry_stat_if_exists(parent, name, operation.clone())? {
+            None => return Ok(None),
+            Some(stat) if file_type(&stat) == FileType::Symlink => {
+                return Err(GitResolverErrorV1::SymlinkEscape {
+                    path: lossless_path(&target_path)?,
+                });
+            }
+            Some(stat) if file_type(&stat) == FileType::RegularFile => {}
+            Some(_) => return Err(GitResolverErrorV1::Representation { problem }),
+        }
+        let mut file = open_regular_file_at(parent, name, operation, problem)?;
+        let expected_size = file.snapshot.size();
+        if expected_size > max_bytes as u64 {
+            return Err(GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::LocalFileTooLarge,
+            });
+        }
+        let mut bytes = Vec::with_capacity(expected_size as usize);
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = file.file.read(&mut buffer).map_err(|error| {
+                map_io(
+                    &file.path,
+                    GitReadOperationV1::InspectPodwayCandidate,
+                    error,
+                )
+            })?;
+            if count == 0 {
+                break;
+            }
+            if bytes.len().saturating_add(count) > max_bytes {
+                return Err(GitResolverErrorV1::Representation {
+                    problem: GitRepresentationProblemV1::LocalFileTooLarge,
+                });
+            }
+            bytes.extend_from_slice(&buffer[..count]);
+        }
+        if bytes.len() as u64 != expected_size {
+            return Err(metadata_changed(
+                GitInvariantViolationV1::MetadataChangedDuringResolution,
+            ));
+        }
+        self.validate()?;
+        file.verify(GitInvariantViolationV1::MetadataChangedDuringResolution)?;
+        Ok(Some(ReadLocalFileV1::new(
+            lossless_path(&file.path)?,
+            bytes,
+        )))
+    }
+
+    pub(crate) fn runtime_file_presence(
+        &self,
+        file_name: &str,
+    ) -> Result<LocalPathPresenceV1, GitResolverErrorV1> {
+        let name = validate_single_normal_filename(file_name)?;
+        self.validate()?;
+        let Some(runtime) = &self.runtime else {
+            return Ok(LocalPathPresenceV1::Missing);
+        };
+        let target_path = runtime.path.join(name);
+        match entry_stat_if_exists(runtime, name, GitReadOperationV1::InspectPodwayCandidate)? {
+            None => Ok(LocalPathPresenceV1::Missing),
+            Some(stat) if file_type(&stat) == FileType::Symlink => {
+                Err(GitResolverErrorV1::SymlinkEscape {
+                    path: lossless_path(&target_path)?,
+                })
+            }
+            Some(stat) if file_type(&stat) == FileType::RegularFile => {
+                Ok(LocalPathPresenceV1::Present)
+            }
+            Some(_) => Err(GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::NonRegularArtifact,
+            }),
+        }
+    }
+}
+
+fn validate_single_normal_filename(file_name: &str) -> Result<&OsStr, GitResolverErrorV1> {
+    let path = Path::new(file_name);
+    let mut components = path.components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(name)), None) if !name.is_empty() => Ok(name),
+        _ => Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::NonRegularArtifact,
+        }),
+    }
+}
+
+pub(crate) fn inspect_podway_candidate_at(
+    root: &OpenedDirectory,
+    is_worktree_root: bool,
+    skip_non_directory_podway: bool,
+) -> Result<Option<OpenedPodwayCandidate>, GitResolverErrorV1> {
+    let operation = GitReadOperationV1::InspectPodwayCandidate;
+    let podway = match entry_stat_if_exists(root, OsStr::new(".podway"), operation.clone())? {
+        None => return Ok(None),
+        Some(stat) if file_type(&stat) == FileType::Symlink => {
+            return Err(GitResolverErrorV1::SymlinkEscape {
+                path: lossless_path(&root.path.join(".podway"))?,
+            });
+        }
+        Some(stat) if file_type(&stat) == FileType::Directory => open_directory_at(
+            root,
+            OsStr::new(".podway"),
+            operation.clone(),
+            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        )?,
+        Some(_) if skip_non_directory_podway => return Ok(None),
+        Some(_) => {
+            return Err(GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            });
+        }
+    };
+    let runtime = match entry_stat_if_exists(&podway, OsStr::new("runtime"), operation.clone())? {
+        None => None,
+        Some(stat) if file_type(&stat) == FileType::Symlink => {
+            return Err(GitResolverErrorV1::Invariant {
+                problem: GitInvariantViolationV1::RuntimeDirectoryIsSymlink,
+            });
+        }
+        Some(stat) if file_type(&stat) == FileType::Directory => Some(open_directory_at(
+            &podway,
+            OsStr::new("runtime"),
+            operation.clone(),
+            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        )?),
+        Some(_) => {
+            return Err(GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            });
+        }
+    };
+    let candidate_root = duplicate_directory_with_invariant(
+        root,
+        operation,
+        GitInvariantViolationV1::MetadataChangedDuringResolution,
+    )?;
+    let candidate_root_path = lossless_path(candidate_root.path())?;
+    let podway_path = lossless_path(podway.path())?;
+    let runtime_path = runtime
+        .as_ref()
+        .map(|directory| lossless_path(directory.path()))
+        .transpose()?;
+    let opened = OpenedPodwayCandidate {
+        candidate_root,
+        podway,
+        runtime,
+        candidate_root_path,
+        podway_path,
+        runtime_path,
+        is_worktree_root,
+    };
+    opened.validate()?;
+    Ok(Some(opened))
 }
 
 pub(crate) struct ContainmentSnapshot {
@@ -665,6 +976,162 @@ impl WorkspaceLayoutSnapshot {
         self.ignore
             .verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryWorkspaceLayoutNativeReport {
+    pub(crate) podway_created: bool,
+    pub(crate) procedures_created: bool,
+    pub(crate) runtime_created: bool,
+    pub(crate) config_created: Option<bool>,
+}
+
+pub(crate) struct DirectoryWorkspaceLayoutSnapshot {
+    root: OpenedDirectory,
+    podway: OpenedDirectory,
+    procedures: OpenedDirectory,
+    runtime: OpenedDirectory,
+    config: Option<OpenedRegularFile>,
+    report: DirectoryWorkspaceLayoutNativeReport,
+}
+
+impl DirectoryWorkspaceLayoutSnapshot {
+    pub(crate) fn report(&self) -> DirectoryWorkspaceLayoutNativeReport {
+        self.report
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), GitResolverErrorV1> {
+        self.root
+            .verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+        self.podway
+            .verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+        if let Some(config) = &self.config {
+            config.verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+        }
+        self.procedures
+            .verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+        self.runtime
+            .verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+        ensure_runtime_is_private(&self.runtime)
+    }
+}
+
+pub(crate) fn initialize_directory_workspace_layout(
+    root: OpenedDirectory,
+) -> Result<DirectoryWorkspaceLayoutSnapshot, GitResolverErrorV1> {
+    initialize_directory_workspace_layout_inner(root, None)
+}
+
+pub(crate) fn initialize_directory_workspace_layout_with_config(
+    root: OpenedDirectory,
+    default_config_bytes: &[u8],
+) -> Result<DirectoryWorkspaceLayoutSnapshot, GitResolverErrorV1> {
+    validate_workspace_config_bytes(default_config_bytes)?;
+    initialize_directory_workspace_layout_inner(root, Some(default_config_bytes))
+}
+
+fn initialize_directory_workspace_layout_inner(
+    root: OpenedDirectory,
+    default_config_bytes: Option<&[u8]>,
+) -> Result<DirectoryWorkspaceLayoutSnapshot, GitResolverErrorV1> {
+    root.verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+    #[cfg(test)]
+    synchronize_workspace_layout_root_replacement_for_test(root.path());
+    preflight_directory_workspace_layout(&root, default_config_bytes.is_some())?;
+    let (podway, podway_created) =
+        ensure_workspace_directory(&root, OsStr::new(".podway"), Mode::from_raw_mode(0o755))?;
+    let (procedures, procedures_created) = ensure_workspace_directory(
+        &podway,
+        OsStr::new("procedures"),
+        Mode::from_raw_mode(0o755),
+    )?;
+    let (runtime, runtime_created) =
+        ensure_workspace_directory(&podway, OsStr::new("runtime"), Mode::from_raw_mode(0o700))?;
+    if runtime_created {
+        set_new_runtime_private(&runtime)?;
+    } else {
+        ensure_runtime_is_private(&runtime)?;
+    }
+
+    rustix_fs::flock(&podway.file, FlockOperation::LockExclusive).map_err(|error| {
+        map_rustix_io(
+            &podway.path,
+            GitReadOperationV1::InitializeWorkspaceLayout,
+            error,
+        )
+    })?;
+    let post_lock = discover_directory_root(root.path.clone())?;
+    if !post_lock.root.snapshot.same_identity(root.snapshot) {
+        return Err(metadata_changed(
+            GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout,
+        ));
+    }
+    root.verify(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)?;
+    let (config, config_created) = match default_config_bytes {
+        Some(default_config_bytes) => {
+            let (config, created) = ensure_workspace_config(&podway, default_config_bytes)?;
+            (Some(config), Some(created))
+        }
+        None => (None, None),
+    };
+
+    let snapshot = DirectoryWorkspaceLayoutSnapshot {
+        root,
+        podway,
+        config,
+        procedures,
+        runtime,
+        report: DirectoryWorkspaceLayoutNativeReport {
+            podway_created,
+            procedures_created,
+            runtime_created,
+            config_created,
+        },
+    };
+    #[cfg(test)]
+    if let Some(config) = &snapshot.config {
+        synchronize_workspace_layout_config_replacement_for_test(&config.path);
+    }
+    snapshot.validate()?;
+    Ok(snapshot)
+}
+
+fn preflight_directory_workspace_layout(
+    root: &OpenedDirectory,
+    check_config: bool,
+) -> Result<(), GitResolverErrorV1> {
+    let podway_path = root.path.join(".podway");
+    let Some(stat) = entry_stat_if_exists(
+        root,
+        OsStr::new(".podway"),
+        GitReadOperationV1::InitializeWorkspaceLayout,
+    )?
+    else {
+        return Ok(());
+    };
+    if file_type(&stat) == FileType::Symlink {
+        return Err(GitResolverErrorV1::SymlinkEscape {
+            path: lossless_path(&podway_path)?,
+        });
+    }
+    if file_type(&stat) != FileType::Directory {
+        return Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+        });
+    }
+    let podway = open_directory_at(
+        root,
+        OsStr::new(".podway"),
+        GitReadOperationV1::InitializeWorkspaceLayout,
+        GitRepresentationProblemV1::WorkspaceLayoutComponentNotDirectory,
+    )?;
+    preflight_workspace_directory(&podway, OsStr::new("procedures"))?;
+    preflight_workspace_directory(&podway, OsStr::new("runtime"))?;
+    if check_config {
+        preflight_workspace_config(&podway)?;
+    }
+    // Standalone directory workspaces never create, modify, or require `.podway/.gitignore`.
+    Ok(())
 }
 
 pub(crate) fn open_workspace_layout_root(
@@ -1803,6 +2270,259 @@ pub(crate) fn is_strictly_contained(root: &Path, child: &Path) -> bool {
     child != root && child.starts_with(root)
 }
 
+enum GitMarkerStep {
+    NotPresent,
+    Main(OpenedDirectory),
+    Linked(OpenedRegularFile, Vec<u8>),
+}
+
+fn inspect_git_marker_step(current: &OpenedDirectory) -> Result<GitMarkerStep, GitResolverErrorV1> {
+    let marker_name = OsStr::new(".git");
+    let marker_path = current.path.join(marker_name);
+    match entry_stat_if_exists(current, marker_name, GitReadOperationV1::DiscoverRepository)? {
+        None => {
+            if is_bare_repository_signature(current)? {
+                Err(GitResolverErrorV1::BareRepository)
+            } else {
+                Ok(GitMarkerStep::NotPresent)
+            }
+        }
+        Some(stat) if file_type(&stat) == FileType::Symlink => {
+            Err(GitResolverErrorV1::SymlinkEscape {
+                path: lossless_path(&marker_path)?,
+            })
+        }
+        Some(stat) if file_type(&stat) == FileType::Directory => {
+            let git_directory = open_directory_at(
+                current,
+                marker_name,
+                GitReadOperationV1::ReadGitDirectory,
+                GitRepresentationProblemV1::MalformedGitDirectory,
+            )?;
+            Ok(GitMarkerStep::Main(git_directory))
+        }
+        Some(stat) if file_type(&stat) == FileType::RegularFile => {
+            let mut marker = open_regular_file_at(
+                current,
+                marker_name,
+                GitReadOperationV1::ReadGitFile,
+                GitRepresentationProblemV1::MalformedGitFile,
+            )?;
+            let marker_bytes = read_bounded_regular(
+                &mut marker,
+                GitReadOperationV1::ReadGitFile,
+                GitRepresentationProblemV1::MalformedGitFile,
+            )?;
+            Ok(GitMarkerStep::Linked(marker, marker_bytes))
+        }
+        Some(_) => Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::MalformedGitDirectory,
+        }),
+    }
+}
+
+pub(crate) fn discover_directory_root(
+    start: PathBuf,
+) -> Result<DiscoveredDirectoryLayout, GitResolverErrorV1> {
+    if start == Path::new("/") {
+        return Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::FilesystemRootUnsupported,
+        });
+    }
+    let root = open_absolute_directory_for_directory(
+        &start,
+        GitReadOperationV1::CanonicalizePath,
+        GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+    )?;
+    let mut current = duplicate_directory_with_invariant(
+        &root,
+        GitReadOperationV1::DiscoverRepository,
+        GitInvariantViolationV1::MetadataChangedDuringResolution,
+    )?;
+    let mut ancestor_candidates = Vec::new();
+    loop {
+        match inspect_git_marker_step(&current)? {
+            GitMarkerStep::NotPresent => {}
+            GitMarkerStep::Main(git_directory) => {
+                let _ = discover_main_worktree(current, git_directory, ancestor_candidates)?;
+                return Err(GitResolverErrorV1::Representation {
+                    problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                });
+            }
+            GitMarkerStep::Linked(marker, marker_bytes) => {
+                let _ =
+                    discover_linked_worktree(current, marker, marker_bytes, ancestor_candidates)?;
+                return Err(GitResolverErrorV1::Representation {
+                    problem: GitRepresentationProblemV1::DirectoryInsideGitRepository,
+                });
+            }
+        }
+
+        if ancestor_candidates.len() == MAX_INTERMEDIATE_PODWAY_CANDIDATES_V1 {
+            return Err(GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+            });
+        }
+        let parent = current.path().parent().map(Path::to_path_buf);
+        ancestor_candidates.push(DiscoveryCandidate { directory: current });
+        let Some(parent) = parent else {
+            break;
+        };
+        current = open_absolute_directory(
+            &parent,
+            GitReadOperationV1::DiscoverRepository,
+            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        )?;
+    }
+
+    let layout = DiscoveredDirectoryLayout {
+        root,
+        ancestor_candidates,
+    };
+    layout.validate_resolution()?;
+    Ok(layout)
+}
+
+/// Validates a raw filesystem path selector for a standalone directory workspace
+/// BEFORE canonicalization, rejecting symlink target leaves (including trailing `/`
+/// and `/.` segments) and filesystem root `/`, while preserving OS ancestor symlinks
+/// (such as macOS `/var -> /private/var` and `/tmp -> /private/tmp`).
+pub fn canonicalize_directory_selector_v1(
+    raw_path: &Path,
+) -> Result<LosslessPathV1, GitResolverErrorV1> {
+    let raw_bytes = raw_path.as_os_str().as_bytes();
+    if raw_bytes.is_empty() {
+        return Err(GitResolverErrorV1::Selector(
+            SelectorValidationErrorV1::EmptyPathBytes,
+        ));
+    }
+    if raw_bytes.contains(&0) {
+        return Err(GitResolverErrorV1::Selector(
+            SelectorValidationErrorV1::EmbeddedNulPathByte,
+        ));
+    }
+    if raw_bytes.len() > MAX_SELECTOR_COMPONENT_BYTES_V1 {
+        return Err(GitResolverErrorV1::Selector(
+            SelectorValidationErrorV1::FieldTooLong {
+                field: "path_bytes",
+                maximum_bytes: MAX_SELECTOR_COMPONENT_BYTES_V1,
+            },
+        ));
+    }
+    if is_non_local_path_representation(raw_bytes) {
+        return Err(GitResolverErrorV1::Selector(
+            SelectorValidationErrorV1::NonLocalPath,
+        ));
+    }
+
+    let stripped_bytes = strip_trailing_separators_and_curdir(raw_bytes);
+    if stripped_bytes == b"/" {
+        return Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::FilesystemRootUnsupported,
+        });
+    }
+    let stripped_path = Path::new(OsStr::from_bytes(stripped_bytes));
+    let before = inspect_raw_directory_leaf(stripped_path)?;
+    let canonical = fs::canonicalize(stripped_path)
+        .map_err(|error| map_directory_selector_io(stripped_path, error))?;
+    if canonical == Path::new("/") {
+        return Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::FilesystemRootUnsupported,
+        });
+    }
+    let after = inspect_raw_directory_leaf(stripped_path)?;
+    let canonical_meta = fs::symlink_metadata(&canonical)
+        .map_err(|error| map_directory_selector_io(&canonical, error))?;
+    if !canonical_meta.file_type().is_dir()
+        || before.dev() != after.dev()
+        || before.ino() != after.ino()
+        || after.dev() != canonical_meta.dev()
+        || after.ino() != canonical_meta.ino()
+    {
+        return Err(metadata_changed(
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        ));
+    }
+    lossless_path(&canonical)
+}
+
+fn strip_trailing_separators_and_curdir(mut bytes: &[u8]) -> &[u8] {
+    loop {
+        if bytes.len() > 1 && bytes.ends_with(b"/") {
+            bytes = &bytes[..bytes.len() - 1];
+        } else if bytes.len() > 2 && bytes.ends_with(b"/.") {
+            bytes = &bytes[..bytes.len() - 2];
+        } else if bytes == b"/." {
+            bytes = b"/";
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+fn inspect_raw_directory_leaf(stripped_path: &Path) -> Result<Metadata, GitResolverErrorV1> {
+    let metadata = fs::symlink_metadata(stripped_path)
+        .map_err(|error| map_directory_selector_io(stripped_path, error))?;
+    if metadata.file_type().is_symlink() {
+        return Err(GitResolverErrorV1::SymlinkEscape {
+            path: symlink_leaf_lossless_path(stripped_path)?,
+        });
+    }
+    if !metadata.file_type().is_dir() {
+        return Err(GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        });
+    }
+    Ok(metadata)
+}
+
+fn symlink_leaf_lossless_path(stripped_path: &Path) -> Result<LosslessPathV1, GitResolverErrorV1> {
+    if let (Some(parent), Some(leaf)) = (stripped_path.parent(), stripped_path.file_name()) {
+        let canonical_parent = if parent.as_os_str().is_empty() {
+            std::env::current_dir().and_then(fs::canonicalize).ok()
+        } else {
+            fs::canonicalize(parent).ok()
+        };
+        if let Some(canonical_parent) = canonical_parent {
+            return lossless_path(&canonical_parent.join(leaf));
+        }
+    }
+    if stripped_path.is_absolute()
+        && let Ok(normalized) = normalize_absolute_path(
+            stripped_path,
+            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        )
+        && let Ok(path) = lossless_path(&normalized)
+    {
+        return Ok(path);
+    }
+    lossless_path(Path::new("/"))
+}
+
+fn map_directory_selector_io(path: &Path, error: std::io::Error) -> GitResolverErrorV1 {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::DirectoryTargetNotFound,
+        },
+        std::io::ErrorKind::NotADirectory => GitResolverErrorV1::Representation {
+            problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        },
+        std::io::ErrorKind::PermissionDenied => {
+            if let Ok(lossless) = symlink_leaf_lossless_path(path) {
+                GitResolverErrorV1::PermissionDenied { path: lossless }
+            } else {
+                GitResolverErrorV1::Io {
+                    operation: GitReadOperationV1::CanonicalizePath,
+                }
+            }
+        }
+        _ => GitResolverErrorV1::Io {
+            operation: GitReadOperationV1::CanonicalizePath,
+        },
+    }
+}
+
 pub(crate) fn discover_worktree(start: PathBuf) -> Result<DiscoveredLayout, GitResolverErrorV1> {
     let mut root = open_absolute_directory(
         &start,
@@ -1811,53 +2531,20 @@ pub(crate) fn discover_worktree(start: PathBuf) -> Result<DiscoveredLayout, GitR
     )?;
     let mut discovery_candidates = Vec::new();
     loop {
-        let marker_name = OsStr::new(".git");
-        let marker_path = root.path.join(marker_name);
-        match entry_stat_if_exists(&root, marker_name, GitReadOperationV1::DiscoverRepository)? {
-            None => {
-                if is_bare_repository_signature(&root)? {
-                    return Err(GitResolverErrorV1::BareRepository);
-                }
-            }
-            Some(stat) if file_type(&stat) == FileType::Symlink => {
-                return Err(GitResolverErrorV1::SymlinkEscape {
-                    path: lossless_path(&marker_path)?,
-                });
-            }
-            Some(stat) if file_type(&stat) == FileType::Directory => {
-                let git_directory = open_directory_at(
-                    &root,
-                    marker_name,
-                    GitReadOperationV1::ReadGitDirectory,
-                    GitRepresentationProblemV1::MalformedGitDirectory,
-                )?;
+        match inspect_git_marker_step(&root)? {
+            GitMarkerStep::NotPresent => {}
+            GitMarkerStep::Main(git_directory) => {
                 return discover_main_worktree(root, git_directory, discovery_candidates);
             }
-            Some(stat) if file_type(&stat) == FileType::RegularFile => {
-                let mut marker = open_regular_file_at(
-                    &root,
-                    marker_name,
-                    GitReadOperationV1::ReadGitFile,
-                    GitRepresentationProblemV1::MalformedGitFile,
-                )?;
-                let marker_bytes = read_bounded_regular(
-                    &mut marker,
-                    GitReadOperationV1::ReadGitFile,
-                    GitRepresentationProblemV1::MalformedGitFile,
-                )?;
+            GitMarkerStep::Linked(marker, marker_bytes) => {
                 return discover_linked_worktree(root, marker, marker_bytes, discovery_candidates);
-            }
-            Some(_) => {
-                return Err(GitResolverErrorV1::Representation {
-                    problem: GitRepresentationProblemV1::MalformedGitDirectory,
-                });
             }
         }
 
         let Some(parent) = root.path().parent().map(Path::to_path_buf) else {
             return Err(GitResolverErrorV1::NonGitRepository);
         };
-        if discovery_candidates.len() == MAX_DISCOVERY_CANDIDATES {
+        if discovery_candidates.len() == MAX_INTERMEDIATE_PODWAY_CANDIDATES_V1 {
             return Err(GitResolverErrorV1::Representation {
                 problem: GitRepresentationProblemV1::UnsupportedRepositoryLayout,
             });
@@ -2101,10 +2788,79 @@ fn is_bare_repository_signature(root: &OpenedDirectory) -> Result<bool, GitResol
         GitReadOperationV1::DiscoverRepository,
     )?;
     Ok(
-        matches!(head, Some(stat) if file_type(&stat) == FileType::RegularFile)
-            && matches!(objects, Some(stat) if file_type(&stat) == FileType::Directory)
-            && matches!(refs, Some(stat) if file_type(&stat) == FileType::Directory),
+        matches!(head, Some(stat) if matches!(file_type(&stat), FileType::RegularFile | FileType::Symlink))
+            && matches!(objects, Some(stat) if matches!(file_type(&stat), FileType::Directory | FileType::Symlink))
+            && matches!(refs, Some(stat) if matches!(file_type(&stat), FileType::Directory | FileType::Symlink)),
     )
+}
+
+pub(crate) fn fingerprint_directory_root(
+    directory: &OpenedDirectory,
+    invariant: GitInvariantViolationV1,
+) -> Result<Sha256Digest, GitResolverErrorV1> {
+    fingerprint_directory_path_with_role(directory, b"directory-root", invariant)
+}
+
+pub(crate) fn object_evidence_directory_root(
+    directory: &OpenedDirectory,
+    invariant: GitInvariantViolationV1,
+) -> Result<Sha256Digest, GitResolverErrorV1> {
+    object_evidence_directory_with_role_and_kind_tag(
+        directory,
+        b"directory-root",
+        b"directory",
+        invariant,
+    )
+}
+
+pub(crate) fn validate_directory_layout_root(
+    root: &OpenedDirectory,
+    workspace: &ValidatedDirectoryWorkspaceV1,
+) -> Result<(), GitResolverErrorV1> {
+    let expected = workspace.root_object_evidence().ok_or_else(|| {
+        metadata_changed(GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout)
+    })?;
+    let actual = object_evidence_directory_root(
+        root,
+        GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout,
+    )?;
+    if &actual != expected {
+        return Err(metadata_changed(
+            GitInvariantViolationV1::MetadataChangedDuringWorkspaceLayout,
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_open_directory_root(
+    directory: &File,
+    workspace: &ValidatedDirectoryWorkspaceV1,
+) -> Result<(), GitResolverErrorV1> {
+    let root_bytes = workspace
+        .root()
+        .decode_path_bytes()
+        .map_err(GitResolverErrorV1::Selector)?;
+    let path = PathBuf::from(OsString::from_vec(root_bytes));
+    let opened = OpenedDirectory::from_file(
+        directory
+            .try_clone()
+            .map_err(|error| map_io(&path, GitReadOperationV1::ReadGitDirectory, error))?,
+        path,
+        GitReadOperationV1::ReadGitDirectory,
+    )?;
+    let expected = workspace.root_object_evidence().ok_or_else(|| {
+        metadata_changed(GitInvariantViolationV1::MetadataChangedDuringResolution)
+    })?;
+    let actual = object_evidence_directory_root(
+        &opened,
+        GitInvariantViolationV1::MetadataChangedDuringResolution,
+    )?;
+    if &actual != expected {
+        return Err(metadata_changed(
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn fingerprint_directory(
@@ -2139,13 +2895,27 @@ fn object_evidence_directory_with_invariant(
     kind: &WorktreeKindV1,
     invariant: GitInvariantViolationV1,
 ) -> Result<Sha256Digest, GitResolverErrorV1> {
+    object_evidence_directory_with_role_and_kind_tag(
+        directory,
+        role,
+        layout_kind_tag(kind),
+        invariant,
+    )
+}
+
+fn object_evidence_directory_with_role_and_kind_tag(
+    directory: &OpenedDirectory,
+    role: &'static [u8],
+    kind_tag: &'static [u8],
+    invariant: GitInvariantViolationV1,
+) -> Result<Sha256Digest, GitResolverErrorV1> {
     directory.verify(invariant)?;
     let identity = directory.snapshot.identity;
     let mut hasher = Sha256::new();
     hasher.update(b"podway-git-request-object-evidence\0");
     hasher.update(1_u16.to_be_bytes());
     write_frame(&mut hasher, role);
-    write_frame(&mut hasher, layout_kind_tag(kind));
+    write_frame(&mut hasher, kind_tag);
     write_frame(&mut hasher, platform_tag());
     write_frame(&mut hasher, &identity.device.to_be_bytes());
     write_frame(&mut hasher, &identity.inode.to_be_bytes());
@@ -2240,12 +3010,27 @@ fn fingerprint_directory_with_invariant(
     _kind: &WorktreeKindV1,
     invariant: GitInvariantViolationV1,
 ) -> Result<Sha256Digest, GitResolverErrorV1> {
+    fingerprint_directory_path_with_role(directory, role, invariant)
+}
+
+fn fingerprint_directory_path_with_role(
+    directory: &OpenedDirectory,
+    role: &'static [u8],
+    invariant: GitInvariantViolationV1,
+) -> Result<Sha256Digest, GitResolverErrorV1> {
     directory.verify(invariant)?;
+    fingerprint_path_bytes_with_role(directory.path.as_os_str().as_bytes(), role)
+}
+
+fn fingerprint_path_bytes_with_role(
+    path_bytes: &[u8],
+    role: &'static [u8],
+) -> Result<Sha256Digest, GitResolverErrorV1> {
     let mut hasher = Sha256::new();
     hasher.update(b"podway-git-directory-fingerprint\0");
     hasher.update(3_u16.to_be_bytes());
     write_frame(&mut hasher, role);
-    write_frame(&mut hasher, directory.path.as_os_str().as_bytes());
+    write_frame(&mut hasher, path_bytes);
     digest_from_hasher(hasher)
 }
 
@@ -2384,10 +3169,27 @@ pub(crate) fn open_artifact_beneath(
     Ok(OpenedArtifact { parent, file })
 }
 
+fn open_absolute_directory_for_directory(
+    path: &Path,
+    operation: GitReadOperationV1,
+    problem: GitRepresentationProblemV1,
+) -> Result<OpenedDirectory, GitResolverErrorV1> {
+    open_absolute_directory_inner(path, operation, problem, true)
+}
+
 fn open_absolute_directory(
     path: &Path,
     operation: GitReadOperationV1,
     problem: GitRepresentationProblemV1,
+) -> Result<OpenedDirectory, GitResolverErrorV1> {
+    open_absolute_directory_inner(path, operation, problem, false)
+}
+
+fn open_absolute_directory_inner(
+    path: &Path,
+    operation: GitReadOperationV1,
+    problem: GitRepresentationProblemV1,
+    not_found_as_target_missing: bool,
 ) -> Result<OpenedDirectory, GitResolverErrorV1> {
     if !path.is_absolute() {
         return Err(GitResolverErrorV1::Representation { problem });
@@ -2404,7 +3206,13 @@ fn open_absolute_directory(
         match component {
             Component::RootDir => {}
             Component::Normal(name) => {
-                current = open_directory_at(&current, name, operation.clone(), problem.clone())?;
+                current = open_directory_at_inner(
+                    &current,
+                    name,
+                    operation.clone(),
+                    problem.clone(),
+                    not_found_as_target_missing,
+                )?;
             }
             Component::CurDir | Component::ParentDir => {
                 return Err(GitResolverErrorV1::Representation { problem });
@@ -2440,10 +3248,24 @@ fn open_directory_at(
     operation: GitReadOperationV1,
     problem: GitRepresentationProblemV1,
 ) -> Result<OpenedDirectory, GitResolverErrorV1> {
+    open_directory_at_inner(parent, name, operation, problem, false)
+}
+
+fn open_directory_at_inner(
+    parent: &OpenedDirectory,
+    name: &OsStr,
+    operation: GitReadOperationV1,
+    problem: GitRepresentationProblemV1,
+    not_found_as_target_missing: bool,
+) -> Result<OpenedDirectory, GitResolverErrorV1> {
     let path = parent.path.join(name);
     let invariant = invariant_for_operation(&operation);
     let before = entry_stat_if_exists(parent, name, operation.clone())?.ok_or_else(|| {
-        if operation == GitReadOperationV1::CanonicalizePath {
+        if not_found_as_target_missing {
+            GitResolverErrorV1::Representation {
+                problem: GitRepresentationProblemV1::DirectoryTargetNotFound,
+            }
+        } else if operation == GitReadOperationV1::CanonicalizePath {
             GitResolverErrorV1::Io {
                 operation: GitReadOperationV1::CanonicalizePath,
             }
@@ -2524,6 +3346,18 @@ fn duplicate_directory(
     directory: &OpenedDirectory,
     operation: GitReadOperationV1,
 ) -> Result<OpenedDirectory, GitResolverErrorV1> {
+    duplicate_directory_with_invariant(
+        directory,
+        operation,
+        GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
+    )
+}
+
+fn duplicate_directory_with_invariant(
+    directory: &OpenedDirectory,
+    operation: GitReadOperationV1,
+    invariant: GitInvariantViolationV1,
+) -> Result<OpenedDirectory, GitResolverErrorV1> {
     let file = rustix_fs::openat(
         &directory.file,
         ".",
@@ -2534,9 +3368,7 @@ fn duplicate_directory(
     let duplicate =
         OpenedDirectory::from_file(File::from(file), directory.path.clone(), operation)?;
     if !duplicate.snapshot.same_identity(directory.snapshot) {
-        return Err(metadata_changed(
-            GitInvariantViolationV1::MetadataChangedDuringArtifactHash,
-        ));
+        return Err(metadata_changed(invariant));
     }
     Ok(duplicate)
 }
@@ -2901,7 +3733,8 @@ fn invariant_for_operation(operation: &GitReadOperationV1) -> GitInvariantViolat
         | GitReadOperationV1::ReadWorktreeMetadata
         | GitReadOperationV1::ValidateCommonDirectory
         | GitReadOperationV1::ValidateWorktreeAdministration
-        | GitReadOperationV1::InspectRuntimeDirectory => {
+        | GitReadOperationV1::InspectRuntimeDirectory
+        | GitReadOperationV1::InspectPodwayCandidate => {
             GitInvariantViolationV1::MetadataChangedDuringResolution
         }
     }
@@ -3477,5 +4310,45 @@ mod tests {
             assert_eq!(fs::read(&ignore_path).expect("original ignore"), b"keep\n");
             assert!(!podway.path.join(&temporary_name).exists());
         }
+    }
+
+    #[test]
+    fn dirws002_directory_root_fingerprint_matches_pinned_golden_digest() {
+        let golden =
+            fingerprint_path_bytes_with_role(b"/var/podway/dirws-golden-root", b"directory-root")
+                .expect("golden directory-root digest");
+        assert_eq!(
+            golden.as_ref(),
+            "sha256:1db6b70df2ada6b7a2b4b63cbefb4b779d762757b47f08265c31a4f844191ee2"
+        );
+
+        let temp = tempdir().expect("temporary directory");
+        let root_path = temp.path().join("golden-root");
+        fs::create_dir_all(&root_path).expect("create root");
+        let root_canon = fs::canonicalize(&root_path).expect("canonical root");
+        let opened = open_absolute_directory_for_directory(
+            &root_canon,
+            GitReadOperationV1::CanonicalizePath,
+            GitRepresentationProblemV1::UnsupportedRepositoryLayout,
+        )
+        .expect("open directory");
+
+        let dir_digest = fingerprint_directory_root(
+            &opened,
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )
+        .expect("directory-root digest");
+        let wt_digest = fingerprint_directory_path_with_role(
+            &opened,
+            b"worktree-root",
+            GitInvariantViolationV1::MetadataChangedDuringResolution,
+        )
+        .expect("worktree-root digest");
+        assert_eq!(
+            dir_digest,
+            fingerprint_path_bytes_with_role(root_canon.as_os_str().as_bytes(), b"directory-root")
+                .expect("bytes directory-root digest")
+        );
+        assert_ne!(dir_digest, wt_digest);
     }
 }

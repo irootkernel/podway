@@ -456,6 +456,58 @@ impl From<Sha256Digest> for String {
     }
 }
 
+/// Closed workspace kind discriminated across configuration, persistence, and wire contracts.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceKindV1 {
+    #[default]
+    GitWorktree,
+    Directory,
+}
+
+impl WorkspaceKindV1 {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GitWorktree => "git_worktree",
+            Self::Directory => "directory",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, DomainError> {
+        match value {
+            "git_worktree" => Ok(Self::GitWorktree),
+            "directory" => Ok(Self::Directory),
+            _ => Err(DomainError::InvalidState {
+                reason: "workspace_kind must be `git_worktree` or `directory`",
+            }),
+        }
+    }
+
+    pub const fn is_git_worktree(self) -> bool {
+        matches!(self, Self::GitWorktree)
+    }
+
+    pub const fn is_directory(self) -> bool {
+        matches!(self, Self::Directory)
+    }
+}
+
+impl fmt::Display for WorkspaceKindV1 {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for WorkspaceKindV1 {
+    type Err = DomainError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
 /// Persistent session lifecycle states.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionLifecycle {
