@@ -102,11 +102,6 @@ must not use the release-program identifier as a synthetic epic or task prefix.
 
 ## Current adopted dossiers
 
-- The [standalone directory workspaces dossier](TODO-podway-standalone-directory-workspaces.md)
-  records the design for
-  [DIRWS](../roadmap/README.md#dirws-standalone-directory-workspaces): opt-in
-  standalone non-Git directory workspaces (`ADR-0047`, Store generation 18),
-  ordered after completed XREFS.
 - The [execution-group continuation dossier](TODO-podway-continuation-groups.md)
   records the shared design for
   [FRAME, GROUP, TRACE and ADOPT](../roadmap/README.md#execution-group-continuation-program).

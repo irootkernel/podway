@@ -45,11 +45,15 @@ the [SQLite model](specs/storage/sqlite-model.md), and
 retain the delivered session correlation ref recording (`start --context-ref`,
 ambient `AQUARIUM_CONTEXT`), Store generation 17, and `context show` read
 contract and verification.
-[DIRWS](roadmap/README.md#dirws-standalone-directory-workspaces) is In Progress
-after completed XREFS; it introduces explicitly opted-in standalone non-Git
-directory workspaces ([ADR-0047](architecture-decision-records/0047-standalone-directory-workspaces.md),
-Store generation 18) and follows the
-[standalone directory workspaces dossier](todo/TODO-podway-standalone-directory-workspaces.md).
+[DIRWS](roadmap/README.md#dirws-standalone-directory-workspaces) completed after
+XREFS; it introduced explicitly opted-in standalone non-Git directory
+workspaces ([ADR-0047](architecture-decision-records/0047-standalone-directory-workspaces.md),
+Store generation 18). The
+[architecture model](architecture/git-worktree-and-filesystem.md),
+[CLI specification](specs/interfaces/cli-specification.md),
+[Standalone directory maintenance matrix](specs/storage/recovery-retention-and-maintenance.md#standalone-directory-maintenance-matrix),
+and [DIRWS integrated qualification](implementation-tips/testing.md#dirws-integrated-qualification)
+retain the delivered contract and verification.
 No target release is assigned.
 [HANDS](roadmap/README.md#hands-hands-on-usability-corrections) completed the
 ten usability corrections from the `v0.2.18` hands-on evaluation. The
