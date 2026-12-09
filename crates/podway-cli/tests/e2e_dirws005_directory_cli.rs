@@ -342,7 +342,7 @@ fn dirws005_cli_flag_normalization_static_rejections_and_init_workspace_kind_rul
     }
 
     // 4. `init --workspace-kind directory` requires explicit `--workspace <PATH>` and rejects
-    //    implicit cwd and `--worktree` before touching the filesystem (ADR-0047 Row 85).
+    //    implicit cwd and `--worktree` before touching the filesystem (ADR-0047 Settlement D-01 explicit `--workspace` rule).
     for args in [
         vec![
             "--json",
@@ -1134,7 +1134,7 @@ fn dirws005_cli_symlink_leaf_refusal_and_df063_missing_paths_under_os_ancestor_s
         );
     }
 
-    // 1b. Symlink loop (Row 94) and non-directory path component `file/x` (Row 86) both fail
+    // 1b. Symlink loop (D-01 root/symlink target rule) and non-directory path component `file/x` (D-01 non-directory target rule) both fail
     //     closed with exit-5 WORKSPACE_PATH_UNSAFE (not exit-2 REQUEST_INVALID).
     let loop_a = link_parent.path().join("loop-a");
     let loop_b = link_parent.path().join("loop-b");
@@ -1203,7 +1203,7 @@ fn dirws005_cli_symlink_leaf_refusal_and_df063_missing_paths_under_os_ancestor_s
         );
     }
 
-    // Filesystem root `/` is also refused with Row 94 guidance.
+    // Filesystem root `/` is also refused with D-01 root/symlink target guidance.
     let root_err = podway_err_json(
         link_parent.path(),
         &[
@@ -1301,7 +1301,7 @@ fn dirws005_cli_symlink_leaf_refusal_and_df063_missing_paths_under_os_ancestor_s
     );
     assert_eq!(git_link_dir_init["code"], "WORKSPACE_PATH_UNSAFE");
 
-    // 2b. Damaged/unreadable `.git` accessed through a symlink alias preserves Row 95
+    // 2b. Damaged/unreadable `.git` accessed through a symlink alias preserves D-01 damaged/unreadable `.git`
     //     `WORKSPACE_STATE_UNREADABLE` (matching the direct path) instead of misclassifying
     //     as `WORKSPACE_PATH_UNSAFE`.
     let damaged_git = Fixture::new();

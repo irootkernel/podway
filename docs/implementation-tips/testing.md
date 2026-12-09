@@ -2108,7 +2108,7 @@ accessor without adding CLI flags yet (`DIRWS-005`).
   local directory artifact hashing and revalidation, `doctor [--deep]`,
   `observe`, `context show`, `group activate`/`return`, goal assessment,
   `complete`, and `start --replace` / explicit archival), `init --repair`
-  `Current`-Store `v4` reconstruction, ADR-0047 §4.2 config × Store matrix
+  `Current`-Store `v4` reconstruction, [Standalone directory maintenance matrix](../specs/storage/recovery-retention-and-maintenance.md#standalone-directory-maintenance-matrix)
   transitions (including absent/corrupt config refusal on Legacy/Unrecognized/
   invalid Stores, unfenced interactive removal of a `git_worktree`-kind
   `.podway/` at a non-Git root, unreadable Store recovery, explicit-target

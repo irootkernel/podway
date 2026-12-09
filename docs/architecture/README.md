@@ -38,10 +38,9 @@ only on an exact retry of the original canonical operation.
 
 ## Worktree boundary
 
-Native Git resolution distinguishes main and linked worktrees, validates canonical
-identity and component containment and rejects symlink escapes. Podway never
+Native workspace resolution defaults to non-bare Git worktrees (distinguishing main and linked worktrees) and also admits explicitly opted-in standalone non-Git directory workspaces at an exact root under [ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md), validating canonical identity and component containment while rejecting symlink escapes and parent/same-root `.git` nesting. Podway never
 mutates Git. Repair accepts a supported moved-worktree identity; a copied or
-incompatible UUID fails closed. There is no global task copy or workspace registry.
+incompatible UUID or moved/copied standalone directory fails closed. There is no global task copy or workspace registry.
 The writer classifies legacy generations 1–17 without mutation. Discarding their
 history and creating fresh direct state requires an explicitly confirmed reset.
 

@@ -26,7 +26,7 @@ dist/                   Ignored distribution or development-qualification output
 | `podway-presets` | Canonical embedded presets and catalog validation |
 | `podway-protocol` | Public JSON, bounded direct inputs, identity and offline release verifier |
 | `podway-store` | Direct SQLite state, atomic success outcomes, maintenance leases and retention |
-| `podway-git` | Read-only worktree discovery, identity, containment and layout |
+| `podway-git` | Read-only Git worktree and standalone directory discovery, identity, containment and layout |
 | `podway-engine` | Typed Direct execution, preparation, projections and native maintenance |
 | `podway-cli` | Direct requests, grammar, validated rendering, authoring, help and completions |
 

@@ -27,7 +27,7 @@ Distribution qualification in `make dist` adds native packaging evidence.
 - State, sequence, journal and the validated success outcome commit atomically.
   Rejections retain no outcome, and exact retained success replays the original
   complete response before the transition callback or clock runs.
-- Direct SQLite generation 18 binds the canonical Git worktree and writer
+- Direct SQLite generation 18 binds the canonical workspace identity (Git worktree or standalone directory under [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)) and writer
   manifest identity. It contains no runtime mode or durable job state.
 - Generations 1–17 and legacy markers are refused unchanged, with no migration,
   checkpoint or SHM creation. Confirmed reset makes a fresh Store without backup

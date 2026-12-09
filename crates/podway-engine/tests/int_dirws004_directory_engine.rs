@@ -1,5 +1,5 @@
 //! DIRWS-004 Engine integration tests: standalone `directory` workspace lifecycle,
-//! ADR-0047 §4.2 config × Store maintenance matrix, ancestor/same-root `.git` conflict
+//! Standalone directory maintenance matrix, ancestor/same-root `.git` conflict
 //! guards & precommit TOCTOU recheck, move/copy refusal & unfenced recovery, interrupted
 //! `directory` init/reset/remove `podway.recovery-recipe/v3` recovery, `integration show
 //! dolgorae` on standalone directories and `G/.podway` ancestors, and `DF-058` overlapping
@@ -1727,7 +1727,7 @@ fn dirws004_interrupted_directory_init_reset_remove_and_recovery_recipe_v3() {
 
     // 2. Interrupted directory `reset --all` and `workspace remove` emit v2/v3 recovery recipes
     // with exact argv and converge cleanly on exact-key retry (including when config.yaml is
-    // absent or corrupt during reset/remove marker resume per Matrix Row 9!).
+    // absent or corrupt during reset/remove marker resume per Standalone directory maintenance matrix!).
     for config_mutation in ["intact", "absent", "corrupt"] {
         let (_reset_dir, reset_root) = canonical_tempdir();
         let (ws_id, _) = init_directory(&resolver, &reset_root, "init-reset-crash");
@@ -3074,7 +3074,7 @@ fn dirws004_r2_herdr_remediation_matrix_d01_toctou_and_hardening() {
         );
     }
 
-    // Matrix Row 5 (L-9): Absent config + valid admitted Current directory Store 18 -> `reset --all`
+    // Standalone directory maintenance matrix (absent/corrupt config + Current directory Store 18): `reset --all`
     // SUCCEEDS, writes default `v4` config without `.podway/.gitignore`, and issues a fresh UUID!
     let (_row5_dir, row5_root) = canonical_tempdir();
     let (row5_old_id, _) = init_directory(&resolver, &row5_root, "init-row5-absent-reset");
@@ -3194,7 +3194,7 @@ fn dirws004_r2_herdr_remediation_matrix_d01_toctou_and_hardening() {
 
         if delete_config {
             // L-4: With absent config (not Git-kind config), unfenced remove MUST fail closed
-            // with `WORKSPACE_ID_CONFLICT` matching ADR-0047 D-01 Row 96 / TODO §4.2 Row 10.
+            // with `WORKSPACE_ID_CONFLICT` matching ADR-0047 Settlement D-01 & Standalone directory maintenance matrix (Git-kind config at non-Git root).
             let unfenced_rm_err = expect_err(
                 &resolver,
                 &git_root,
@@ -4075,7 +4075,7 @@ integrations:
     assert_eq!(fetch_arch_rev(), arch_rev);
 
     // 8. R2-M1 exact literal guidance checks across all 4 misrouted error cases!
-    // 8a. Empty `.git/` (missing HEAD/objects/refs) -> exact D-01 Row 95 (NEVER invalid `.podway`!).
+    // 8a. Empty `.git/` (missing HEAD/objects/refs) -> exact D-01 damaged/unreadable `.git` guidance (NEVER invalid `.podway`!).
     let (_empty_git_tmp, empty_git_root) = canonical_tempdir();
     fs::create_dir_all(empty_git_root.join(".git")).unwrap();
     let empty_git_err = expect_err(
@@ -4089,7 +4089,7 @@ integrations:
     assert_eq!(empty_git_err["details"]["guidance"], D01_INVALID_GIT);
 
     // 8b. Non-directory selector target (regular file on BOTH ordinary command and directory init)
-    // -> exact D-01 Row 86 (NEVER invalid `.podway` or `.git`!).
+    // -> exact D-01 non-directory target guidance (NEVER invalid `.podway` or `.git`!).
     const D01_TARGET_NOT_DIR: &str = "Target directory does not exist or is not a directory. Create a real directory outside any Git repository first, then run podway init --workspace-kind directory --workspace <PATH>.";
     let (_file_tmp, file_parent) = canonical_tempdir();
     let regular_target = file_parent.join("README.md");
@@ -4138,7 +4138,7 @@ integrations:
         "missing target path must not blame .git: {missing_show_err}"
     );
 
-    // 8d. Symlinked `.git/HEAD` -> exact D-01 Row 95 (NEVER standalone directory symlink guidance!).
+    // 8d. Symlinked `.git/HEAD` -> exact D-01 damaged/unreadable `.git` guidance (NEVER standalone directory symlink guidance!).
     let (_sym_head_tmp, sym_head_root) = canonical_tempdir();
     git_init(&sym_head_root);
     let head_target = sym_head_root.join(".git/HEAD.real");

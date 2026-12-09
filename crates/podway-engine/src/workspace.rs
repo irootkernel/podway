@@ -2201,7 +2201,7 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
         }
     }
 
-    /// ADR-0047 §4.2 conflict guard: before any file-creating lease, marker, SHM, or destructive
+    /// ADR-0047 exact-root discovery and Git-nesting conflict guard: before any file-creating lease, marker, SHM, or destructive
     /// effect on a Git-discovered worktree `G`, inspect intermediate `.podway` candidates along
     /// `P .. G` (excluding `G`) and `G/.podway` itself for any standalone `directory` workspace.
     fn check_git_directory_conflicts(
@@ -2701,7 +2701,7 @@ impl<R: GitResolverContractV1> DirectWorkspaceResolverV1<R> {
                     }
                     .into());
                 };
-                // Check active markers without opening SQLite or taking a lease (ADR-0047 §4.2 Row 9),
+                // Check active markers without opening SQLite or taking a lease (Standalone directory maintenance matrix: active maintenance marker precedes config),
                 // only when `.podway/runtime` is an accessible directory.
                 if podway.runtime_directory().is_some() {
                     let layout = self.store_layout_for_directory(&directory)?;

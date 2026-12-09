@@ -203,8 +203,7 @@ external consumer modification.
 - `podway-store` owns direct SQLite persistence, atomic success outcomes, maintenance
   admission and writer-contract classification; `podway-git` owns read-only native
   Git/worktree discovery and standalone directory workspace discovery under
-  [ADR-0047](docs/architecture-decision-records/0047-standalone-directory-workspaces.md)
-  (directory runtime delivery tracked by DIRWS-002 through DIRWS-005).
+  [ADR-0047](docs/architecture-decision-records/0047-standalone-directory-workspaces.md).
 - `podway-presets` embeds and validates the reviewable YAML in `assets/presets/`.
 - `podway-engine` composes the typed Direct API, pure preparation/projections,
   native workspace and artifact access, and descriptor-safe maintenance protocols.
@@ -220,9 +219,8 @@ external consumer modification.
 - Podway is a local procedure guard for one task in one workspace: a non-bare
   Git worktree by default, or an explicitly opted-in standalone non-Git
   directory workspace under
-  [ADR-0047](docs/architecture-decision-records/0047-standalone-directory-workspaces.md)
-  (contract registered in DIRWS-001; runtime delivered across DIRWS-002 through
-  DIRWS-005). It is not a project manager, CI system, shell runner, Git
+  [ADR-0047](docs/architecture-decision-records/0047-standalone-directory-workspaces.md).
+  It is not a project manager, CI system, shell runner, Git
   mutation layer, arbitrary workflow engine, evidence archive, AI runtime, or
   remote collaboration service.
 - Keep the Procedure v3 graph lifecycle ordered with one active attempt across

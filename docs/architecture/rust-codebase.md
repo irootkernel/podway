@@ -23,7 +23,7 @@ Architecture targets cannot launch product binaries. Shared fixtures live in
 | `podway-config` | Bounded workspace/Procedure parsing, semantics, canonical snapshots and safe source resolution |
 | `podway-protocol` | Closed public JSON envelopes/results/errors, typed direct inputs, schema validation, build identity and offline release verifier |
 | `podway-store` | Generation-18 persistence, coherent snapshots, atomic success outcomes, native maintenance leases, classification, retention and integrity |
-| `podway-git` | Read-only native worktree discovery, canonical-path identity, containment, descriptor and replacement-race checks |
+| `podway-git` | Read-only native worktree and exact-root standalone directory discovery, canonical-path identity, containment, enclosing-`.git` conflict detection, descriptor and replacement-race checks |
 | `podway-presets` | Embedding and validation of canonical `assets/presets/` YAML and catalog metadata |
 | `podway-engine` | Direct API composition, preparation, request identity, projections, native artifact/source adapters and maintenance protocols |
 | `podway-cli` | Grammar, target selection, Direct requests, local authoring, validated rendering, help and completions |
@@ -32,9 +32,9 @@ The daemon and service crates, IPC framing, client transport and service control
 are retired under [ADR-0038](../architecture-decision-records/0038-remove-the-daemon.md).
 Their historical design records remain history rather than current ownership.
 
-The explicit `integration.show` path uses native Git-only discovery with the
+The explicit `integration.show` path uses native Git and exact-root directory discovery with the
 same root/administration object witnesses, excluding workspace/runtime containment
-inspection. Engine then descriptor-validates project configuration against that
+inspection unless diagnosing kind conflicts. Engine then descriptor-validates project configuration against that
 root witness and selects HOME only after project validation. Ordinary Direct
 resolution retains its existing containment and Store admission checks.
 

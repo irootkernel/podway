@@ -199,7 +199,7 @@ fn integ003_route_rejects_fences_names_and_options_before_configuration_io() {
         )["code"],
         "COMMAND_RETIRED"
     );
-    // Under ADR-0047 §4.2 Row 3, a non-Git directory with corrupt `.podway/config.yaml`
+    // Under the Standalone directory maintenance matrix (corrupt config, no Store), a non-Git directory with corrupt `.podway/config.yaml`
     // refuses `WORKSPACE_CONFIG_INVALID` before invalid HOME; without `.podway/`,
     // `NOT_A_GIT_WORKTREE` precedes invalid HOME.
     fs::remove_dir_all(fixture.0.join(".git")).unwrap();

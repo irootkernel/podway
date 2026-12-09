@@ -881,7 +881,7 @@ fn remove_inner<R: GitResolverContractV1>(
             }
         }
         Classification::Current => {
-            // Matrix Row 10: fenced remove refuses `git_worktree`/v1-v3 config at a non-Git root.
+            // Standalone directory maintenance matrix (Git-kind config at non-Git root): fenced remove refuses `git_worktree`/v1-v3 config.
             if let ValidatedWorkspaceCandidateV1::Directory(directory) = &initial
                 && fenced
                 && resolver.inspect_directory_config_state(directory)?
@@ -1056,7 +1056,7 @@ fn remove_inner<R: GitResolverContractV1>(
                         expected: podway_core::WorkspaceKindV1::Directory,
                         actual: podway_core::WorkspaceKindV1::GitWorktree,
                     }) if !fenced => {
-                        // ADR-0047 D-01 Row 96 / TODO §4.2 Row 10: unfenced interactive removal
+                        // ADR-0047 Settlement D-01 & Standalone directory maintenance matrix (Git-kind config at non-Git root): unfenced interactive removal
                         // of a `git_worktree`-kind `.podway/` at a non-Git root is permitted only
                         // when `.podway/config.yaml` declares Git-kind config (`v1`-`v3` or
                         // `v4(git_worktree)`), and still enforces `--force` on active sessions.

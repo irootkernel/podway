@@ -217,7 +217,8 @@ A crash after phase-marker removal still leaves intent and the new success for
 exact retry. Reset preserves tracked Procedure files, `.podway/.gitignore` (on Git
 worktrees; standalone directories omit `.podway/.gitignore`), configuration
 unrelated to legacy mode, and Git worktree/index/ref state. On standalone directory
-workspaces, `reset --all` honors the ADR-0047 §4.2 config × Store matrix: valid
+workspaces, `reset --all` honors the
+[Standalone directory maintenance matrix](#standalone-directory-maintenance-matrix): valid
 `v4` directory config is preserved; absent or corrupt config paired with a valid
 admitted `Current` generation-18 `directory` Store is replaced with freshly
 rendered `podway.workspace/v4` (via `render_directory_workspace_config_yaml_v4`);
@@ -233,6 +234,33 @@ current state retains all path, descriptor, exclusive lease and exact-marker
 checks, including database inode revalidation when admission fails. Contention,
 I/O failures, changed ancestry and foreign maintenance markers do not qualify as
 invalid-state recovery authority.
+
+## Standalone directory maintenance matrix
+
+For a clean `NonGitRepository` selector path `P` (exact root, not `/`, not a
+symlink target leaf, and with `P/.podway` validated via `O_DIRECTORY | O_NOFOLLOW`
+when present), standalone directory operations follow this complete config × Store
+× command matrix:
+
+| `.podway/config.yaml` state | `.podway/runtime/` state | Ordinary reads/writes & `integration show` | `init --workspace-kind directory --workspace P` | `init --workspace-kind directory --workspace P --repair` | `reset --all --workspace P` | `workspace remove --workspace P` |
+|---|---|---|---|---|---|---|
+| Absent | Absent (no `.podway/`) | Refuse (`NOT_A_GIT_WORKTREE`) | Create `v4` (`directory`) + Store 18 | Refuse (`WORKSPACE_NOT_INITIALIZED`) | Refuse (`NOT_A_GIT_WORKTREE`; never creates a directory workspace from a bare dir) | For explicit `--workspace P` passing normal confirmation, return `already_absent: true`, `workspace_uuid: null`, `podway_directory_removed: false` with no writes (idempotent convergence, not proof a workspace existed or that this key removed it; implicit non-Git `cwd` stays refused) |
+| Absent or valid `v4` (`directory`) | Absent, or `procedures/` / lock files only (no Store, no marker) | `integration show` allowed if valid `v4`; other commands refuse (`WORKSPACE_NOT_INITIALIZED`) | Allowed; preserve existing `procedures/` and valid `v4` config, create Store 18 | Refuse (`WORKSPACE_NOT_INITIALIZED`) | Allowed only when valid `v4` (`directory`) exists (writes/preserves `v4`, no `.gitignore`, creates Store 18); refuse when config absent | Clean empty directory-only residuals per existing convergence contract; refuse non-empty unrecognized `.podway/` content |
+| Corrupt / invalid YAML | No Store, no marker | Refuse (`WORKSPACE_CONFIG_INVALID`) | Refuse (`WORKSPACE_CONFIG_INVALID` with config-repair guidance) | Refuse (`WORKSPACE_CONFIG_INVALID`) | Refuse (`WORKSPACE_CONFIG_INVALID`) | Refuse (existing contract rejects corrupt config without Store) |
+| Valid `v4` (`directory`) | Current Store 18 (`directory`) | Admit as `directory` | `WORKSPACE_ALREADY_INITIALIZED` (except exact-key replay) | Idempotent layout repair (preserve custom `v4` config) | Allowed; preserves `v4`, no `.gitignore`, fresh Store 18 | Allowed; deletes `.podway/` only |
+| Absent or corrupt | Current Store 18 (`directory`) | Refuse (`WORKSPACE_CONFIG_INVALID` with repair guidance, not destructive reset) | Refuse (`WORKSPACE_CONFIG_INVALID` / `WORKSPACE_INIT_CONFLICT`) | When config is absent, reconstruct default `v4` (`directory`) and missing layout after verifying Store binding matches `directory_root_identity`; when config is corrupt, refuse (`WORKSPACE_CONFIG_INVALID`) and guide manual repair so custom `procedure_paths`/`integrations` are never overwritten | Allowed (explicit `--workspace P`); writes default `v4` (`directory`), no `.gitignore` | Allowed; deletes `.podway/` only |
+| Valid `v4` (`directory`) | Legacy Store (generations 1–17) | Refuse (`LEGACY_RUNTIME_STATE_UNSUPPORTED`, no SHM) | Refuse (`LEGACY_RUNTIME_STATE_UNSUPPORTED`) | Refuse (`LEGACY_RUNTIME_STATE_UNSUPPORTED`) | Allowed with unfenced confirmation; writes/preserves `v4`, no `.gitignore`, fresh Store 18 | Refuse per existing legacy contract |
+| Valid `v4` (`directory`) | Invalid current-gen Store (writer mismatch, binding/move/copy conflict, or unreadable/corrupt) | Refuse with existing Store error (`WORKSPACE_CONTRACT_MISMATCH` / `WORKSPACE_ID_CONFLICT` / `WORKSPACE_STATE_UNREADABLE`) | Refuse with existing Store error | Refuse with existing Store error | Allowed with unfenced confirmation; writes/preserves `v4`, no `.gitignore`, fresh Store 18 | Allowed with unfenced interactive confirmation per existing contract |
+| Valid `v4` (`directory`) | Newer-generation Store (`>= 19`) | Refuse (`WORKSPACE_SCHEMA_UNSUPPORTED`, no SHM) | Refuse (`WORKSPACE_SCHEMA_UNSUPPORTED`) | Refuse (`WORKSPACE_SCHEMA_UNSUPPORTED`) | Refuse (`WORKSPACE_SCHEMA_UNSUPPORTED`) | Refuse (`WORKSPACE_SCHEMA_UNSUPPORTED`) |
+| Valid `v4` (`directory`), absent or corrupt | Active kind-tagged `directory` maintenance marker (`init`/`reset`/`remove`) | Refuse (`WORKSPACE_MAINTENANCE`; marker precedes config) | Resume exact-key `directory` `init` intent marker when config is absent or valid `v4` (if config is corrupt, require restoring config first); otherwise `WORKSPACE_MAINTENANCE` | Resume exact-key `directory` `init --repair` intent marker when config is absent or valid `v4` (if corrupt, restore config first); otherwise `WORKSPACE_MAINTENANCE` | Resume exact-key `directory` reset marker (even if config absent/corrupt); otherwise `WORKSPACE_MAINTENANCE` | Resume exact-key `directory` removal marker (even if config absent/corrupt); otherwise `WORKSPACE_MAINTENANCE` |
+| `v1`/`v2`/`v3` or `v4` (`git_worktree`) | Any | Refuse (`WORKSPACE_CONFIG_INVALID`) | Refuse (`WORKSPACE_CONFIG_INVALID`) | Refuse (`WORKSPACE_CONFIG_INVALID`) | Always refuse (never retype Git-kind state into `directory` via reset) | Unfenced interactive confirmation only (deleting `.podway/` only); fenced remove fails closed |
+
+Existing Store-generation and maintenance-marker refusals take precedence over
+every cell. Unlisted combinations fail closed; restoring a valid
+`podway.workspace/v4` (`directory`) config is the supported path back into the
+matrix. Same-root and ancestor `.git` conflicts are governed by
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md#exact-root-discovery-git-nesting-prohibition-and-containment)
+and always take precedence before any file-creating lease, marker, or SHM.
 
 ## Workspace removal
 

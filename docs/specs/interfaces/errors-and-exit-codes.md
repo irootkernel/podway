@@ -209,7 +209,7 @@ Named details contain no admission or job facts.
 | Code or family | Current detail schema | Gen | Important facts |
 |---|---|---|---|
 | `WORKSPACE_BUSY` | `workspace-busy-details/v1` | 1, 2 | `boundary`: `connection_gate`, `sqlite_read_admission`, or `sqlite_write_lock`; `timeout_ms`, refresh |
-| `WORKSPACE_MAINTENANCE` | `workspace-maintenance-details/v1` (`v2` admitted via `oneOf`) | 1, 2 | Boundary, timeout, boundary-specific recovery (`v2` emitted on prior-schema maintenance markers under Store 18 and ADR-0047 `workspace.init` directory markers using `recovery-recipe/v3`) |
+| `WORKSPACE_MAINTENANCE` | `workspace-maintenance-details/v1` (`v2` admitted via `oneOf`) | 1, 2 | Boundary, timeout, boundary-specific recovery (`v2` emitted on prior-schema maintenance markers under Store 18 and ADR-0047 directory maintenance markers for `init`, `reset`, and `remove` using `recovery-recipe/v3`) |
 | `LEGACY_RUNTIME_STATE_UNSUPPORTED` | `legacy-runtime-state-unsupported-details/v4` | 1, 2 | Store generation, marker names, authorized reset |
 | `WORKSPACE_CONTRACT_MISMATCH` | `workspace-contract-mismatch-details/v1` | 1 | Expected/actual writer manifest digest, diagnosis |
 | `WORKSPACE_CONTRACT_MISMATCH` (generation 2) | `workspace-contract-mismatch-details/v2` | 2 | Adds `actual_product_version` from the released-manifest table (null for an unknown digest); the recovery reason names the original writer |

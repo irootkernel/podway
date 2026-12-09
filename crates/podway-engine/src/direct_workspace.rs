@@ -486,7 +486,7 @@ fn initialize_workspace_inner_v1<R: GitResolverContractV1>(
                 DirectoryConfigStateV1::WrongKindGitWorktree => unreachable!(),
                 DirectoryConfigStateV1::Corrupt => {
                     if classification == DirectStoreClassificationV1::Maintenance {
-                        // Matrix Row 9: exact-key directory init intent with corrupt config
+                        // Standalone directory maintenance matrix (active directory maintenance marker with corrupt config): exact-key directory init intent
                         // requires restoring config first; any other marker returns Maintenance.
                         if is_matching_directory_init_intent(
                             store.layout(),

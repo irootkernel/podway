@@ -546,7 +546,7 @@ pub fn precheck_direct_removal_v1<R: GitResolverContractV1>(
 /// repository (`NonGitRepository`), allowing CLI symlink-leaf checks to refuse
 /// standalone directory symlink leaves while preserving Git worktree symlink
 /// aliases and damaged/unreadable `.git` diagnostics (`WORKSPACE_STATE_UNREADABLE`
-/// / ADR-0047 Row 95).
+/// / ADR-0047 Settlement D-01 damaged/unreadable `.git` diagnostic rule).
 pub fn selector_is_clean_non_git_v1(selector: WorktreeSelectorV1) -> bool {
     matches!(
         NativeGitResolverV1::new().resolve_git_only(selector),
