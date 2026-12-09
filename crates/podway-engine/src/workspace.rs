@@ -1650,6 +1650,7 @@ pub enum WorkspaceResolutionErrorV1 {
     SameRootGitDirectoryConflict,
     IntermediatePodwayUnreadable,
     DirectoryStoreIdentityMismatch,
+    ConfirmedRemovalTargetChanged,
     BootstrapBindingAlreadyPresent,
     ExpectedWorkspaceUuidMismatch {
         expected: WorkspaceId,
@@ -1715,6 +1716,9 @@ impl fmt::Display for WorkspaceResolutionErrorV1 {
             Self::DirectoryStoreIdentityMismatch => formatter.write_str(
                 "standalone directory workspace identity conflicts with the stored root",
             ),
+            Self::ConfirmedRemovalTargetChanged => formatter.write_str(
+                "resolved workspace target changed after interactive removal confirmation",
+            ),
             Self::ExistingBindingMissing => {
                 formatter.write_str("workspace database is missing for existing resolution")
             }
@@ -1771,6 +1775,7 @@ impl Error for WorkspaceResolutionErrorV1 {
             | Self::SameRootGitDirectoryConflict
             | Self::IntermediatePodwayUnreadable
             | Self::DirectoryStoreIdentityMismatch
+            | Self::ConfirmedRemovalTargetChanged
             | Self::ExistingBindingMissing
             | Self::BootstrapBindingAlreadyPresent
             | Self::ExpectedWorkspaceUuidMismatch { .. }

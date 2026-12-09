@@ -358,13 +358,22 @@ Argv has 2..10 nonempty strings of at most 256 Unicode scalars each; reason has
 at most 256. Recipes omit `--worktree` and `--workspace`: retain the original
 selected workspace in the client's controlled invocation context.
 Under [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md),
-Store generation 18 (`DIRWS-001` / `DIRWS-003`) registers `podway.recovery-recipe/v3` (adding 7- and 8-item
-path-free `podway --json init --workspace-kind directory [--repair] --idempotency-key <key>`
+Store generation 18 (`DIRWS-001` through `DIRWS-005`) activates `podway.recovery-recipe/v3`
+(adding 7- and 8-item path-free
+`podway --json init --workspace-kind directory [--repair] --idempotency-key <key>`
 `argv` forms), admits `podway.workspace-maintenance-details/v2` via `oneOf` in
-`error-v2.schema.json` (actively emitted for prior-schema maintenance markers), enrolls `legacy-runtime-state-unsupported-details/v4`
-and `workspace-schema-unsupported-details/v4` for Store generation 18 bounds, and
-pins the D-01 directory refusal error-code and kind-aware guidance table while
-serving no directory runtime until `DIRWS-004`–`DIRWS-005`.
+`error-v2.schema.json` (actively emitted for prior-schema maintenance markers
+and standalone directory maintenance markers), uses
+`legacy-runtime-state-unsupported-details/v4` and
+`workspace-schema-unsupported-details/v4` for Store generation 18 bounds, and
+enforces the Settlement D-01 directory refusal error-code and kind-aware
+guidance table. For `WORKSPACE_ID_CONFLICT`, human stderr renders kind-conflict
+guidance (such as same-root or ancestor `.git` conflicts, advising `.git`
+removal rather than `reset --all`) distinctly from moved/copied binding
+mismatches. When executing any path-free recipe against a standalone directory
+workspace from another working directory, callers must prepend the exact
+absolute `--workspace <PATH>` (and `--if-workspace-uuid <UUID>` where
+applicable).
 
 | Owning condition | Allowed recipe | Authorization flag |
 |---|---|---|
@@ -534,8 +543,13 @@ from explicitly discarding invalid state. After retiring other writers, the
 operator may confirm an unfenced `reset --all` with a new idempotency key, or
 perform unfenced removal in a human terminal by typing the exact worktree path.
 This guidance grants no destructive authorization and never permits a newer
-Store generation. `WORKSPACE_ID_CONFLICT` human output names the original
-worktree and the same explicitly confirmed discard alternatives. In human mode,
+Store generation. For a Git binding mismatch, `WORKSPACE_ID_CONFLICT` human
+output names the original worktree and the same explicitly confirmed discard
+alternatives; when `details.guidance` is present (such as same-root or ancestor
+`.git` kind conflicts, moved/copied standalone directory workspaces, or a
+removal target that changed after interactive confirmation), human stderr
+renders `details.guidance` instead so kind conflicts never advise `reset --all`.
+In human mode,
 `WORKSPACE_CONTRACT_MISMATCH` also prints hint lines naming the stored and
 current manifest digests and repeating the original-writer or explicitly
 confirmed unfenced reset alternatives, and `CRITERION_CITATION_INVALID` prints

@@ -216,6 +216,9 @@ fn qualification_pause(
 
 pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
     let started = Instant::now();
+    // Normalize `--workspace` and `--worktree` once immediately after argument
+    // parsing, failing closed before any local check or filesystem access.
+    cli.normalize_target_selector()?;
     // Generation selection is validated after parsing and before local
     // execution, stdin preparation or workspace access (ADR-0039).
     let generation = match cli.contract_generation.as_deref() {
@@ -228,6 +231,9 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
             Ok(target) => target,
             Err(_) => return Ok(empty_dynamic_completion()),
         };
+        if enforce_symlink_leaf_policy(&target, &cli.command).is_err() {
+            return Ok(empty_dynamic_completion());
+        }
         let mut invocation = Invocation::new(&target, 500, started, generation)?;
         return match invocation.execute(
             Direct::Read {
@@ -324,18 +330,11 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
         }
         args.resolved_context_refs = resolved.into_refs();
     }
-    let mut target = match procedure_worktree {
+    let target = match procedure_worktree {
         Some(target) => target,
-        None => workspace_target(cli.worktree.clone())?,
+        None => workspace_target_for_command(cli.worktree.clone(), &cli.command)?,
     };
-    if matches!(
-        &cli.command,
-        Command::Workspace {
-            command: WorkspaceCommand::Remove { .. }
-        }
-    ) {
-        target = workspace_removal_target(target)?;
-    }
+    enforce_symlink_leaf_policy(&target, &cli.command)?;
     let mut fences = ExplicitPreconditions::parse(&cli)?;
     apply_archive_purge_revision(&mut cli.command, &fences)?;
     let mut invocation =
@@ -355,28 +354,53 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
     ) && !(cli.yes && maintenance_fenced)
         && !cli.json
         && io::stdin().is_terminal();
+    let mut confirmation_target = target.clone();
+    let mut removal_workspace_kind = None;
+    let mut confirmed_removal_target = None;
     if interactive_removal {
-        let error = protocol_boundary::precheck_direct_removal_v1(
+        let outcome = protocol_boundary::precheck_direct_removal_target_v1(
             &invocation.resolver,
             protocol_boundary::DirectRemovalPrecheckRequestV1 {
                 request_id: RequestIdV1::new(Uuid::new_v4().to_string())
                     .map_err(invalid_v2_value)?,
                 selector: invocation.selector.clone(),
-                explicit_target: false,
+                explicit_target: cli.explicit_target(),
                 observed_at: invocation.observed_at.clone(),
                 timeout_ms: invocation.timeout_ms,
                 generation: invocation.generation,
             },
         )
         .map_err(|_| LocalFailure::internal("the Engine could not construct a valid response"))?;
-        if let Some(error) = error {
-            return Ok(direct_response_result(
-                &cli.command,
-                protocol_boundary::DirectResponseV1::Failure(error),
-            ));
+        match outcome {
+            protocol_boundary::DirectRemovalPrecheckOutcomeV1::Ready(resolved) => {
+                let root_bytes = resolved.workspace_root.decode_path_bytes().map_err(|_| {
+                    LocalFailure::internal("resolved workspace path bytes are invalid")
+                })?;
+                confirmation_target = workspace_target_for_path(
+                    PathBuf::from(OsString::from_vec(root_bytes)),
+                    false,
+                )?;
+                removal_workspace_kind = Some(resolved.workspace_kind);
+                confirmed_removal_target = Some(resolved);
+            }
+            protocol_boundary::DirectRemovalPrecheckOutcomeV1::Failure(error) => {
+                return Ok(direct_response_result(
+                    &cli.command,
+                    protocol_boundary::DirectResponseV1::Failure(error),
+                ));
+            }
         }
     }
-    confirm_if_required(&cli, route, &target, maintenance_fenced)?;
+    confirm_if_required(
+        &cli,
+        route,
+        &confirmation_target,
+        maintenance_fenced,
+        removal_workspace_kind,
+    )?;
+    if let Some(resolved) = confirmed_removal_target {
+        invocation.context.set_confirmed_removal_target(resolved);
+    }
     let preflight = match preflight::prepare(&mut invocation, &cli, &mut fences)? {
         ControlFlow::Continue(facts) => facts,
         ControlFlow::Break(result) => return Ok(result),
@@ -496,10 +520,12 @@ pub(super) fn execute(mut cli: Cli) -> Result<RunResult, LocalFailure> {
     let mut result = direct_response_result(&cli.command, response);
     if let RunResult::Direct {
         removal_force_required,
+        removal_workspace_kind,
         ..
     } = &mut result
     {
         *removal_force_required = invocation.context.removal_force_required();
+        *removal_workspace_kind = invocation.context.removal_workspace_kind();
     }
     Ok(result)
 }
@@ -703,9 +729,12 @@ pub(super) fn typed_command(
             command:
                 GroupCommand::List(_) | GroupCommand::Show { .. } | GroupCommand::PriorWork { .. },
         } => Direct::SuccessorHistory(super::successor_history::query(&cli.command)?),
-        Command::Init { repair } => Direct::WorkspaceInit {
+        Command::Init {
+            repair,
+            workspace_kind,
+        } => Direct::WorkspaceInit {
             repair: *repair,
-            workspace_kind: podway_core::WorkspaceKindV1::GitWorktree,
+            workspace_kind: workspace_kind.into_core(),
         },
         Command::Doctor { deep } => Direct::WorkspaceDoctor { deep: *deep },
         Command::Workspace {
@@ -719,7 +748,7 @@ pub(super) fn typed_command(
         } => Direct::WorkspaceRemove {
             confirmed: true,
             force: *force,
-            explicit_target: false,
+            explicit_target: cli.explicit_target(),
         },
         Command::Reset(args) if args.all => Direct::WorkspaceResetAll { confirmed: true },
         Command::Start(args) => {

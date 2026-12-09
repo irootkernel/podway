@@ -7,10 +7,17 @@ Message text is not an API.
 
 ## Validate recovery guidance
 
-RecoveryRecipe v2 has exactly `action`, `command`, `argv`, `reason` and
-`requires_explicit_authorization`. Validate its command/argv against the exact
-schema; preserve the owning worktree and fill only declared placeholders from
-supported facts. Reject extra fields, unsupported commands and weakened fences.
+RecoveryRecipe v2 and v3 (`podway.recovery-recipe/v3` inside
+`podway.workspace-maintenance-details/v2` for standalone directory `workspace.init`
+resumes) have exactly `action`, `command`, `argv`, `reason` and
+`requires_explicit_authorization`. Validate command/argv against the exact
+schema; preserve the owning workspace and fill only declared placeholders from
+supported facts. Recipes omit host paths: whenever invoking a recipe against a
+standalone directory workspace from another working directory, prepend the exact
+absolute `--workspace <absolute-root>` (and `--if-workspace-uuid <uuid>` where
+applicable). Running a path-free directory `init` recipe without `--workspace`
+fails closed with `REQUEST_INVALID` before filesystem access. Reject extra
+fields, unsupported commands and weakened fences.
 
 Apply the shared [command execution](../SKILL.md#command-execution) rules to a
 validated recipe, preserving its concrete key and every fence.
@@ -50,7 +57,7 @@ not establish continued execution.
    stdin bytes/entry order plus `--with-observation` mode when applicable),
    exact worktree and known UUID. Arguments that previously autofilled fences may
    reconstruct a different request on a later invocation.
-2. Run `podway --contract-generation 2 --worktree <absolute-root> --json outcome
+2. Run `podway --contract-generation 2 --workspace <absolute-root> --json outcome
    lookup --idempotency-key <original-key>` and require
    `podway.outcome-lookup-result/v1`.
 3. If `found`, compare the retained successful outcome with the request and intended
@@ -102,9 +109,71 @@ and retain the original stdin order for recovery.
   Use the separately authorized reset-all path only for an explicit discard of
   the identified older runtime. Use isolated worktrees for development with
   changed contract bytes.
-- Initialization resumes keep the original key and `--repair` policy. Foreign
-  writer/root markers and predecessor intents require supported read-only writer
-  diagnosis. Resume only with the original writer and owning worktree.
+- Initialization resumes keep the original key, `--workspace-kind` and
+  `--repair` policy (prepending `--workspace <absolute-root>` for directory
+  workspaces). Foreign writer/root markers and predecessor intents require
+  supported read-only writer diagnosis. Resume only with the original writer and
+  owning workspace.
+- For `WORKSPACE_ID_CONFLICT`, distinguish kind conflicts from moved/copied
+  binding mismatches:
+  - If a `.git` entry appeared inside or above an existing standalone directory
+    workspace (same-root or ancestor `.git` conflict), **never** run
+    `reset --all` or `workspace remove`, and **never** delete `.git` without
+    explicit user confirmation. Report the conflict and ask the user how to
+    proceed: if `.git` is unintended, the user can remove it so the standalone
+    directory workspace is outside Git again; if `.git` is intended, keep `.git`
+    and obtain separate explicit direction before removing or migrating
+    `.podway`.
+  - If a non-Git directory has `podway.workspace/v4` (`workspace_kind:
+    directory`) config — or is missing `.podway/config.yaml` — alongside a
+    `git_worktree` Store, Engine refuses both `reset --all` and
+    `workspace remove` with `WORKSPACE_ID_CONFLICT` while the mismatch remains.
+    Restoring `.git` alone does **not** clear the conflict when
+    `.podway/config.yaml` still declares `workspace_kind: directory` (a `.git`
+    root with `directory` config hits same-root `WORKSPACE_ID_CONFLICT`).
+    Report the conflict rather than attempting `reset --all` or
+    `workspace remove`, and follow only an Engine-supported path under explicit
+    user direction:
+    - To preserve history as the original Git worktree, restore **both** `.git`
+      metadata **and** a `git_worktree` (or `v1`–`v3`) `.podway/config.yaml`
+      (if `.podway/config.yaml` is missing while a `git_worktree` Store exists,
+      restoring `.git` suffices because `config.yaml` is optional for Git
+      worktrees).
+    - To discard `.podway/` via Podway without restoring `.git`, restore a
+      `git_worktree` (or `v1`–`v3`) `.podway/config.yaml` first so interactive
+      unfenced human-terminal `workspace remove` (with `--force` if a prepared
+      or running session exists) is permitted.
+    - Or remove `.podway/` manually outside Podway only with explicit user
+      approval.
+  - If a standalone directory workspace was moved or copied (`mv`/`cp`), move
+    rebind is not supported in v1; move the directory back to its original path
+    to preserve history, or confirm an unfenced `reset --all` / interactive
+    human-terminal `workspace remove` under explicit discard authorization.
+- For `WORKSPACE_CONFIG_INVALID` on a non-Git directory whose
+  `.podway/config.yaml` declares `git_worktree` (or `v1`–`v3`), Engine refuses
+  `reset --all` and UUID-fenced `workspace remove`. Report the config mismatch
+  and do not run `reset --all`:
+  - To preserve history, separate the original workspace kind:
+    - Only when the workspace originally had a **`directory` Store** (a
+      standalone directory workspace whose `config.yaml` was overwritten with
+      `git_worktree` or `v1`–`v3`), restore a valid `podway.workspace/v4` config
+      with `workspace_kind: directory` to preserve runtime state.
+    - When the workspace originally had a **`git_worktree` Store** (a Git
+      worktree whose `.git` metadata is missing), do **not** edit `config.yaml`
+      to `workspace_kind: directory` (switching it turns the error into
+      `WORKSPACE_ID_CONFLICT` and blocks even interactive `workspace remove`);
+      keep `config.yaml` unchanged and restore `.git` (or use a valid Git
+      worktree) to preserve history.
+  - To discard `.podway/` under explicit user authorization, separate Store
+    presence:
+    - Interactive unfenced human-terminal `workspace remove` (with `--force` if
+      a prepared or running session exists) works **only when a
+      current-generation Store (or supported maintenance marker) is present**.
+    - When **no Store or supported maintenance marker exists** (for example,
+      copied source containing only `.podway/config.yaml`), interactive
+      `workspace remove` refuses the non-empty `.podway/` directory with
+      `WORKSPACE_PATH_UNSAFE`; remove `.podway/` manually outside Podway only
+      with explicit user approval.
 - Store-backed lock contention supplies observe after the owner finishes. Store-less
   final-removal/residual contention supplies version identity and an exact retry.
   A repopulated-parent error does not prove invalid state: preserve the new contents

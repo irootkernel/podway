@@ -89,6 +89,7 @@ pub(super) fn render_result_with_clock_and_writers(
             response,
             procedure_check_path,
             removal_force_required,
+            removal_workspace_kind,
         } => {
             let value = match &**response {
                 podway_engine::direct_api::DirectResponseV1::Success(output) => output.as_value(),
@@ -102,7 +103,7 @@ pub(super) fn render_result_with_clock_and_writers(
             } else {
                 let rendered = match &**response {
                     podway_engine::direct_api::DirectResponseV1::Success(output) if !quiet => {
-                        render_human_output_direct(output, stdout)
+                        render_human_output_direct(output, *removal_workspace_kind, stdout)
                     }
                     podway_engine::direct_api::DirectResponseV1::Failure(error) => {
                         render_human_error_direct(error, procedure_check_path.as_deref(), stderr)
@@ -264,12 +265,16 @@ pub(super) fn render_human_error_direct(
         ),
     )?;
     if error["code"] == "WORKSPACE_ID_CONFLICT" {
-        write_text_line(
-            stderr,
-            format_args!(
-                "hint: Use the original worktree, or retire other writers and explicitly confirm an unfenced reset --all with a new idempotency key to discard the copied or rebound runtime. Unfenced removal requires a human terminal and the exact worktree path."
-            ),
-        )?;
+        if let Some(guidance) = error["details"].get("guidance").and_then(Value::as_str) {
+            write_text_line(stderr, format_args!("hint: {guidance}"))?;
+        } else {
+            write_text_line(
+                stderr,
+                format_args!(
+                    "hint: Use the original worktree, or retire other writers and explicitly confirm an unfenced reset --all with a new idempotency key to discard the copied or rebound runtime. Unfenced removal requires a human terminal and the exact worktree path."
+                ),
+            )?;
+        }
     }
     if error["code"] == "WORKSPACE_SCHEMA_UNSUPPORTED"
         && let Some(guidance) = error["details"].get("guidance").and_then(Value::as_str)
@@ -503,6 +508,7 @@ fn criterion_citation_hint_lines(details: &Value) -> Vec<String> {
 
 fn render_human_output_direct(
     output: &podway_protocol::OutputEnvelopeV4,
+    removal_workspace_kind: Option<podway_core::WorkspaceKindV1>,
     stdout: &mut dyn Write,
 ) -> Result<(), LocalFailure> {
     let value = output.as_value();
@@ -605,15 +611,58 @@ fn render_human_output_direct(
         write_text_line(stdout, format_args!("{line}"))?;
     }
     if result["schema"].as_str() == Some("podway.workspace-removal-result/v2") {
-        write_text_line(
-            stdout,
-            format_args!(
-                "Podway workspace state was removed from {}. The Git worktree was preserved; tracked .podway paths may now appear deleted.",
-                result["worktree_root"]
-                    .as_str()
-                    .unwrap_or("the selected worktree")
-            ),
-        )?;
+        let root = result["worktree_root"]
+            .as_str()
+            .unwrap_or("the selected workspace");
+        let already_absent = result["already_absent"] == true;
+        let podway_directory_removed = result["podway_directory_removed"] == true;
+        if already_absent && !podway_directory_removed {
+            if removal_workspace_kind == Some(podway_core::WorkspaceKindV1::Directory) {
+                write_text_line(
+                    stdout,
+                    format_args!(
+                        "Podway workspace state is already absent from {root}; nothing was removed. The directory workspace files outside .podway were preserved."
+                    ),
+                )?;
+            } else {
+                write_text_line(
+                    stdout,
+                    format_args!(
+                        "Podway workspace state is already absent from {root}; nothing was removed. The Git worktree was preserved."
+                    ),
+                )?;
+            }
+        } else if already_absent && podway_directory_removed {
+            if removal_workspace_kind == Some(podway_core::WorkspaceKindV1::Directory) {
+                write_text_line(
+                    stdout,
+                    format_args!(
+                        "No Podway runtime state was present in {root}; the leftover .podway directory was removed. The directory workspace files outside .podway were preserved."
+                    ),
+                )?;
+            } else {
+                write_text_line(
+                    stdout,
+                    format_args!(
+                        "No Podway runtime state was present in {root}; the leftover .podway directory was removed. The Git worktree was preserved; tracked .podway paths may now appear deleted."
+                    ),
+                )?;
+            }
+        } else if removal_workspace_kind == Some(podway_core::WorkspaceKindV1::Directory) {
+            write_text_line(
+                stdout,
+                format_args!(
+                    "Podway workspace state was removed from {root}. The directory workspace files outside .podway were preserved."
+                ),
+            )?;
+        } else {
+            write_text_line(
+                stdout,
+                format_args!(
+                    "Podway workspace state was removed from {root}. The Git worktree was preserved; tracked .podway paths may now appear deleted."
+                ),
+            )?;
+        }
     }
     // Both selectors use v7 here. Compact and verbose status have distinct
     // result schemas and keep the full dump.
@@ -623,6 +672,8 @@ fn render_human_output_direct(
     ) && result["schema"] == "podway.observation-result/v7"
     {
         render_human_observation_summary(result, stdout)?;
+    } else if value["command"].as_str() == Some("workspace.show") {
+        render_human_workspace_show_summary(result, stdout)?;
     } else {
         let rendered = serde_json::to_string_pretty(result)
             .map_err(|_| LocalFailure::response_invalid("cannot render Procedure v2 result"))?;
@@ -638,6 +689,40 @@ fn render_human_output_direct(
     }
     for warning in value["warnings"].as_array().into_iter().flatten() {
         write_text_line(stdout, format_args!("warning: {warning}"))?;
+    }
+    Ok(())
+}
+
+fn render_human_workspace_show_summary(
+    result: &Value,
+    stdout: &mut dyn Write,
+) -> Result<(), LocalFailure> {
+    if let Some(kind) = nonempty_summary_text(&result["workspace_kind"]) {
+        write_text_line(stdout, format_args!("workspace_kind: {kind}"))?;
+    }
+    if let Some(generation) = result["schema_generation"].as_u64() {
+        write_text_line(stdout, format_args!("schema_generation: {generation}"))?;
+    }
+    if let Some(digest) = nonempty_summary_text(&result["contract_manifest_digest"]) {
+        write_text_line(stdout, format_args!("contract_manifest_digest: {digest}"))?;
+    }
+    if let Some(stored_root) = nonempty_summary_text(&result["stored_root"]) {
+        write_text_line(stdout, format_args!("stored_root: {stored_root}"))?;
+    }
+    if let Some(rebind) = result["root_rebind_required"].as_bool() {
+        write_text_line(stdout, format_args!("root_rebind_required: {rebind}"))?;
+    }
+    if let Some(fingerprint) = nonempty_summary_text(&result["directory_root_fingerprint"]) {
+        write_text_line(
+            stdout,
+            format_args!("directory_root_fingerprint: {fingerprint}"),
+        )?;
+    }
+    if let Some(common) = nonempty_summary_text(&result["git_common_fingerprint"]) {
+        write_text_line(stdout, format_args!("git_common_fingerprint: {common}"))?;
+    }
+    if let Some(worktree) = nonempty_summary_text(&result["git_worktree_fingerprint"]) {
+        write_text_line(stdout, format_args!("git_worktree_fingerprint: {worktree}"))?;
     }
     Ok(())
 }
@@ -997,7 +1082,7 @@ mod tests {
         .expect("the fixture must satisfy the closed Output v4 observation contract");
 
         let mut stdout = Vec::new();
-        assert!(render_human_output_direct(&output, &mut stdout).is_ok());
+        assert!(render_human_output_direct(&output, None, &mut stdout).is_ok());
         assert_eq!(
             String::from_utf8(stdout).unwrap(),
             concat!(

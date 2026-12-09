@@ -11,15 +11,18 @@ scheduling and remote presentation.
 
 ## Admission
 
-Gul discovers worktrees with Git for registered repositories. Invoke the
-registered absolute Podway binary on the same host using fixed argv, no shell
-and only the environment declared by registration. For worktree reads, pass
-global `--contract-generation 2` before the subcommand, `--worktree <absolute-root>`
-for the registered target and `--json`. Bound process time and stdout, validate
-stdout as one JSON document against the admitted envelope and result schema,
-and keep stderr on the host. Bounded lock admission is the only declared local
-effect of remote-eligible reads. The observer reads no private runtime files and
-provides no mutation, recovery or executor controls.
+Gul discovers worktrees with Git for registered repositories (and may also
+register explicitly opted-in standalone non-Git directory workspaces under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)).
+Invoke the registered absolute Podway binary on the same host using fixed argv,
+no shell and only the environment declared by registration. For workspace reads,
+pass global `--contract-generation 2` before the subcommand, `--worktree
+<absolute-root>` (or `--workspace <absolute-root>`) for the registered target
+and `--json`. Bound process time and stdout, validate stdout as one JSON
+document against the admitted envelope and result schema, and keep stderr on the
+host. Bounded lock admission is the only declared local effect of remote-eligible
+reads. The observer reads no private runtime files and provides no mutation,
+recovery or executor controls.
 
 1. From a fixed neutral non-repository directory, run
    `podway version --json --identity` without a target flag. Require
@@ -55,6 +58,17 @@ in `podway version --json --read-schemas` is also the producer capability
 signal for `--context-ref` on `start` and `context show`. Callers check this
 handshake before passing `--context-ref` so older binaries do not reject the
 flag as a usage error.
+
+Under [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md),
+`read-profile-v1.json` keeps `target` values `"worktree"` (representing any
+workspace-targeted read, whether Git worktree or standalone directory) and
+`"none"`, 36 active typed reads, 15 remote-eligible reads, and the 108-code
+static error-action table unchanged. Observers detect standalone directory
+workspace support via `podway version --json --identity` using the pinned
+`contract_manifest_digest` or the first released Podway version shipping DIRWS,
+rather than probing error codes or expecting a new field in `read-profile-v1.json`.
+Consumers passing `--worktree <absolute-root>` remain compatible across both
+workspace kinds.
 
 ## Polling
 

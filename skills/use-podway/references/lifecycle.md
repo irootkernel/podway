@@ -28,8 +28,11 @@ command forms below; fenced templates do not supply semantic decisions.
 
 Run admitted observer reads (excluding `context show` in model-driven agent
 runs, because its output enters model context as tool output) with
-`--contract-generation 2`, explicit absolute `--worktree` and `--json`. Use the
-static error classes and polling limits in the
+`--contract-generation 2`, explicit absolute `--workspace` (or compatibility
+alias `--worktree`) and `--json`. Detect standalone directory workspace support
+from `version --json --identity` (`contract_manifest_digest` or the first
+release shipping DIRWS); `read-profile-v1.json` keeps `"worktree"` / `"none"`
+target values unchanged. Use the static error classes and polling limits in the
 [observer consumer contract](../../../docs/specs/interfaces/observer-consumer-contract.md)
 from the matching source revision. If only the skill is installed, find
 `docs/specs/interfaces/observer-consumer-contract.md` in the validated source
@@ -54,16 +57,36 @@ providers.
 - When identity matters, run `podway version --json --identity`. Require Output v4,
   version-result v2 and contract-manifest v2; record build/source/manifest identity,
   not semver alone.
-- In an initialized worktree, use `podway observe --json`, `podway workspace show`
-  and, when health diagnosis is needed, `podway doctor`. Consult `podway help
-  <route>` for unfamiliar operations. Diagnostic failure is not repair authority.
-- `podway init` requires explicit initialization intent for that worktree. Do not
-  initialize a side-work fixture as part of a session owned elsewhere. It creates
-  the reviewable `.podway/config.yaml`, Procedure directory and
-  `.podway/.gitignore`; that ignore rule keeps `runtime/` untracked, and the
-  authoritative task state and maintenance locks under `.podway/runtime/` are
-  never tracked. A new-key init refuses an initialized workspace; diagnosed
+- In an initialized workspace (Git worktree or standalone directory), use
+  `podway --workspace <absolute-root> observe --json`, `podway --workspace
+  <absolute-root> workspace show` (which reports `workspace_kind: git_worktree`
+  or `directory`) and, when health diagnosis is needed, `podway --workspace
+  <absolute-root> doctor`. Consult `podway help <route>` for unfamiliar
+  operations. Diagnostic failure is not repair authority.
+- `podway init` requires explicit initialization intent for that workspace. Do
+  not initialize a side-work fixture as part of a session owned elsewhere. Plain
+  `podway init` (default `--workspace-kind git_worktree`) requires a valid
+  non-bare Git worktree and creates `.podway/config.yaml` (`podway.workspace/v1`),
+  `.podway/procedures/` and `.podway/.gitignore`; that ignore rule keeps
+  `runtime/` untracked, and the authoritative task state and maintenance locks
+  under `.podway/runtime/` are never tracked.
+- To opt in to a standalone non-Git directory workspace, run
+  `podway init --workspace-kind directory --workspace <absolute-root> --idempotency-key <key>`.
+  It requires an explicit `--workspace <PATH>` pointing to an existing real
+  non-symlink directory outside any Git repository (never `/`), rejects
+  `--worktree` and implicit `cwd`, writes `podway.workspace/v4`
+  (`workspace_kind: directory`), and creates no `.podway/.gitignore`. With
+  `--repair`, missing `.podway/procedures/` or a missing default `v4` config is
+  reconstructed on a binding-matched `Current` Store without overwriting valid
+  custom `v4` config. A new-key init refuses an initialized workspace; diagnosed
   repair is a separate operation.
+- For caller-owned cross-project or remote initiatives hosted in a standalone
+  directory workspace, child sub-project Git worktree sessions record the parent
+  initiative's `aq:podway:session:<root-uuid>` ref at child `start` via
+  `--context-ref`. Always prepend the exact absolute `--workspace <PATH>` (and
+  `--if-workspace-uuid <UUID>` on routes that accept workspace-UUID fences, or
+  `context.workspace_uuid` in scoped `--stdin` documents) when invoking the
+  initiative workspace from another working directory.
 - Preserve configuration, existing state and unsupported Stores on failure.
   Follow [recovery](recovery.md), not manual database or marker edits.
 
@@ -200,7 +223,7 @@ write-free and grant no eligibility to cite retained evidence as current work.
 | `reset` | Deletes the current session and its group and attempt history |
 | `archive purge` | Permanently deletes one selected inactive session and its retained group history |
 | `reset --all` | Replaces all workspace runtime state; keeps configuration and Procedures |
-| `workspace remove` | Deletes the entire `.podway` tree; keeps the Git worktree and outside paths |
+| `workspace remove` | Deletes the entire `.podway` tree; keeps the Git worktree or standalone directory files outside `.podway` |
 
 A terminal disposition applies to one exact session revision. `disposition
 handed-off` and `disposition not-required` make completed/cancelled sessions eligible;
@@ -240,9 +263,9 @@ The second purges only the oldest inactive session in the same flagless v2
 archive-list envelope.
 
 ```bash
-podway --contract-generation 2 --worktree <absolute-root> --json reset --all --yes --if-workspace-uuid <workspace-uuid> --idempotency-key <new-key>
+podway --contract-generation 2 --workspace <absolute-root> --json reset --all --yes --if-workspace-uuid <workspace-uuid> --idempotency-key <new-key>
 
-podway --contract-generation 2 --worktree <absolute-root> --json archive purge --session-id <oldest-session-id> --if-session-revision <revision> --yes --if-workspace-uuid <workspace-uuid> --idempotency-key <new-key>
+podway --contract-generation 2 --workspace <absolute-root> --json archive purge --session-id <oldest-session-id> --if-session-revision <revision> --yes --if-workspace-uuid <workspace-uuid> --idempotency-key <new-key>
 ```
 
 Both commands use `workspace.uuid` from the same archive-list envelope; purge also
@@ -286,7 +309,7 @@ authority. For these discard-eligible states, after read-only diagnosis, exact-t
 identification and explicit discard authorization, use:
 
 ```bash
-podway --contract-generation 2 --worktree <absolute-root> --json reset --all --yes --idempotency-key <new-key>
+podway --contract-generation 2 --workspace <absolute-root> --json reset --all --yes --idempotency-key <new-key>
 ```
 
 This is a new unfenced discard request, not a weakened retry of a failed fenced
@@ -300,18 +323,21 @@ databases to bypass admission.
 ## Remove Podway from one workspace
 
 Removal needs an explicit request accepting deletion of the complete `.podway`
-tree in one absolute existing Git worktree. Reset, purge or Git-worktree deletion
-authority does not cover it.
+tree in one absolute existing workspace (Git worktree or standalone non-Git
+directory). Reset, purge or directory/worktree deletion authority does not cover
+it.
 
-1. Resolve and state the absolute root. Read `podway help workspace.remove`, then
-   inspect workspace identity/health. Obtain the UUID from supported output.
-2. Disclose loss of configuration, ignore rules, custom Procedures, current/inactive
-   sessions, runtime state and unknown `.podway` content. Inspect `git status --short
-   -- .podway` and `git ls-files -- .podway` so tracked/modified deletions are visible.
+1. Resolve and state the absolute root and `workspace_kind`. Read `podway help
+   workspace.remove`, then inspect workspace identity/health. Obtain the UUID
+   from supported output.
+2. Disclose loss of configuration, custom Procedures, current/inactive sessions,
+   runtime state and unknown `.podway` content (plus `.podway/.gitignore` on Git
+   worktrees). For Git worktrees, inspect `git status --short -- .podway` and
+   `git ls-files -- .podway` so tracked/modified deletions are visible.
 3. After authorization, re-read and require the same root and UUID. JSON/non-TTY use:
 
    ```bash
-   podway --contract-generation 2 --worktree <absolute-root> --json workspace remove --force --if-workspace-uuid <workspace-uuid> --yes --idempotency-key <original-key>
+   podway --contract-generation 2 --workspace <absolute-root> --json workspace remove --force --if-workspace-uuid <workspace-uuid> --yes --idempotency-key <original-key>
    ```
 
    Unfenced human TTY removal must type the exact resolved root even with `--yes`;
@@ -319,10 +345,17 @@ authority does not cover it.
    invalid current-generation state needs human-terminal removal with exact-root
    confirmation. For that human-terminal path, omit `--json` and do not invent a
    UUID. Unsupported older or unrecognizable-header state requires an authorized
-   reset-all first.
-4. For JSON success, require `podway.workspace-removal-result/v2`. Report root,
-   prior UUID, `podway_directory_removed` and `already_absent`; verify only the selected
-   `.podway` tree is absent and its Git worktree remains.
+   reset-all first. On an explicit `--workspace` (or `--worktree`) outside Git
+   where `.podway/` is already absent, confirmed removal converges with
+   `already_absent: true` without writing; implicit non-Git `cwd` fails closed
+   with `NOT_A_GIT_WORKTREE`.
+4. For JSON success, require `podway.workspace-removal-result/v2`. Verify that
+   the returned `worktree_root` matches your intended target (on a retried
+   `workspace remove` after `.podway/` deletion, an ancestor `.git` appearing
+   concurrently resolves to that ancestor Git root `G`, protected by UUID fence
+   when `G` has a valid Store). Report root, prior UUID,
+   `podway_directory_removed` and `already_absent`; verify only the selected
+   `.podway` tree is absent and the Git worktree or standalone directory files outside `.podway` remain.
 5. For response loss/interruption, retain the original request/key/UUID. Follow
    marker-backed recovery for that same operation, root and filesystem identity.
    Do not regenerate a key, delete residual state or weaken a fence. Stop on an

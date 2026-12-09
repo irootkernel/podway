@@ -44,8 +44,16 @@ const JSON: Flag = Flag {
     long: "json",
     takes_value: false,
 };
+const WORKSPACE: Flag = Flag {
+    long: "workspace",
+    takes_value: true,
+};
 const WORKTREE: Flag = Flag {
     long: "worktree",
+    takes_value: true,
+};
+const WORKSPACE_KIND: Flag = Flag {
+    long: "workspace-kind",
     takes_value: true,
 };
 const TIMEOUT: Flag = Flag {
@@ -316,6 +324,7 @@ const WITH_OBSERVATION: Flag = Flag {
 const DISPLAY_FLAGS: &[&Flag] = &[&JSON, &NO_COLOR, &QUIET, &CONTRACT_GENERATION];
 const DIRECT_READ_FLAGS: &[&Flag] = &[
     &JSON,
+    &WORKSPACE,
     &WORKTREE,
     &TIMEOUT,
     &NO_COLOR,
@@ -324,6 +333,7 @@ const DIRECT_READ_FLAGS: &[&Flag] = &[
 ];
 const COMPLETE_FLAGS: &[&Flag] = &[
     &JSON,
+    &WORKSPACE,
     &WORKTREE,
     &TIMEOUT,
     &NO_COLOR,
@@ -338,6 +348,7 @@ const COMPLETE_FLAGS: &[&Flag] = &[
 ];
 const ITEM_MUTATION_FLAGS: &[&Flag] = &[
     &JSON,
+    &WORKSPACE,
     &WORKTREE,
     &TIMEOUT,
     &NO_COLOR,
@@ -351,6 +362,7 @@ const ITEM_MUTATION_FLAGS: &[&Flag] = &[
 ];
 const RECORD_FLAGS: &[&Flag] = &[
     &JSON,
+    &WORKSPACE,
     &WORKTREE,
     &TIMEOUT,
     &NO_COLOR,
@@ -361,6 +373,7 @@ const RECORD_FLAGS: &[&Flag] = &[
 ];
 const START_FLAGS: &[&Flag] = &[
     &JSON,
+    &WORKSPACE,
     &WORKTREE,
     &TIMEOUT,
     &NO_COLOR,
@@ -385,6 +398,7 @@ const START_FLAGS: &[&Flag] = &[
 ];
 const RESET_FLAGS: &[&Flag] = &[
     &JSON,
+    &WORKSPACE,
     &WORKTREE,
     &TIMEOUT,
     &NO_COLOR,
@@ -530,6 +544,7 @@ const ROUTES: &[Route] = &[
         words: "init",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -537,6 +552,7 @@ const ROUTES: &[Route] = &[
             &CONTRACT_GENERATION,
             &IDEMPOTENCY_KEY,
             &REPAIR,
+            &WORKSPACE_KIND,
         ],
         values: "",
         dynamic: None,
@@ -545,6 +561,7 @@ const ROUTES: &[Route] = &[
         words: "doctor",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -565,6 +582,7 @@ const ROUTES: &[Route] = &[
         words: "workspace repair",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -579,6 +597,7 @@ const ROUTES: &[Route] = &[
         words: "workspace remove",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -602,6 +621,7 @@ const ROUTES: &[Route] = &[
         words: "begin",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -623,6 +643,7 @@ const ROUTES: &[Route] = &[
         words: "status",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -641,6 +662,7 @@ const ROUTES: &[Route] = &[
         words: "next",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -656,6 +678,7 @@ const ROUTES: &[Route] = &[
         words: "observe",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -671,6 +694,7 @@ const ROUTES: &[Route] = &[
         words: "context show",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -688,6 +712,7 @@ const ROUTES: &[Route] = &[
         words: "evidence read",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -706,6 +731,7 @@ const ROUTES: &[Route] = &[
         words: "delegation package",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -721,6 +747,7 @@ const ROUTES: &[Route] = &[
         words: "delegation accept",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -735,6 +762,7 @@ const ROUTES: &[Route] = &[
         words: "delegation receipt",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -757,6 +785,7 @@ const ROUTES: &[Route] = &[
         words: "decide",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -780,6 +809,7 @@ const ROUTES: &[Route] = &[
         words: "rework",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -801,6 +831,7 @@ const ROUTES: &[Route] = &[
         words: "goal define",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -821,6 +852,7 @@ const ROUTES: &[Route] = &[
         words: "goal revise",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -846,6 +878,7 @@ const ROUTES: &[Route] = &[
         words: "goal assess-criterion",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -876,6 +909,7 @@ const ROUTES: &[Route] = &[
         words: "skip",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -895,6 +929,7 @@ const ROUTES: &[Route] = &[
         words: "retry",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -914,6 +949,7 @@ const ROUTES: &[Route] = &[
         words: "block",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -933,6 +969,7 @@ const ROUTES: &[Route] = &[
         words: "unblock",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -952,6 +989,7 @@ const ROUTES: &[Route] = &[
         words: "cancel",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -971,6 +1009,7 @@ const ROUTES: &[Route] = &[
         words: "disposition handed-off",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -991,6 +1030,7 @@ const ROUTES: &[Route] = &[
         words: "disposition not-required",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1010,6 +1050,7 @@ const ROUTES: &[Route] = &[
         words: "archive",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1027,6 +1068,7 @@ const ROUTES: &[Route] = &[
         words: "archive list",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1043,6 +1085,7 @@ const ROUTES: &[Route] = &[
         words: "archive show",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1060,6 +1103,7 @@ const ROUTES: &[Route] = &[
         words: "archive purge",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1095,6 +1139,7 @@ const ROUTES: &[Route] = &[
         words: "set",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1120,6 +1165,7 @@ const ROUTES: &[Route] = &[
         words: "remove",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1139,6 +1185,7 @@ const ROUTES: &[Route] = &[
         words: "attach",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1239,6 +1286,7 @@ const ROUTES: &[Route] = &[
         words: "integration show",
         flags: &[
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1253,6 +1301,7 @@ const ROUTES: &[Route] = &[
         flags: &[
             &IF_WORKSPACE_UUID,
             &JSON,
+            &WORKSPACE,
             &WORKTREE,
             &TIMEOUT,
             &NO_COLOR,
@@ -1481,7 +1530,7 @@ fn write_help_value_guard(script: &mut String, shell: Shell) {
 
 fn bash_script() -> String {
     let mut script = String::from("# podway bash completion (generated from ROUTES)\n");
-    script.push_str("_podway_dynamic() {\n  local kind=$1 worktree=\"\" index word\n  for ((index = 1; index < COMP_CWORD; ++index)); do\n    word=${COMP_WORDS[index]}\n    case \"$word\" in\n      --worktree) ((++index)); worktree=${COMP_WORDS[index]} ;;\n      --worktree=*) worktree=${word#--worktree=} ;;\n    esac\n  done\n  local -a workspace=()\n  [[ -n \"$worktree\" ]] && workspace=(--worktree \"$worktree\")\n  command podway \"${workspace[@]}\" __complete \"$kind\" 2>/dev/null\n}\n");
+    script.push_str("_podway_dynamic() {\n  local kind=$1 target=\"\" flag=\"\" index word\n  for ((index = 1; index < COMP_CWORD; ++index)); do\n    word=${COMP_WORDS[index]}\n    case \"$word\" in\n      --workspace) ((++index)); flag=--workspace; target=${COMP_WORDS[index]} ;;\n      --workspace=*) flag=--workspace; target=${word#--workspace=} ;;\n      --worktree) ((++index)); flag=--worktree; target=${COMP_WORDS[index]} ;;\n      --worktree=*) flag=--worktree; target=${word#--worktree=} ;;\n    esac\n  done\n  local -a workspace=()\n  [[ -n \"$target\" ]] && workspace=(\"$flag\" \"$target\")\n  command podway \"${workspace[@]}\" __complete \"$kind\" 2>/dev/null\n}\n");
     script.push_str(
         "_podway_route() {\n  local word root=\"\" index expecting_worktree=0 literal=0\n",
     );
@@ -1562,6 +1611,11 @@ fn write_bash_candidates(
     dynamic: Option<&str>,
 ) {
     let _ = writeln!(script, "    \"{route}\")");
+    if route == "init" {
+        script.push_str(
+            "      if [[ ${COMP_WORDS[COMP_CWORD-1]} == --workspace-kind ]]; then printf '%s\\n' git_worktree directory; return; fi\n",
+        );
+    }
     if !candidates.is_empty() {
         let _ = writeln!(script, "      printf '%s\\n' {}", candidates.join(" "));
     }
@@ -1589,7 +1643,7 @@ fn write_bash_dynamic(script: &mut String, dynamic: Option<&str>) {
 
 fn zsh_script() -> String {
     let mut script = String::from("#compdef podway\n# Generated from ROUTES.\n");
-    script.push_str("_podway_dynamic() {\n  local kind=$1 worktree=\"\" index word\n  for ((index = 2; index < CURRENT; ++index)); do\n    word=$words[index]\n    case \"$word\" in\n      --worktree) ((++index)); worktree=$words[index] ;;\n      --worktree=*) worktree=${word#--worktree=} ;;\n    esac\n  done\n  local -a workspace=()\n  [[ -n \"$worktree\" ]] && workspace=(--worktree \"$worktree\")\n  command podway \"${workspace[@]}\" __complete \"$kind\" 2>/dev/null\n}\n");
+    script.push_str("_podway_dynamic() {\n  local kind=$1 target=\"\" flag=\"\" index word\n  for ((index = 2; index < CURRENT; ++index)); do\n    word=$words[index]\n    case \"$word\" in\n      --workspace) ((++index)); flag=--workspace; target=$words[index] ;;\n      --workspace=*) flag=--workspace; target=${word#--workspace=} ;;\n      --worktree) ((++index)); flag=--worktree; target=$words[index] ;;\n      --worktree=*) flag=--worktree; target=${word#--worktree=} ;;\n    esac\n  done\n  local -a workspace=()\n  [[ -n \"$target\" ]] && workspace=(\"$flag\" \"$target\")\n  command podway \"${workspace[@]}\" __complete \"$kind\" 2>/dev/null\n}\n");
     script.push_str(
         "_podway_route() {\n  local word root=\"\" index expecting_worktree=0 literal=0\n",
     );
@@ -1664,6 +1718,11 @@ fn write_zsh_candidates(
     dynamic: Option<&str>,
 ) {
     let _ = writeln!(script, "    \"{route}\")");
+    if route == "init" {
+        script.push_str(
+            "      if [[ $words[CURRENT-1] == --workspace-kind ]]; then print -rl -- git_worktree directory; return; fi\n",
+        );
+    }
     if !candidates.is_empty() {
         let _ = writeln!(script, "      print -rl -- {}", candidates.join(" "));
     }
@@ -1691,7 +1750,7 @@ fn write_zsh_dynamic(script: &mut String, dynamic: Option<&str>) {
 
 fn fish_script() -> String {
     let mut script = String::from("# podway fish completion (generated from ROUTES)\n");
-    script.push_str("function __podway_dynamic\n  set -l worktree\n  set -l expecting_worktree 0\n  for word in (commandline -opc)\n    if test $expecting_worktree -eq 1\n      set worktree \"$word\"\n      set expecting_worktree 0\n      continue\n    end\n    switch \"$word\"\n      case --worktree\n        set expecting_worktree 1\n      case '--worktree=*'\n        set worktree (string replace -- '--worktree=' '' \"$word\")\n    end\n  end\n  set -l workspace\n  if test -n \"$worktree\"; set workspace --worktree \"$worktree\"; end\n  command podway $workspace __complete $argv 2>/dev/null\nend\n");
+    script.push_str("function __podway_dynamic\n  set -l target\n  set -l flag\n  set -l expecting_target 0\n  for word in (commandline -opc)\n    if test $expecting_target -eq 1\n      set target \"$word\"\n      set expecting_target 0\n      continue\n    end\n    switch \"$word\"\n      case --workspace\n        set flag --workspace\n        set expecting_target 1\n      case '--workspace=*'\n        set flag --workspace\n        set target (string replace -- '--workspace=' '' \"$word\")\n      case --worktree\n        set flag --worktree\n        set expecting_target 1\n      case '--worktree=*'\n        set flag --worktree\n        set target (string replace -- '--worktree=' '' \"$word\")\n    end\n  end\n  set -l workspace\n  if test -n \"$target\"; set workspace $flag \"$target\"; end\n  command podway $workspace __complete $argv 2>/dev/null\nend\n");
     script.push_str("function __podway_route\n  set -l root\n  set -l expecting_worktree 0\n  set -l literal 0\n");
     script.push_str("  set -l words (commandline -opc)\n  for word in $words[2..-1]\n    if test $expecting_worktree -eq 1\n      set expecting_worktree 0\n      continue\n    end\n");
     write_global_option_skip(&mut script, true);
@@ -1723,7 +1782,7 @@ fn fish_script() -> String {
         "complete -c podway -n '__podway_route_is root' -a '{roots}'"
     );
     for flag in shared_flags() {
-        write_fish_flag(&mut script, "root", flag, None);
+        write_fish_flag(&mut script, "root", flag, None, None);
     }
     for parent in parents() {
         let children = children(parent).join(" ");
@@ -1746,6 +1805,7 @@ fn fish_script() -> String {
                 route.words,
                 flag,
                 contextual_flag_dynamic(route.words, flag.long),
+                contextual_flag_static_values(route.words, flag.long),
             );
         }
         let values = route_values(route).join(" ");
@@ -1785,7 +1845,20 @@ fn contextual_flag_dynamic(route: &str, flag: &str) -> Option<&'static str> {
     }
 }
 
-fn write_fish_flag(script: &mut String, route: &str, flag: &Flag, dynamic: Option<&str>) {
+fn contextual_flag_static_values(route: &str, flag: &str) -> Option<&'static str> {
+    match (route, flag) {
+        ("init", "workspace-kind") => Some("git_worktree directory"),
+        _ => None,
+    }
+}
+
+fn write_fish_flag(
+    script: &mut String,
+    route: &str,
+    flag: &Flag,
+    dynamic: Option<&str>,
+    static_values: Option<&str>,
+) {
     let _ = write!(
         script,
         "complete -c podway -n '__podway_route_is \"{route}\"' -l {}",
@@ -1796,6 +1869,8 @@ fn write_fish_flag(script: &mut String, route: &str, flag: &Flag, dynamic: Optio
     }
     if let Some(kind) = dynamic {
         let _ = write!(script, " -a '(__podway_dynamic {kind})'");
+    } else if let Some(values) = static_values {
+        let _ = write!(script, " -a '{values}'");
     }
     script.push('\n');
 }
@@ -1826,6 +1901,7 @@ mod tests {
             route.flags.iter().map(|flag| flag.long).collect::<Vec<_>>(),
             [
                 "json",
+                "workspace",
                 "worktree",
                 "timeout",
                 "no-color",
@@ -1977,6 +2053,7 @@ mod tests {
             route.flags.iter().map(|flag| flag.long).collect::<Vec<_>>(),
             [
                 "json",
+                "workspace",
                 "worktree",
                 "timeout",
                 "no-color",
@@ -2033,6 +2110,44 @@ mod tests {
                 Shell::Fish => "-l context-ref",
             };
             assert!(script.contains(flag), "{shell:?} omits {flag}");
+        }
+    }
+
+    #[test]
+    fn dirws005_workspace_and_workspace_kind_completions() {
+        let workspace_kind_routes: Vec<&str> = ROUTES
+            .iter()
+            .filter(|route| route.flags.iter().any(|flag| flag.long == "workspace-kind"))
+            .map(|route| route.words)
+            .collect();
+        assert_eq!(workspace_kind_routes, ["init"]);
+        for route in ROUTES {
+            let has_workspace = route.flags.iter().any(|flag| flag.long == "workspace");
+            let has_worktree = route.flags.iter().any(|flag| flag.long == "worktree");
+            assert_eq!(
+                has_workspace, has_worktree,
+                "route `{}` must offer --workspace iff it offers --worktree",
+                route.words
+            );
+        }
+        for shell in [Shell::Bash, Shell::Zsh, Shell::Fish] {
+            let script = shell.script();
+            assert!(
+                script.contains("workspace-kind"),
+                "{shell:?} omits workspace-kind"
+            );
+            assert!(
+                script.contains("git_worktree directory"),
+                "{shell:?} omits workspace-kind values"
+            );
+            let dynamic_marker = match shell {
+                Shell::Bash | Shell::Zsh => "--workspace)",
+                Shell::Fish => "case --workspace",
+            };
+            assert!(
+                script.contains(dynamic_marker),
+                "{shell:?} omits --workspace dynamic completion extraction"
+            );
         }
     }
 }

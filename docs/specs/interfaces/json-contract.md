@@ -701,12 +701,12 @@ and `#/$defs/mutationObservation` in `output-v4.schema.json` for opt-in
   the 1,048,576-byte output ceiling and 64-level nesting depth ceiling (inner
   stored envelope depth `<= 61`).
 
-## Standalone directory workspace contracts (`DIRWS-001`)
+## Standalone directory workspace contracts (`DIRWS`)
 
 [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
-registers eight closed schemas ahead of standalone directory workspace runtime
-delivery (`DIRWS-002` through `DIRWS-005`) while leaving existing Git behavior,
-`podway.output/v4`, `podway.error/v2` top-level fields, and
+registers and wires standalone directory workspace contracts across `DIRWS-001`
+through `DIRWS-005` while leaving existing Git behavior, `podway.output/v4`,
+`podway.error/v2` top-level fields, and
 `assets/specifications/read-profile-v1.json` unchanged:
 
 - `podway.workspace/v4` (`assets/schemas/workspace-v4.schema.json`): closed
@@ -723,12 +723,24 @@ delivery (`DIRWS-002` through `DIRWS-005`) while leaving existing Git behavior,
   (admitted alongside `v1` via `oneOf` in `error-v2.schema.json`): extends
   `workspace.init` `resume_maintenance` with 7- and 8-item path-free `argv`
   forms (`podway --json init --workspace-kind directory [--repair] --idempotency-key <key>`).
+  Running that path-free recipe without `--workspace <PATH>` fails closed with
+  exit-2 `REQUEST_INVALID` before filesystem access.
 - `podway.legacy-runtime-state-unsupported-details/v4` (`store_schema_version <= 17`)
   and `podway.workspace-schema-unsupported-details/v4`
   (`supported_store_schema_version: 18`, `store_schema_version >= 19`):
-  enrolled ahead of Store generation 18 (`DIRWS-003`).
-- Canonical `WorkspaceInitV1` wire identity (ADR-0047 D-02, wired with Store
-  generation 18 in `DIRWS-003` and `DIRWS-004`): serializes explicit
+  active for Store generation 18 (`DIRWS-003`).
+- `workspace.show` remains under `legacy_local_reads` with additive
+  `"workspace_kind": "git_worktree" | "directory"`: `git_worktree` preserves
+  `git_common_fingerprint`, `git_worktree_fingerprint`, `stored_root`, and
+  `root_rebind_required`; `directory` emits `directory_root_fingerprint`,
+  `stored_root`, and `"root_rebind_required": false`, omitting Git-only fields.
+- `workspace.remove` retains closed `podway.workspace-removal-result/v2`
+  unchanged (`worktree_root`, `workspace_uuid`, `podway_directory_removed`,
+  `already_absent`), converging with `already_absent: true` and
+  `workspace_uuid: null` on explicit `--workspace`/`--worktree` non-Git targets
+  without `.podway/`.
+- Canonical `WorkspaceInitV1` wire identity (ADR-0047 D-02, active under Store
+  generation 18): serializes explicit
   `{"repair": <bool>, "workspace_kind": "git_worktree" | "directory"}` in
   `canonical_direct_slice_mutation_identity_v1`.
 - Official capability detection: orchestrators and observers detect standalone

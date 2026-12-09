@@ -29,7 +29,7 @@ use crate::{
         DirectItemCommandV1, DirectItemRequestV1, DirectRecordManyRequestV1,
         execute_item_with_context_v1, record_many_with_observation_v1,
     },
-    direct_maintenance::{DirectMaintenanceRequestV1, remove_workspace_v1, reset_all_v1},
+    direct_maintenance::{DirectMaintenanceRequestV1, reset_all_v1},
     direct_procedure::{DirectProcedureRequestV1, execute_procedure_with_context_v1},
     direct_sessions::{
         DirectSessionCommandV1, DirectSessionRequestV1, execute_session_with_context_v1,
@@ -120,12 +120,27 @@ impl DirectCommandV1 {
 pub struct DirectInvocationContextV1 {
     prepared: Option<podway_store::direct_store::DirectPreparedGraphV1>,
     removal_force_required: bool,
+    removal_workspace_kind: Option<podway_core::WorkspaceKindV1>,
+    confirmed_removal_target: Option<DirectRemovalTargetV1>,
 }
 
 impl DirectInvocationContextV1 {
     /// Original typed cause from the most recent execution, for human guidance only.
     pub fn removal_force_required(&self) -> bool {
         self.removal_force_required
+    }
+
+    /// Resolved workspace kind of the most recent successful `workspace.remove`,
+    /// for kind-aware human output rendering without altering public JSON schemas.
+    pub fn removal_workspace_kind(&self) -> Option<podway_core::WorkspaceKindV1> {
+        self.removal_workspace_kind
+    }
+
+    /// Pins the interactively confirmed canonical workspace root and kind for
+    /// the single immediately following `workspace.remove` execution so any
+    /// mid-prompt root or kind change fails closed before lease acquisition.
+    pub fn set_confirmed_removal_target(&mut self, target: DirectRemovalTargetV1) {
+        self.confirmed_removal_target = Some(target);
     }
 }
 
@@ -336,6 +351,7 @@ fn execute_direct_in_context_v1<R: GitResolverContractV1>(
     maintenance_observer: Option<MaintenanceObserver>,
 ) -> Result<DirectResponseV1, ProtocolError> {
     context.removal_force_required = false;
+    context.removal_workspace_kind = None;
     let force_required = Cell::new(false);
     let observer = |error: &DirectExecutionErrorV1| {
         if matches!(
@@ -370,6 +386,7 @@ fn execute_direct_in_context_v1<R: GitResolverContractV1>(
         None,
     );
     context.removal_force_required = force_required.get();
+    context.confirmed_removal_target = None;
     if consumes {
         context.prepared = None;
     }
@@ -463,10 +480,22 @@ pub struct DirectRemovalPrecheckRequestV1 {
     pub generation: ContractGenerationV1,
 }
 
-pub fn precheck_direct_removal_v1<R: GitResolverContractV1>(
+#[derive(Clone, Debug)]
+pub struct DirectRemovalTargetV1 {
+    pub workspace_root: LosslessPathV1,
+    pub workspace_kind: podway_core::WorkspaceKindV1,
+}
+
+#[derive(Clone, Debug)]
+pub enum DirectRemovalPrecheckOutcomeV1 {
+    Ready(DirectRemovalTargetV1),
+    Failure(ErrorEnvelopeV2),
+}
+
+pub fn precheck_direct_removal_target_v1<R: GitResolverContractV1>(
     resolver: &DirectWorkspaceResolverV1<R>,
     request: DirectRemovalPrecheckRequestV1,
-) -> Result<Option<ErrorEnvelopeV2>, ProtocolError> {
+) -> Result<DirectRemovalPrecheckOutcomeV1, ProtocolError> {
     let mut context = DirectErrorContextV1 {
         request_id: request.request_id,
         command: CommandNameV1::new("workspace.remove")?,
@@ -486,16 +515,43 @@ pub fn precheck_direct_removal_v1<R: GitResolverContractV1>(
             crate::workspace::GitConflictStoreInspectionV1::None,
         )
         .map_err(DirectExecutionErrorV1::from)
-        .and_then(|(_, store)| {
+        .and_then(|(candidate, store)| {
             podway_store::direct_store::require_destructive_generation_v1(store.layout())
-                .map_err(DirectExecutionErrorV1::from)
+                .map_err(DirectExecutionErrorV1::from)?;
+            Ok(DirectRemovalTargetV1 {
+                workspace_root: candidate.root().clone(),
+                workspace_kind: candidate.workspace_kind(),
+            })
         });
     match result {
-        Ok(()) => Ok(None),
+        Ok(target) => Ok(DirectRemovalPrecheckOutcomeV1::Ready(target)),
         Err(error) => {
-            finish_direct_error_v1(error, &mut context, resolver, &request.selector, None).map(Some)
+            finish_direct_error_v1(error, &mut context, resolver, &request.selector, None)
+                .map(DirectRemovalPrecheckOutcomeV1::Failure)
         }
     }
+}
+
+pub fn precheck_direct_removal_v1<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: DirectRemovalPrecheckRequestV1,
+) -> Result<Option<ErrorEnvelopeV2>, ProtocolError> {
+    match precheck_direct_removal_target_v1(resolver, request)? {
+        DirectRemovalPrecheckOutcomeV1::Ready(_) => Ok(None),
+        DirectRemovalPrecheckOutcomeV1::Failure(error) => Ok(Some(error)),
+    }
+}
+
+/// Returns true when the canonical selector cleanly resolves as outside any Git
+/// repository (`NonGitRepository`), allowing CLI symlink-leaf checks to refuse
+/// standalone directory symlink leaves while preserving Git worktree symlink
+/// aliases and damaged/unreadable `.git` diagnostics (`WORKSPACE_STATE_UNREADABLE`
+/// / ADR-0047 Row 95).
+pub fn selector_is_clean_non_git_v1(selector: WorktreeSelectorV1) -> bool {
+    matches!(
+        NativeGitResolverV1::new().resolve_git_only(selector),
+        Err(podway_git::GitResolveErrorV1::NonGitRepository)
+    )
 }
 
 /// READS-004 typed fence-preflight facts entry: renders failures through the
@@ -845,7 +901,7 @@ fn dispatch<R: GitResolverContractV1>(
     clock: &impl ExecutionClockV1,
     ids: &impl DirectIdSourceV1,
     maintenance_observer: Option<MaintenanceObserver>,
-    invocation: Option<&mut DirectInvocationContextV1>,
+    mut invocation: Option<&mut DirectInvocationContextV1>,
     home_override: Option<Option<std::ffi::OsString>>,
 ) -> Result<OutputEnvelopeV4, DirectExecutionErrorV1> {
     if resolver.uses_execution_groups()
@@ -1185,20 +1241,33 @@ fn dispatch<R: GitResolverContractV1>(
                 explicit_target,
                 deadline: request.deadline,
             };
-            match maintenance_observer {
+            let confirmed_target = invocation
+                .as_deref_mut()
+                .and_then(|context| context.confirmed_removal_target.take());
+            let (output, workspace_kind) = match maintenance_observer {
                 Some(observer) => {
                     let lease_observer = observer.clone();
-                    crate::direct_maintenance::remove_workspace_with_lease_observers_v1(
+                    crate::direct_maintenance::remove_workspace_with_lease_observers_and_kind_v1(
                         resolver,
                         input,
                         clock,
                         move |boundary| observer(boundary),
                         move |boundary, _, _| lease_observer(boundary),
+                        confirmed_target.as_ref(),
                     )
                 }
-                None => remove_workspace_v1(resolver, input, clock),
+                None => crate::direct_maintenance::remove_workspace_with_kind_v1(
+                    resolver,
+                    input,
+                    clock,
+                    confirmed_target.as_ref(),
+                ),
             }
-            .map_err(DirectExecutionErrorV1::Maintenance)
+            .map_err(DirectExecutionErrorV1::Maintenance)?;
+            if let Some(invocation) = invocation {
+                invocation.removal_workspace_kind = Some(workspace_kind);
+            }
+            Ok(output)
         }
     }
 }

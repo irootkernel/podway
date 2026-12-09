@@ -52,8 +52,9 @@ use grammar::{
     ArchiveCommand, Cli, Command, ContextCommand, DelegationCommand, DispositionCommand,
     EvidenceCommand, ExistingSessionPolicy, GoalCommand, GroupCommand, HistoryCommand,
     HistoryDefinitionArgs, IntegrationCommand, OutcomeCommand, PresetCommand, ProcedureCommand,
-    ReadArgs, StartArgs, StartTerminalDisposition, WorkspaceCommand, help_text,
-    normalize_top_level_help_alias, parse_failure_command_context, syntax_failure_message,
+    ReadArgs, StartArgs, StartTerminalDisposition, TargetFlagSource, WorkspaceCommand,
+    WorkspaceKindArg, help_text, normalize_top_level_help_alias, parse_failure_command_context,
+    syntax_failure_message,
 };
 #[cfg(test)]
 use grammar::{ParseFailureCommandContext, parse_timeout_millis};
@@ -86,6 +87,7 @@ struct WorkspaceTarget {
     path: PathBuf,
     path_bytes: Vec<u8>,
     display: String,
+    leaf_is_symlink: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -179,7 +181,7 @@ impl LocalFailure {
             "ITEM_CONSTRAINT_FAILED" => (1, false),
             "DIGEST_CONFIRMATION_REQUIRED" => (LOCAL_USAGE_EXIT, false),
             "PROCEDURE_DIGEST_MISMATCH" => (4, false),
-            "PATH_OUTSIDE_WORKTREE" => (5, false),
+            "PATH_OUTSIDE_WORKTREE" | "WORKSPACE_PATH_UNSAFE" => (5, false),
             "SESSION_START_DECISION_REQUIRED" => (5, false),
             "INTERNAL_ERROR" => (LOCAL_CLIENT_EXIT, false),
             _ => unreachable!("local failures must use a catalogued error code"),
@@ -244,6 +246,28 @@ impl LocalFailure {
 
     fn response_invalid(message: impl Into<String>) -> Self {
         Self::catalog("INTERNAL_ERROR", message, "cli")
+    }
+
+    fn workspace_symlink_target_unsafe(command: &str) -> Self {
+        const GUIDANCE: &str = "Standalone directory workspaces cannot use filesystem root / or a symlink target path. Pass the real non-symlink directory path with --workspace <PATH>.";
+        let mut failure = Self::catalog(
+            "WORKSPACE_PATH_UNSAFE",
+            format!("Podway workspace path is unsafe. {GUIDANCE}"),
+            command,
+        );
+        failure.details = Map::from_iter([("guidance".to_owned(), json!(GUIDANCE))]);
+        failure
+    }
+
+    fn workspace_target_not_directory_unsafe(command: &str) -> Self {
+        const GUIDANCE: &str = "Target directory does not exist or is not a directory. Create a real directory outside any Git repository first, then run podway init --workspace-kind directory --workspace <PATH>.";
+        let mut failure = Self::catalog(
+            "WORKSPACE_PATH_UNSAFE",
+            format!("Podway workspace path is unsafe. {GUIDANCE}"),
+            command,
+        );
+        failure.details = Map::from_iter([("guidance".to_owned(), json!(GUIDANCE))]);
+        failure
     }
 
     fn internal(message: impl Into<String>) -> Self {
@@ -357,6 +381,7 @@ enum RunResult {
         response: Box<podway_engine::direct_api::DirectResponseV1>,
         procedure_check_path: Option<String>,
         removal_force_required: bool,
+        removal_workspace_kind: Option<podway_core::WorkspaceKindV1>,
     },
     VersionSummary {
         name: &'static str,
@@ -411,6 +436,7 @@ fn direct_response_result(
         response: Box::new(response),
         procedure_check_path,
         removal_force_required: false,
+        removal_workspace_kind: None,
     }
 }
 
@@ -618,8 +644,13 @@ fn execute_local(cli: &Cli) -> Result<Option<RunResult>, LocalFailure> {
 /// The worktree request options a local command must reject, in the fixed order
 /// its rejection message names them.
 fn supplied_workspace_options(cli: &Cli) -> Vec<&'static str> {
+    let workspace_supplied =
+        cli.target_flag_source == Some(TargetFlagSource::Workspace) || cli.workspace.is_some();
+    let worktree_supplied = cli.target_flag_source == Some(TargetFlagSource::Worktree)
+        || (cli.target_flag_source.is_none() && cli.worktree.is_some());
     [
-        ("--worktree", cli.worktree.is_some()),
+        ("--workspace", workspace_supplied),
+        ("--worktree", worktree_supplied),
         ("--timeout", cli.timeout.is_some()),
         ("--idempotency-key", cli.idempotency_key.is_some()),
         ("--if-workspace-uuid", cli.if_workspace_uuid.is_some()),
@@ -889,13 +920,23 @@ fn validate_direct_flags(cli: &Cli) -> Result<Option<(String, WorkspaceTarget)>,
             ));
         }
     }
+    if let Command::Init {
+        workspace_kind: WorkspaceKindArg::Directory,
+        ..
+    } = command
+        && cli.target_flag_source != Some(TargetFlagSource::Workspace)
+    {
+        return Err(LocalFailure::request_invalid(
+            "init --workspace-kind directory requires an explicit --workspace <PATH> and does not accept --worktree or implicit cwd.",
+        ));
+    }
     let normalized_procedure = match command {
         Command::Start(StartArgs {
             procedure: Some(procedure),
             ..
         }) => {
             let path = Path::new(procedure);
-            let normalized = normalize_absolute_start_procedure(path, cli.worktree.as_deref())?;
+            let normalized = normalize_absolute_start_procedure(path, cli.target_path())?;
             let relative = normalized
                 .as_ref()
                 .map_or(path, |(relative, _)| Path::new(relative));
@@ -1188,6 +1229,7 @@ fn confirm_if_required(
     command: &str,
     target: &WorkspaceTarget,
     maintenance_fenced: bool,
+    removal_workspace_kind: Option<podway_core::WorkspaceKindV1>,
 ) -> Result<(), LocalFailure> {
     if matches!(cli.command, Command::Start(_)) {
         return Ok(());
@@ -1220,7 +1262,12 @@ fn confirm_if_required(
                 display.push(character);
             }
         }
-        writeln!(stdout, "Resolved worktree root: {display}")
+        let heading = if removal_workspace_kind == Some(podway_core::WorkspaceKindV1::Directory) {
+            "Resolved directory workspace root"
+        } else {
+            "Resolved worktree root"
+        };
+        writeln!(stdout, "{heading}: {display}")
             .and_then(|()| {
                 write!(
                     stdout,
@@ -1489,18 +1536,131 @@ fn item_id(command: &Command) -> Option<&str> {
     }
 }
 
+fn strip_trailing_separators_and_curdir(mut bytes: &[u8]) -> &[u8] {
+    loop {
+        if bytes.len() > 1 && bytes.ends_with(b"/") {
+            bytes = &bytes[..bytes.len() - 1];
+        } else if bytes.len() > 2 && bytes.ends_with(b"/.") {
+            bytes = &bytes[..bytes.len() - 2];
+        } else if bytes == b"/." {
+            bytes = b"/";
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+/// Canonicalizes the deepest existing ancestor of a missing path so OS ancestor
+/// symlinks (such as macOS `/tmp -> /private/tmp` and `/var -> /private/var`)
+/// resolve cleanly while preserving the missing trailing leaf segments (DF-063).
+fn canonicalize_existing_ancestor(path: &Path) -> PathBuf {
+    let mut missing_tail: Vec<OsString> = Vec::new();
+    let mut cursor = path;
+    while let Some(parent) = cursor.parent() {
+        let Some(file_name) = cursor.file_name() else {
+            break;
+        };
+        missing_tail.push(file_name.to_os_string());
+        cursor = parent;
+        match fs::canonicalize(cursor) {
+            Ok(mut canonical_ancestor) => {
+                for segment in missing_tail.into_iter().rev() {
+                    canonical_ancestor.push(segment);
+                }
+                return canonical_ancestor;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => break,
+        }
+    }
+    path.to_path_buf()
+}
+
 fn workspace_target(worktree: Option<PathBuf>) -> Result<WorkspaceTarget, LocalFailure> {
+    workspace_target_with_policy(worktree, false)
+}
+
+fn workspace_target_for_command(
+    worktree: Option<PathBuf>,
+    command: &Command,
+) -> Result<WorkspaceTarget, LocalFailure> {
+    let reject_symlink_leaf_before_canonicalize = matches!(
+        command,
+        Command::Init {
+            workspace_kind: WorkspaceKindArg::Directory,
+            ..
+        }
+    );
+    workspace_target_with_policy(worktree, reject_symlink_leaf_before_canonicalize)
+}
+
+fn workspace_target_with_policy(
+    worktree: Option<PathBuf>,
+    reject_symlink_leaf_before_canonicalize: bool,
+) -> Result<WorkspaceTarget, LocalFailure> {
     let absolute = absolute_workspace_path(worktree.as_deref())?;
-    let canonical = match fs::canonicalize(&absolute) {
+    let stripped_bytes = strip_trailing_separators_and_curdir(absolute.as_os_str().as_bytes());
+    let stripped = PathBuf::from(OsString::from_vec(stripped_bytes.to_vec()));
+    let leaf_is_symlink = fs::symlink_metadata(&stripped)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false);
+    if reject_symlink_leaf_before_canonicalize && leaf_is_symlink {
+        return Err(LocalFailure::workspace_symlink_target_unsafe("cli"));
+    }
+    let canonical = match fs::canonicalize(&stripped) {
         Ok(canonical) => canonical,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => absolute,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            canonicalize_existing_ancestor(&stripped)
+        }
+        Err(error) if error.raw_os_error() == Some(nix::libc::ELOOP) => {
+            return Err(LocalFailure::workspace_symlink_target_unsafe("cli"));
+        }
+        Err(error)
+            if error.kind() == io::ErrorKind::NotADirectory
+                || error.raw_os_error() == Some(nix::libc::ENOTDIR) =>
+        {
+            return Err(LocalFailure::workspace_target_not_directory_unsafe("cli"));
+        }
         Err(_) => {
             return Err(LocalFailure::request_invalid(
                 "worktree path cannot be resolved",
             ));
         }
     };
-    workspace_target_for_path(canonical)
+    workspace_target_for_path(canonical, leaf_is_symlink)
+}
+
+/// Rejects symlink target leaves (`link`, `link/`, `link/.`) for `init --workspace-kind directory`
+/// and any clean non-Git / standalone directory target (or dangling/non-directory symlink leaf)
+/// while preserving OS ancestor canonicalization (`/tmp -> /private/tmp`, `/var -> /private/var`),
+/// existing Git worktree symlink-alias behavior, and damaged `.git` diagnostics.
+fn enforce_symlink_leaf_policy(
+    target: &WorkspaceTarget,
+    command: &Command,
+) -> Result<(), LocalFailure> {
+    if !target.leaf_is_symlink {
+        return Ok(());
+    }
+    let route = command.canonical_route();
+    if matches!(
+        command,
+        Command::Init {
+            workspace_kind: WorkspaceKindArg::Directory,
+            ..
+        }
+    ) {
+        return Err(LocalFailure::workspace_symlink_target_unsafe(route));
+    }
+    if !target.path.is_dir() {
+        return Err(LocalFailure::workspace_symlink_target_unsafe(route));
+    }
+    let selector = direct::worktree_selector(target)?;
+    if podway_engine::direct_api::selector_is_clean_non_git_v1(selector) {
+        Err(LocalFailure::workspace_symlink_target_unsafe(route))
+    } else {
+        Ok(())
+    }
 }
 
 fn absolute_workspace_path(worktree: Option<&Path>) -> Result<PathBuf, LocalFailure> {
@@ -1513,7 +1673,10 @@ fn absolute_workspace_path(worktree: Option<&Path>) -> Result<PathBuf, LocalFail
         .map_err(|_| LocalFailure::internal("current directory cannot be resolved"))
 }
 
-fn workspace_target_for_path(path: PathBuf) -> Result<WorkspaceTarget, LocalFailure> {
+fn workspace_target_for_path(
+    path: PathBuf,
+    leaf_is_symlink: bool,
+) -> Result<WorkspaceTarget, LocalFailure> {
     let path_bytes = path.as_os_str().as_bytes().to_vec();
     if path_bytes.is_empty() {
         return Err(LocalFailure::request_invalid("worktree path is empty"));
@@ -1523,6 +1686,7 @@ fn workspace_target_for_path(path: PathBuf) -> Result<WorkspaceTarget, LocalFail
         path,
         path_bytes,
         display,
+        leaf_is_symlink,
     })
 }
 
@@ -1547,7 +1711,7 @@ fn normalize_absolute_start_procedure(
                 .map_err(|_| LocalFailure::internal("resolved worktree path bytes are invalid"))?,
         )),
         // The unfenced dry-run may work in a standalone directory. Normal
-        // start still requires the Engine's full worktree admission.
+        // start still requires the Engine's full workspace admission.
         Err(_) => selected.path.clone(),
     };
     let invalid = || LocalFailure::request_invalid("procedure must be worktree-relative");
@@ -1583,37 +1747,10 @@ fn normalize_absolute_start_procedure(
         .filter(|path| !path.is_empty())
         .ok_or_else(invalid)?
         .to_owned();
-    Ok(Some((relative, workspace_target_for_path(root)?)))
-}
-
-fn workspace_removal_target(target: WorkspaceTarget) -> Result<WorkspaceTarget, LocalFailure> {
-    let mut candidate = target.path.as_path();
-    for _ in 0..128 {
-        let marker = candidate.join(".git");
-        match fs::symlink_metadata(&marker) {
-            Ok(metadata) if metadata.file_type().is_dir() || metadata.file_type().is_file() => {
-                return workspace_target(Some(candidate.to_path_buf()));
-            }
-            Ok(_) => {
-                return Err(LocalFailure::request_invalid(
-                    "worktree Git marker is unsafe",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => {
-                return Err(LocalFailure::request_invalid(
-                    "worktree Git marker cannot be inspected",
-                ));
-            }
-        }
-        let Some(parent) = candidate.parent() else {
-            break;
-        };
-        candidate = parent;
-    }
-    Err(LocalFailure::request_invalid(
-        "workspace removal requires an existing Git worktree",
-    ))
+    Ok(Some((
+        relative,
+        workspace_target_for_path(root, selected.leaf_is_symlink)?,
+    )))
 }
 
 trait LocalEnvelopeClock {
@@ -1938,6 +2075,7 @@ mod tests {
         let target = WorkspaceTarget {
             path,
             path_bytes: b"/tmp/podway-\xff".to_vec(),
+            leaf_is_symlink: false,
             display: "/tmp/podway-�".to_owned(),
         };
         assert!(workspace_removal_confirmation_path(&target).is_err());
@@ -2051,6 +2189,7 @@ mod tests {
             response: Box::new(DirectResponseV1::Success(output)),
             procedure_check_path: None,
             removal_force_required: false,
+            removal_workspace_kind: None,
         };
         let clock = FixedClock(UNIX_EPOCH + Duration::from_millis(12));
         let note = "note: check_result is a caller-supplied, structurally bound external check result; Podway does not verify or attest it";

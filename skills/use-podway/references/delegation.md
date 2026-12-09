@@ -24,8 +24,8 @@ alone supplies no executor or semantic proof.
    package digest, then prepare `podway.delegation-accept-input/v2`. Use the
    [stdin context](../SKILL.md#command-execution) with the newest session revision
    and keep the exact original key/body. Submit the closed document (at most
-   32 KiB) via `podway --contract-generation 2 --worktree <absolute-root> --json
-   delegation accept --stdin < acceptance.json`. Use unsigned integer JSON
+   32 KiB) via `podway --contract-generation 2 --workspace <absolute-root> --json
+   delegation accept --stdin < acceptance.json` (`--worktree <absolute-root>` remains a compatibility alias). Use unsigned integer JSON
    literals for revisions and rounds. Do not supply argv preconditions or a key.
 4. Require `podway.delegation-accept-result/v3`. Acceptance creates an immutable
    receipt and leaves the cursor in place. Re-observe, then `complete` when the

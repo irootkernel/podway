@@ -3,14 +3,17 @@
 ## Authority and availability
 
 [ADR-0041](../../architecture-decision-records/0041-user-integration-settings.md)
-permits a narrow read-only integration-settings exception to the worktree-local
+permits a narrow read-only integration-settings exception to the workspace-local
 Direct model. [ADR-0042](../../architecture-decision-records/0042-separate-user-settings-namespace.md)
-supersedes only its user-settings location. Accepted ADR bodies remain historical
-authority; the effective path below follows ADR-0042.
+supersedes only its user-settings location, and
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
+extends workspace-scoped integration settings resolution to explicitly opted-in
+exact-root standalone directory workspaces via `podway.workspace/v4`. Accepted
+ADR bodies remain historical authority; the effective path below follows ADR-0042.
 
-Workspace v3 and user-config v1 parsing, pure permission resolution and the
-explicit Engine native-read seam are implemented. Default initialization still
-writes workspace v1. The explicit CLI/JSON permission query and its public
+Workspace v3/v4 and user-config v1 parsing, pure permission resolution and the
+explicit Engine native-read seam are implemented. Default Git initialization still
+writes workspace v1; standalone directory initialization (`init --workspace-kind directory --workspace <PATH>`) writes workspace v4 (`workspace_kind: directory`). The explicit CLI/JSON permission query and its public
 configuration errors and repository-only metadata verification are implemented.
 Manifest-specific continuity/refusal qualification is registered in the native
 CLI suite, with authentic selected-previous-binary checks kept separate from
@@ -24,23 +27,27 @@ release, installation or activation authority.
 
 ## Namespace and resolution
 
-Worktree settings remain `<worktree>/.podway/config.yaml`. User settings use only
+Workspace settings remain `<workspace-root>/.podway/config.yaml` (for either a
+non-bare Git worktree or an exact-root standalone directory workspace). User settings use only
 `$HOME/.config/podway/config.yaml`; they are outside workspace initialization,
-runtime, maintenance and removal ownership. A HOME-root Git worktree keeps its
+runtime, maintenance and removal ownership. A HOME-root Git worktree (or standalone directory workspace) keeps its
 ordinary project configuration in `.podway` and its separate user document in
-`.config/podway`. Initializing or explicitly removing that worktree's `.podway`
+`.config/podway`. Initializing or explicitly removing that workspace's `.podway`
 tree MUST preserve the user document. There is no old-user-path migration,
 `XDG_CONFIG_HOME`, passwd lookup, alternate-root flag or user-configuration writer.
 
-Closed workspace v3 and user-config v1 documents expose optional
+Closed workspace v3/v4 and user-config v1 documents expose optional
 `integrations.dolgorae.enabled`. Missing objects or values inherit; explicit
 `true` and `false` are distinct strict booleans. Resolve project value, then user
-value, then `false`. Workspace v3 excludes legacy `mode` and `job_queue`; released
+value, then `false`. Workspace v3 and v4 exclude legacy `mode` and `job_queue`
+(and v4 also omits the inert `default_preset` field); released
 workspace v1/v2 schemas, canonical serialization and default v1 initialization
 bytes MUST remain unchanged. No configuration is rewritten automatically.
 
 Only the explicit query reads user settings. It validates syntax/options and
-contract generation, discovers Git, validates project config, resolves HOME,
+contract generation, resolves the Git worktree or exact-root standalone directory
+workspace (refusing same-root or ancestor `.git` conflicts over a directory
+workspace before any Store/lease access), validates project config, resolves HOME,
 validates user config, then merges values. Invalid user configuration MUST fail
 even when a project override wins. Missing directories/files mean inheritance;
 a present empty file is invalid. Each document is one UTF-8 YAML document bounded
@@ -61,9 +68,11 @@ snapshots, digests and receipt identity acquire no user-settings dependency.
 ## Public query
 
 `podway integration show dolgorae` maps to `integration.show`. Engine performs
-this Git/config-only read before or after workspace initialization without
-opening SQLite, acquiring a maintenance lease or reading workspace/session
-identity. It launches no external process and reads no Dolgorae private home.
+this workspace/config-only read before or after workspace initialization (for a
+Git worktree, or for a standalone directory workspace with valid `podway.workspace/v4`
+config) without opening SQLite, acquiring a maintenance lease or reading
+workspace/session identity. It launches no external process and reads no
+Dolgorae private home.
 
 Both accepted contract generations use Output v4 with the same new closed result:
 
@@ -72,7 +81,7 @@ Both accepted contract generations use Output v4 with the same new closed result
 ```
 
 `source` is exactly `project`, `user` or `default`. The envelope contains neither
-`workspace` nor `session`. Accept worktree, timeout, rendering and contract-generation
+`workspace` nor `session`. Accept `--workspace`, `--worktree`, timeout, rendering and contract-generation
 options; reject mutation keys, identity/revision fences and destructive flags as
 `REQUEST_INVALID`. Reject unknown integration names before configuration I/O.
 The query takes no stdin document and preserves existing syntax, retired-command

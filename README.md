@@ -1,6 +1,6 @@
 # Podway
 
-Podway is a local procedure guard for one task in one Git worktree. It keeps the current task on an explicit sequence, shows what is missing, and makes retry and rework visible instead of leaving them in shell history or chat context.
+Podway is a local procedure guard for one task in one workspace: a non-bare Git worktree by default, or an explicitly opted-in standalone non-Git directory workspace. It keeps the current task on an explicit sequence, shows what is missing, and makes retry and rework visible instead of leaving them in shell history or chat context.
 
 Podway does not run your build commands, edit Git state, contact a remote service, or store artifact contents. You do the work; Podway keeps the process explicit.
 
@@ -47,8 +47,9 @@ use the same runtime, routes and writer. See the [scoped Direct contract](docs/s
 ## Integration permission
 
 `podway integration show dolgorae --json` reports effective permission and its
-source without requiring workspace initialization. User defaults come from
-`$HOME/.config/podway/config.yaml`; workspace v3 may override them. The default
+source without requiring workspace initialization, for either a Git worktree or
+an exact-root standalone directory workspace (`podway.workspace/v4`). User defaults come from
+`$HOME/.config/podway/config.yaml`; workspace v3/v4 may override them. The default
 is disabled. Ordinary Direct commands do not read user settings or probe Dolgorae.
 See the [settings contract](docs/specs/operations/integration-settings.md) for
 strict documents and examples.
@@ -259,10 +260,12 @@ Contributors should use the complete verification commands documented under [Con
 
 ## Quick start
 
-Run Podway from anywhere inside a Git worktree, including the repository's main checkout:
+Run Podway from anywhere inside a Git worktree, including the repository's main checkout (or opt in to a standalone non-Git directory workspace with `podway init --workspace-kind directory --workspace <PATH>` and target it with `--workspace <PATH>`):
 
 ```bash
 podway init
+# Or opt in to a standalone non-Git directory workspace:
+# podway init --workspace-kind directory --workspace /path/to/standalone-dir
 podway preset list
 podway start \
   --preset sw-dev-v3 \

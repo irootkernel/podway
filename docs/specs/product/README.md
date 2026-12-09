@@ -5,10 +5,9 @@
 Podway is a local procedure guard for one task in one workspace: a non-bare
 Git worktree by default, or an explicitly opted-in standalone non-Git directory
 workspace under
-[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
-(directory runtime to be delivered across DIRWS-002 through DIRWS-005). It keeps
-the active graph node, required inputs, goal criteria, decisions, and declared
-rework paths explicit without executing the work itself.
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md).
+It keeps the active graph node, required inputs, goal criteria, decisions, and
+declared rework paths explicit without executing the work itself.
 
 ## Core lifecycle
 

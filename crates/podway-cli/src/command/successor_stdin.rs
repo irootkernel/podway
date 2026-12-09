@@ -126,6 +126,7 @@ pub(super) fn execute_scoped_stdin(
         }
     };
     let target = workspace_target(cli.worktree.clone())?;
+    enforce_symlink_leaf_policy(&target, &cli.command)?;
     let mut invocation =
         Invocation::new(&target, cli.timeout.unwrap_or(5_000), started, generation)?;
     let key = protocol_boundary::IdempotencyKeyV1::new(context.idempotency_key.as_str().to_owned())

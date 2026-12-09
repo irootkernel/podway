@@ -1,6 +1,6 @@
 ---
 name: use-podway
-description: Operate an explicitly authorized Podway Procedure v3 and Execution Group v1 session in one Git worktree. Covers scoped progression, history, goals, delegation and recovery. Use create-podway-procedure for source authoring.
+description: Operate an explicitly authorized Podway Procedure v3 and Execution Group v1 session in one workspace (Git worktree or opted-in standalone non-Git directory). Covers scoped progression, history, goals, delegation and recovery. Use create-podway-procedure for source authoring.
 ---
 
 # Use Podway
@@ -9,7 +9,8 @@ description: Operate an explicitly authorized Podway Procedure v3 and Execution 
 
 Use this runtime skill when the user explicitly requests a Podway operation or
 an approved workflow names it. This runtime skill applies the grant to that
-operation and worktree.
+operation and workspace (a non-bare Git worktree by default, or an explicitly
+opted-in standalone non-Git directory workspace).
 Inspection alone gives no authority to record items, advance or delete state.
 Podway records caller assertions and formal progression. It cannot perform work
 or establish the truth of a result. Route source changes to `$create-podway-procedure`.
@@ -20,18 +21,22 @@ deletion advisory below apply only to explicitly authorized session operations.
 
 ## Authorized session workflow
 
-1. Resolve the owning Git worktree and `.podway/config.yaml`. Read `podway
-   version --json --identity` and match the exact build and contract manifest to
-   the applicable source or release. This edition requires Procedure v3,
-   Execution Group v1 and Store generation 18. To continue older work use its
-   original writer and guidance. See [recovery](references/recovery.md#older-writers).
-2. Run `podway --contract-generation 2 --worktree <absolute-root> --json observe`.
-   Require `podway.output/v4` with `result.schema` equal to
-   `podway.observation-result/v8`. Generation 1 is the deprecated default and
-   serves v7 with no executable templates. Both selectors use the same writer,
-   routes and runtime model. Failures use `podway.error/v2`. Read
-   `SESSION_NOT_FOUND` as no current session and `WORKSPACE_NOT_INITIALIZED` as
-   no initialized workspace. Start or initialize only under explicit intent.
+1. Resolve the owning workspace (Git worktree or exact-root standalone directory
+   workspace) and `.podway/config.yaml`. Read `podway version --json --identity`
+   and match the exact build and contract manifest to the applicable source or
+   release; that pinned `contract_manifest_digest` (or first release shipping
+   DIRWS) is also the official capability signal for standalone directory
+   workspaces. This edition requires Procedure v3, Execution Group v1 and Store
+   generation 18. To continue older work use its original writer and guidance.
+   See [recovery](references/recovery.md#older-writers).
+2. Run `podway --contract-generation 2 --workspace <absolute-root> --json observe`
+   (`--worktree <absolute-root>` remains a mutually exclusive compatibility
+   alias on existing routes; never pass both). Require `podway.output/v4` with
+   `result.schema` equal to `podway.observation-result/v8`. Generation 1 is the
+   deprecated default and serves v7 with no executable templates. Both selectors
+   use the same writer, routes and runtime model. Failures use `podway.error/v2`.
+   Read `SESSION_NOT_FOUND` as no current session and `WORKSPACE_NOT_INITIALIZED`
+   as no initialized workspace. Start or initialize only under explicit intent.
 3. Read `result.lifecycle`, `result.cursor`, `result.selection`,
    `result.guidance`, `result.items` and `result.goal`. Use `guidance.ready`,
    `guidance.available_operations` and `result.open_blockers` to plan the current
@@ -48,11 +53,20 @@ deletion advisory below apply only to explicitly authorized session operations.
 
 ## Command execution
 
-Use JSON and an explicit `--worktree <absolute-root>` for workspace operations.
-For executable recipes use `--contract-generation 2`. Local `help`, `version`,
-`completions`, `preset` and `procedure` need no workspace flags or mutation fences.
-Consult `podway help <route>` for route grammar and use the closed schema tied to
-that binary. Machine callers branch on stable fields and error codes.
+Use JSON and an explicit `--workspace <absolute-root>` (or compatibility alias
+`--worktree <absolute-root>`, never both) for workspace operations. Templates
+and recovery recipes omit host paths; whenever operating on a standalone
+directory workspace from another working directory (such as a sub-project Git
+worktree), always prepend the exact absolute `--workspace <absolute-root>`, and
+add `--if-workspace-uuid <uuid>` on routes that accept workspace-UUID fences (or
+preserve `context.workspace_uuid` in scoped `--stdin` documents; `init`,
+`doctor`, `workspace show`, `workspace repair`, and `integration show` reject
+`--if-workspace-uuid`; never pass a symlink leaf path or `/`). For
+executable recipes use `--contract-generation 2`. Local `help`, `version`,
+`completions`, `preset` and `procedure` need no workspace flags or mutation
+fences and reject `--workspace` and `--worktree`. Consult `podway help <route>`
+for route grammar and use the closed schema tied to that binary. Machine callers
+branch on stable fields and error codes.
 
 - For argv mutations preserve concrete template fences. For an active attempt,
   use the complete observed `result.cursor` as one JSON argument to

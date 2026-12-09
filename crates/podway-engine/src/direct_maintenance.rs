@@ -671,7 +671,15 @@ pub fn remove_workspace_v1<R: GitResolverContractV1>(
     request: DirectMaintenanceRequestV1,
     clock: &impl ExecutionClockV1,
 ) -> Result<OutputEnvelopeV4, DirectMaintenanceErrorV1> {
-    remove_inner(resolver, request, clock, None, None)
+    remove_inner(resolver, request, clock, None, None, None).map(|(output, _)| output)
+}
+pub(crate) fn remove_workspace_with_kind_v1<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: DirectMaintenanceRequestV1,
+    clock: &impl ExecutionClockV1,
+    confirmed_target: Option<&crate::direct_api::DirectRemovalTargetV1>,
+) -> Result<(OutputEnvelopeV4, podway_core::WorkspaceKindV1), DirectMaintenanceErrorV1> {
+    remove_inner(resolver, request, clock, None, None, confirmed_target)
 }
 #[doc(hidden)]
 pub fn remove_workspace_with_boundary_observer_v1<R: GitResolverContractV1>(
@@ -680,7 +688,15 @@ pub fn remove_workspace_with_boundary_observer_v1<R: GitResolverContractV1>(
     clock: &impl ExecutionClockV1,
     observer: impl Fn(DirectMaintenanceBoundaryV1) + Send + Sync + 'static,
 ) -> Result<OutputEnvelopeV4, DirectMaintenanceErrorV1> {
-    remove_inner(resolver, request, clock, Some(Arc::new(observer)), None)
+    remove_inner(
+        resolver,
+        request,
+        clock,
+        Some(Arc::new(observer)),
+        None,
+        None,
+    )
+    .map(|(output, _)| output)
 }
 /// The normal API has no lease callback or acquisition instrumentation.
 #[doc(hidden)]
@@ -697,12 +713,37 @@ pub fn remove_workspace_with_lease_observers_v1<R: GitResolverContractV1>(
     + Sync
     + 'static,
 ) -> Result<OutputEnvelopeV4, DirectMaintenanceErrorV1> {
+    remove_workspace_with_lease_observers_and_kind_v1(
+        resolver,
+        request,
+        clock,
+        observer,
+        lease_observer,
+        None,
+    )
+    .map(|(output, _)| output)
+}
+pub(crate) fn remove_workspace_with_lease_observers_and_kind_v1<R: GitResolverContractV1>(
+    resolver: &DirectWorkspaceResolverV1<R>,
+    request: DirectMaintenanceRequestV1,
+    clock: &impl ExecutionClockV1,
+    observer: impl Fn(DirectMaintenanceBoundaryV1) + Send + Sync + 'static,
+    lease_observer: impl Fn(
+        DirectMaintenanceBoundaryV1,
+        &podway_store::direct_store::DirectStoreV1,
+        &ExclusiveMaintenanceLeaseV1,
+    ) + Send
+    + Sync
+    + 'static,
+    confirmed_target: Option<&crate::direct_api::DirectRemovalTargetV1>,
+) -> Result<(OutputEnvelopeV4, podway_core::WorkspaceKindV1), DirectMaintenanceErrorV1> {
     remove_inner(
         resolver,
         request,
         clock,
         Some(Arc::new(observer)),
         Some(Arc::new(lease_observer)),
+        confirmed_target,
     )
 }
 fn remove_inner<R: GitResolverContractV1>(
@@ -711,7 +752,8 @@ fn remove_inner<R: GitResolverContractV1>(
     clock: &impl ExecutionClockV1,
     observer: Option<Observer>,
     lease_observer: Option<LeaseObserver>,
-) -> Result<OutputEnvelopeV4, DirectMaintenanceErrorV1> {
+    confirmed_target: Option<&crate::direct_api::DirectRemovalTargetV1>,
+) -> Result<(OutputEnvelopeV4, podway_core::WorkspaceKindV1), DirectMaintenanceErrorV1> {
     if !request.confirmed {
         return Err(DirectMaintenanceErrorV1::ConfirmationRequired);
     }
@@ -721,6 +763,12 @@ fn remove_inner<R: GitResolverContractV1>(
         request.deadline,
         crate::workspace::GitConflictStoreInspectionV1::MaintenancePreLease,
     )?;
+    if let Some(expected) = confirmed_target
+        && (initial.root() != &expected.workspace_root
+            || initial.workspace_kind() != expected.workspace_kind)
+    {
+        return Err(WorkspaceResolutionErrorV1::ConfirmedRemovalTargetChanged.into());
+    }
     // Capture before preflight, but preserve its error precedence: only the
     // absent/Missing branches consume this read-only residual authority.
     let residual = CapturedEmptyResidualV1::capture(&initial);
@@ -732,14 +780,15 @@ fn remove_inner<R: GitResolverContractV1>(
     {
         resolver.revalidate_workspace_candidate(&initial)?;
         residual?.confirm_absent(&initial)?;
-        return removal_result(
+        let output = removal_result(
             &request.request_id,
             clock.now(),
             &initial,
             None,
             true,
             false,
-        );
+        )?;
+        return Ok((output, initial.workspace_kind()));
     }
     require_destructive_generation_v1(store.layout())?;
     let fenced =
@@ -796,14 +845,15 @@ fn remove_inner<R: GitResolverContractV1>(
                 Err(error) => return Err(error.into()),
             };
             notify(&observer, DirectMaintenanceBoundaryV1::DirectoriesRemoved);
-            return removal_result(
+            let output = removal_result(
                 &request.request_id,
                 clock.now(),
                 &initial,
                 None,
                 true,
                 removed,
-            );
+            )?;
+            return Ok((output, initial.workspace_kind()));
         }
         Classification::Maintenance => {
             // Final removal can retain only its operation marker after unlinking both locks.
@@ -866,6 +916,12 @@ fn remove_inner<R: GitResolverContractV1>(
         request.deadline,
         crate::workspace::GitConflictStoreInspectionV1::IntermediateOnly,
     )?;
+    if let Some(expected) = confirmed_target
+        && (candidate.root() != &expected.workspace_root
+            || candidate.workspace_kind() != expected.workspace_kind)
+    {
+        return Err(WorkspaceResolutionErrorV1::ConfirmedRemovalTargetChanged.into());
+    }
     if candidate.workspace_kind() != initial.workspace_kind() || candidate.root() != initial.root()
     {
         return Err(DirectStoreErrorV1::Maintenance.into());
@@ -1181,7 +1237,7 @@ fn remove_inner<R: GitResolverContractV1>(
     }
     finish?;
     notify(&observer, DirectMaintenanceBoundaryV1::DirectoriesRemoved);
-    Ok(output)
+    Ok((output, candidate.workspace_kind()))
 }
 
 fn guard_workspace(

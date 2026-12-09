@@ -239,9 +239,9 @@ invalid-state recovery authority.
 Explicit removal binds the same root, durable workspace identity (`git_worktree`
 or `directory`), writer, key and workspace fences under exclusive maintenance
 authority. On standalone directory workspaces, removal deletes only `.podway/`
-while preserving all unrelated directory files; at the Direct Engine boundary
-(CLI `--workspace` targeting arrives in `DIRWS-005`), an explicit target path on a
-non-Git directory with no `.podway/` converges idempotently with
+while preserving all unrelated directory files; with an explicit target path
+(CLI `--workspace`/`--worktree` or the Direct Engine boundary) on a non-Git
+directory with no `.podway/`, removal converges idempotently with
 `already_absent=true`, `workspace_uuid=null`, `podway_directory_removed=false`
 and zero filesystem writes, whereas an implicit non-Git working directory remains
 refused with `NOT_A_GIT_WORKTREE`. Same-root and ancestor `.git` conflicts refuse

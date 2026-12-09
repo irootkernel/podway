@@ -2,7 +2,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use clap::{ArgAction, ArgMatches, Args, CommandFactory, Parser, Subcommand, ValueEnum};
@@ -37,9 +37,16 @@ pub(super) struct Cli {
     #[arg(long, global = true, action = ArgAction::SetTrue)]
     pub(super) json: bool,
 
-    /// Target an explicit Git worktree.
+    /// Target an explicit workspace (Git worktree or standalone directory).
+    #[arg(long, global = true, value_name = "PATH")]
+    pub(super) workspace: Option<PathBuf>,
+
+    /// Compatibility alias for --workspace (targets an explicit Git worktree or standalone directory).
     #[arg(long, global = true, value_name = "PATH")]
     pub(super) worktree: Option<PathBuf>,
+
+    #[arg(skip)]
+    pub(super) target_flag_source: Option<TargetFlagSource>,
 
     /// Bound lock-acquisition waits; admitted work continues past the deadline.
     #[arg(long, global = true, value_name = "DURATION", value_parser = parse_timeout_millis)]
@@ -144,7 +151,63 @@ pub(super) fn is_stdin_fenced_mutation_route(route: &str) -> bool {
     StdinFencedRoute::from_route(route).is_some()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TargetFlagSource {
+    Workspace,
+    Worktree,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub(super) enum WorkspaceKindArg {
+    #[default]
+    #[value(name = "git_worktree")]
+    GitWorktree,
+    #[value(name = "directory")]
+    Directory,
+}
+
+impl WorkspaceKindArg {
+    pub(super) const fn into_core(self) -> podway_core::WorkspaceKindV1 {
+        match self {
+            Self::GitWorktree => podway_core::WorkspaceKindV1::GitWorktree,
+            Self::Directory => podway_core::WorkspaceKindV1::Directory,
+        }
+    }
+}
+
 impl Cli {
+    /// Normalize `--workspace` and `--worktree` once immediately after argument
+    /// parsing into the single `self.worktree` selector, rejecting both together
+    /// with exit-2 `REQUEST_INVALID` before touching the filesystem.
+    pub(super) fn normalize_target_selector(&mut self) -> Result<(), LocalFailure> {
+        match (self.workspace.take(), &self.worktree) {
+            (Some(_), Some(_)) => Err(LocalFailure::request_invalid(
+                "--workspace and --worktree cannot be used together",
+            )),
+            (Some(path), None) => {
+                self.worktree = Some(path);
+                self.target_flag_source = Some(TargetFlagSource::Workspace);
+                Ok(())
+            }
+            (None, Some(_)) => {
+                self.target_flag_source = Some(TargetFlagSource::Worktree);
+                Ok(())
+            }
+            (None, None) => {
+                self.target_flag_source = None;
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) const fn explicit_target(&self) -> bool {
+        self.target_flag_source.is_some()
+    }
+
+    pub(super) fn target_path(&self) -> Option<&Path> {
+        self.worktree.as_deref()
+    }
+
     pub(super) fn reject_stdin_conflicting_fences(&self) -> Result<(), LocalFailure> {
         let Some(route) = self.command.stdin_fenced_route() else {
             return Ok(());
@@ -198,6 +261,13 @@ pub(super) enum Command {
     Init {
         #[arg(long, action = ArgAction::SetTrue)]
         repair: bool,
+        #[arg(
+            long,
+            value_enum,
+            value_name = "KIND",
+            default_value_t = WorkspaceKindArg::GitWorktree
+        )]
+        workspace_kind: WorkspaceKindArg,
     },
     Doctor {
         #[arg(long, action = ArgAction::SetTrue)]
@@ -1737,7 +1807,7 @@ fn overview_text() -> String {
     grammar.build();
     let topics = overview_topic_lines(&grammar).join("\n");
     format!(
-        "Podway coordinates durable worktree-local procedures.\n\nTrust boundary:\n  Podway trusts same-user processes reading and writing local workspace state.\n  It provides no authentication or workspace access key.\n  It does not protect against malicious same-user processes.\n  It records caller assertions and does not judge their semantic truth.\n\nDirect execution:\n  Worktree commands execute in this process.\n  Use --worktree <path> to select a Git worktree and --timeout <duration> to bound lock waiting.\n  Worktree request options apply to workspace routes only; help, version, completions, preset and procedure run locally, open no workspace and accept none of them.\n  Local commands also accept --contract-generation.\n  Automation mutations require an explicit --idempotency-key; recover lost output with outcome lookup.\n\nContract generations:\n  --contract-generation <1|2> selects the contract generation for one invocation.\n  Generation 1 is the default and is deprecated; no runtime warning is emitted.\n  Generation 2 serves observe as podway.observation-result/v8 and the\n  generation-2 error details of CRITERION_CITATION_INVALID and\n  WORKSPACE_CONTRACT_MISMATCH.\n\nUsage:\n  podway help [<topic>...]\n  podway -h\n  podway --help\n\nExamples:\n  podway start --preset sw-dev-v3 --task 'add retry backoff' --idempotency-key start-example\n  podway begin --idempotency-key begin-example\n  podway status --json\n  podway observe --json\n\nTopics:\n{topics}\n\nShipped presets: {preset_ids}. Start prepares a session; begin creates its first active attempt. Contributors use disposable Git worktrees for isolated development; see help workflow."
+        "Podway coordinates durable workspace-local procedures in Git worktrees and opt-in standalone directories.\n\nTrust boundary:\n  Podway trusts same-user processes reading and writing local workspace state.\n  It provides no authentication or workspace access key.\n  It does not protect against malicious same-user processes.\n  It records caller assertions and does not judge their semantic truth.\n\nDirect execution:\n  Workspace commands execute in this process.\n  Use --workspace <path> (or compatibility alias --worktree <path>) to select a Git worktree or initialized standalone directory workspace, and --timeout <duration> to bound lock waiting.\n  When operating on a standalone directory workspace from another working directory, always pass the exact absolute --workspace <path> (and --if-workspace-uuid <uuid> where supported).\n  Workspace request options apply to workspace routes only; help, version, completions, preset and procedure run locally, open no workspace and accept none of them.\n  Local commands also accept --contract-generation.\n  Automation mutations require an explicit --idempotency-key; recover lost output with outcome lookup.\n\nContract generations:\n  --contract-generation <1|2> selects the contract generation for one invocation.\n  Generation 1 is the default and is deprecated; no runtime warning is emitted.\n  Generation 2 serves observe as podway.observation-result/v8 and the\n  generation-2 error details of CRITERION_CITATION_INVALID and\n  WORKSPACE_CONTRACT_MISMATCH.\n\nUsage:\n  podway help [<topic>...]\n  podway -h\n  podway --help\n\nExamples:\n  podway init --workspace-kind directory --workspace /path/to/standalone-dir --idempotency-key init-dir\n  podway start --preset sw-dev-v3 --task 'add retry backoff' --idempotency-key start-example\n  podway begin --idempotency-key begin-example\n  podway status --json\n  podway observe --json\n\nTopics:\n{topics}\n\nShipped presets: {preset_ids}. Start prepares a session; begin creates its first active attempt. Contributors use disposable Git worktrees for isolated development; see help workflow."
     )
 }
 
@@ -1822,7 +1892,7 @@ fn route_help(topic: &str) -> Option<String> {
             matches!(
                 arg.get_id().as_str(),
                 "json" | "no_color" | "quiet" | "contract_generation"
-            ) || (!local && matches!(arg.get_id().as_str(), "worktree" | "timeout"))
+            ) || (!local && matches!(arg.get_id().as_str(), "workspace" | "worktree" | "timeout"))
                 || (key && arg.get_id().as_str() == "idempotency_key")
         })
         .collect();
@@ -1920,10 +1990,10 @@ fn route_help(topic: &str) -> Option<String> {
 fn route_topic(topic: &str) -> Option<&'static str> {
     let text = match topic {
         "workflow" => {
-            "Procedure v3 workflow:\n  podway init --idempotency-key init-example\n  podway --json preset show bug-fix-v3\n  podway --json start --preset bug-fix-v3 --task 'inspect the workflow' --idempotency-key start-example\n  podway --json begin --goal 'Verify the requested behavior.' --criterion verified='Relevant checks pass.' --actor developer --idempotency-key begin-example\n  podway --json observe\n\nAdd --dry-run to start for read-only Procedure inspection without creating a session. A successful start creates a prepared session; begin atomically creates the first attempt and optional goal. Follow the allowed item, option, evidence, and rework identifiers returned by observe. Contributors use a disposable Git worktree with its own .podway state. Use generation 2 observe to read the current plan binding and group activation template. Podway records caller assertions; it does not establish their semantic truth."
+            "Procedure v3 workflow:\n  podway init --idempotency-key init-example\n  podway init --workspace-kind directory --workspace /path/to/standalone-dir --idempotency-key init-dir\n  podway --json preset show bug-fix-v3\n  podway --json start --preset bug-fix-v3 --task 'inspect the workflow' --idempotency-key start-example\n  podway --json begin --goal 'Verify the requested behavior.' --criterion verified='Relevant checks pass.' --actor developer --idempotency-key begin-example\n  podway --json observe\n\nAdd --dry-run to start for read-only Procedure inspection without creating a session. A successful start creates a prepared session; begin atomically creates the first attempt and optional goal. Follow the allowed item, option, evidence, and rework identifiers returned by observe. For standalone directory workspaces outside Git, opt in with init --workspace-kind directory --workspace <path>; when operating from another working directory, always pass the exact absolute --workspace <path>, and add --if-workspace-uuid <uuid> on commands that accept workspace-UUID fences (or context.workspace_uuid in --stdin documents). Contributors use a disposable Git worktree with its own .podway state. Use generation 2 observe to read the current plan binding and group activation template. Podway records caller assertions; it does not establish their semantic truth."
         }
         "automation" => {
-            "Automation:\n  podway complete --if-workspace-uuid <uuid> --if-session-id <uuid> --if-session-revision 12 --if-attempt <uuid> --idempotency-key task-42 --json"
+            "Automation:\n  podway complete --workspace /path/to/workspace --if-workspace-uuid <uuid> --if-session-id <uuid> --if-session-revision 12 --if-attempt <uuid> --idempotency-key task-42 --json\n\nTemplates and recovery recipes stay path-free. When operating on a standalone directory workspace from another working directory (such as a sub-project Git worktree), always prepend the exact absolute --workspace <path>, and pass --if-workspace-uuid <uuid> on commands that accept workspace-UUID fences (or preserve context.workspace_uuid in scoped --stdin documents; init, doctor, workspace show, workspace repair, and integration show do not accept --if-workspace-uuid)."
         }
         "procedures" => {
             "Procedures:\n  podway procedure scaffold > .podway/procedures/custom.yaml\n  podway procedure format .podway/procedures/custom.yaml --write\n  podway procedure check .podway/procedures/custom.yaml --warnings-as-errors\n  podway procedure preview .podway/procedures/custom.yaml\n  podway start --procedure .podway/procedures/custom.yaml --expect-procedure-digest sha256:<hex> --task 'perform work'\n\nOther Procedure v3 authoring routes are procedure validate, vet, lint, and graph."
@@ -1957,7 +2027,7 @@ fn route_topic(topic: &str) -> Option<&'static str> {
             "Usage:\n  podway procedure graph <file> --format <json|mermaid|puml|dot>\n\nEmits a deterministic JSON, Mermaid, PlantUML, or DOT projection of a validated\nand vetted Procedure v3 graph without writing anything.\n\nExample:\n  podway procedure graph .podway/procedures/custom.yaml --format dot"
         }
         "procedure.preview" => {
-            "Usage:\n  podway procedure preview <file>\n\nRuns validation, graph vetting, and advisory lint in memory, then prints the\nnormalized graph, Mermaid projection, and a session start suggestion for an\nadmissible base Procedure. Use a UTF-8 path relative to the current directory,\nor an absolute path within it. Parent components and symlink traversal are\nrefused. Preview reports the path relative to the current directory and never\nopens workspace runtime state. When previewing from a subdirectory, use a path\nrelative to the Git worktree root or an in-worktree absolute path for start.\n\nExample:\n  podway procedure preview .podway/procedures/custom.yaml"
+            "Usage:\n  podway procedure preview <file>\n\nRuns validation, graph vetting, and advisory lint in memory, then prints the\nnormalized graph, Mermaid projection, and a session start suggestion for an\nadmissible base Procedure. Use a UTF-8 path relative to the current directory,\nor an absolute path within it. Parent components and symlink traversal are\nrefused. Preview reports the path relative to the current directory and never\nopens workspace runtime state. When previewing from a subdirectory, use a path\nrelative to the Git worktree root (or standalone directory workspace root) or an in-workspace absolute path for start.\n\nExample:\n  podway procedure preview .podway/procedures/custom.yaml"
         }
         "procedure.lint" => {
             "Usage:\n  podway procedure lint <file> [--warnings-as-errors]\n\nReports advisory authoring findings for a Procedure v3 document. Every finding is\na warning, so the file stays valid and the exit code stays 0 unless\n--warnings-as-errors makes any finding fatal.\n\nExample:\n  podway procedure lint .podway/procedures/custom.yaml --warnings-as-errors"
@@ -1976,17 +2046,19 @@ fn route_topic(topic: &str) -> Option<&'static str> {
             "Usage:\n  podway preset explain <name>\n\nExample:\n  podway preset explain sw-dev-v3"
         }
         "workspace.init" => {
-            "Usage:\n  podway init [--repair]\n\nCreates the worktree-local Podway workspace. Tracked files:\n  .podway/config.yaml, .podway/procedures/ and .podway/.gitignore, which\n  ignores runtime/ so the worktree-local runtime stays untracked. Authoritative\n  task state and maintenance locks live under .podway/runtime/ and are never\n  tracked.\n\nWhen initialization is interrupted, the initialization marker retains the operation. Use the recovery recipe to resume the original workspace and idempotency key. A successful initialization reports latest_workspace_sequence.\n\nExamples:\n  podway init\n  podway init --repair"
+            "Usage:\n  podway init [--workspace-kind <git_worktree|directory>] [--repair]\n\nCreates a workspace-local Podway workspace. The default --workspace-kind is\ngit_worktree, which requires a valid non-bare Git worktree and creates\n.podway/config.yaml (podway.workspace/v1), .podway/procedures/ and\n.podway/.gitignore, which ignores runtime/.\n\nPassing --workspace-kind directory explicitly opts in to a standalone non-Git\ndirectory workspace. It requires an explicit --workspace <path> pointing to an\nexisting real non-symlink directory outside any Git repository (never /),\ndoes not accept --worktree or implicit cwd, writes podway.workspace/v4\n(workspace_kind: directory), and does not create .podway/.gitignore.\nAuthoritative task state and maintenance locks live under .podway/runtime/.\n\nWith --repair on a directory workspace, missing .podway/procedures/ or a\nmissing default .podway/config.yaml is reconstructed when the existing Store\nbinding matches; valid custom v4 config is preserved.\n\nWhen initialization is interrupted, the initialization marker retains the operation. Use the recovery recipe (prepending --workspace <path> when operating outside a standalone directory) to resume the original workspace and idempotency key. A successful initialization reports latest_workspace_sequence.\n\nExamples:\n  podway init\n  podway init --repair\n  podway init --workspace-kind directory --workspace /path/to/standalone-dir\n  podway init --workspace-kind directory --workspace /path/to/standalone-dir --repair"
         }
         "workspace.doctor" => {
             "Usage:\n  podway doctor [--deep]\n\nExample:\n  podway doctor --deep"
         }
-        "workspace.show" => "Usage:\n  podway workspace show\n\nExample:\n  podway workspace show",
+        "workspace.show" => {
+            "Usage:\n  podway workspace show\n\nReports workspace_kind (git_worktree or directory), schema_generation, contract_manifest_digest, stored_root, root_rebind_required, and kind-specific identity fingerprints. Pass --workspace <path> when inspecting a standalone directory workspace from another working directory.\n\nExample:\n  podway workspace show"
+        }
         "workspace.repair" => {
-            "Usage:\n  podway workspace repair\n\nExample:\n  podway workspace repair"
+            "Usage:\n  podway workspace repair\n\nRebinds a moved linked Git worktree or verifies an unmoved main Git worktree or standalone directory workspace idempotently. Moved or copied standalone directory workspaces fail closed with WORKSPACE_ID_CONFLICT.\n\nExample:\n  podway workspace repair"
         }
         "workspace.remove" => {
-            "Usage:\n  podway [--worktree <path>] workspace remove [--force] [--if-workspace-uuid <uuid>] [--yes]\n\nUnfenced interactive use requires the exact resolved absolute worktree root as confirmation, including with --yes. JSON use also requires --force. JSON and non-interactive use require --yes and --if-workspace-uuid. Success removes all .podway content, including tracked files, while preserving the Git worktree."
+            "Usage:\n  podway [--workspace <path> | --worktree <path>] workspace remove [--force] [--if-workspace-uuid <uuid>] [--yes]\n\nUnfenced interactive use requires the exact resolved absolute workspace root as confirmation, including with --yes. JSON use also requires --force. JSON and non-interactive use require --yes and --if-workspace-uuid. Success removes all .podway content while preserving the Git worktree or directory files outside .podway. On an explicit --workspace/--worktree outside Git where .podway is already absent, confirmed removal converges with already_absent=true without writing; implicit non-Git cwd fails closed with NOT_A_GIT_WORKTREE."
         }
         "group.activate" => {
             "Usage:\n  podway group activate --stdin\n\nSubmit a closed group activation input from the current anchor. Include the exact base/attempt/goal/selection fences, plan binding, group digest, working-copy basis and required prior-work dispositions. Read generation 2 observe for a template."
@@ -2044,7 +2116,7 @@ fn route_topic(topic: &str) -> Option<&'static str> {
         }
         "goal.assess_criteria" => {
             r#"Usage:
-  podway goal assess-criteria --stdin [--with-observation] [--worktree <path>] [--json]
+  podway goal assess-criteria --stdin [--with-observation] [--workspace <path>] [--worktree <path>] [--json]
 
 Submit one podway.scoped-criterion-assessment-input/v1 JSON document. Use the
 generation-2 observe stdin_template, supply the caller-owned key and assessments,
@@ -2122,7 +2194,7 @@ Example stdin document:
             "Usage:\n  podway reset [--if-workspace-uuid <uuid>] [--if-session-id <uuid>] [--if-session-revision <n>] [--dry-run]\n  podway reset --progress-summary <text> [--if-workspace-uuid <uuid>] [--if-session-id <uuid>] [--if-session-revision <n>] [--yes]\n\nExamples:\n  podway reset --if-workspace-uuid <uuid> --if-session-id <uuid> --if-session-revision 0\n  podway reset --progress-summary 'Preserved the current diff and verification notes.' --if-workspace-uuid <uuid> --if-session-id <uuid> --if-session-revision 7 --yes\n\nDefault reset deletes only a prepared session or a terminal session with a current disposition. A dry run reports eligibility without mutation. Force reset requires a bounded progress summary and explicit confirmation; JSON or non-terminal callers must pass --yes, while an interactive caller may confirm the prompt."
         }
         "workspace.reset_all" => {
-            "Usage:\n  podway reset --all --yes --idempotency-key <key> [--if-workspace-uuid <uuid>]\n\nExample:\n  podway reset --all --yes --idempotency-key reset-worktree"
+            "Usage:\n  podway reset --all --yes --idempotency-key <key> [--if-workspace-uuid <uuid>]\n\nRebuilds runtime state for a Git worktree or standalone directory workspace (preserving or writing podway.workspace/v4 without .gitignore for directory workspaces). Always pass --workspace <path> when running outside a standalone directory workspace.\n\nExample:\n  podway reset --all --yes --idempotency-key reset-workspace"
         }
         "item.check" => {
             "Usage:\n  podway check <item-id> [--if-workspace-uuid <uuid>] [--if-session-id <uuid>] [--if-attempt <uuid>] [--if-item-revision <n>]\n\nExample:\n  podway check baseline-established"
@@ -2147,7 +2219,7 @@ Example stdin document:
         }
         "item.record_many" => {
             r#"Usage:
-  podway record --stdin [--with-observation] [--worktree <path>] [--json]
+  podway record --stdin [--with-observation] [--workspace <path>] [--worktree <path>] [--json]
 
 Submit one podway.scoped-item-record-many-input/v1 document. Use the
 generation-2 observe stdin_template. Preserve context.workspace_uuid and the
@@ -2169,7 +2241,7 @@ Example:
   podway record --stdin < record.json"#
         }
         "integration.show" => {
-            "Usage:\n  podway integration show dolgorae [--json]\n\nRead effective integration permission and its source (project > user > false). Works before init and never opens SQLite or a maintenance lease. Only this query reads $HOME/.config/podway/config.yaml. Enabled permission does not establish connection readiness, capability or execution. An external adapter must adopt this query before new assignments. Disabled permission does not cancel accepted work or disable result lookup, reconciliation, receipts, acceptance or explicit completion. No stdin document is read. Idempotency keys, workspace/session identities, revision/attempt/item/goal fences and destructive flags are rejected."
+            "Usage:\n  podway integration show dolgorae [--json]\n\nRead effective integration permission and its source (project > user > false) for a Git worktree or an exact-root standalone directory workspace (podway.workspace/v4). Works before init in a Git worktree even without .podway/config.yaml; in a standalone directory workspace, requires a valid podway.workspace/v4 .podway/config.yaml (no SQLite Store required). Never opens SQLite or a maintenance lease. Only this query reads $HOME/.config/podway/config.yaml. Enabled permission does not establish connection readiness, capability or execution. An external adapter must adopt this query before new assignments. Disabled permission does not cancel accepted work or disable result lookup, reconciliation, receipts, acceptance or explicit completion. No stdin document is read. Idempotency keys, workspace/session identities, revision/attempt/item/goal fences and destructive flags are rejected."
         }
         "outcome.lookup" => {
             "Usage:\n  podway outcome lookup --idempotency-key <key> [--if-workspace-uuid <uuid>] [--json]\n\nRead the original committed success response without replaying or admitting a mutation."

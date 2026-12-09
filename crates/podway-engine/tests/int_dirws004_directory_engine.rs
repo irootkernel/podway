@@ -4440,7 +4440,7 @@ integrations:
     .unwrap();
     fs::write(
         r3l1_sub_git_maint.join(".podway/runtime/reset-all.marker"),
-        b"{\"schema\":\"podway.workspace-reset-marker/v2\",\"workspace_kind\":\"directory\"}\n",
+        b"{\"schema\":\"podway.workspace-reset-marker/v2\",\"root_identity\":{\"workspace_kind\":\"git_worktree\"}}\n",
     )
     .unwrap();
     let r3l1_maint_show = expect_ok(

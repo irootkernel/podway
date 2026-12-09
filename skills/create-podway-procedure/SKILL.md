@@ -11,18 +11,23 @@ The repository owns workflow meaning, canonical source paths, compatibility,
 tests and distribution. Podway owns admitted grammar and transition semantics.
 Prefer an existing base and group when their gates already fit.
 
-1. Resolve the owning Git worktree. Run `podway version --json` and `podway
+1. Resolve the owning workspace (Git worktree or explicitly opted-in standalone
+   non-Git directory workspace). Run `podway version --json` and `podway
    version --json --identity`. Require Output v4, version-result v2 and
    contract-manifest v2, then confirm that the exact binary and manifest admit
-   Procedure v3 and Execution Group v1. A missing binary is a prerequisite.
+   Procedure v3 and Execution Group v1 (and standalone directory workspaces when
+   targeting a `podway.workspace/v4` `workspace_kind: directory` root). A missing
+   binary is a prerequisite.
    Match the original writer and its guidance for any older Procedure v2 work.
    Compatibility of a new base and group gives no basis to rewrite an existing
    v2 pin in workspace configuration.
-2. Read repository guidance and `.podway/config.yaml`. Find the canonical base
-   path through project policy and configured `procedure_paths`. The default is
-   `.podway/procedures/<procedure-id>.yaml`. Keep reusable groups in the
-   repository-owned source locations and supply their exact documents at
-   activation. A group cannot be passed directly to `start`.
+2. Read repository or workspace guidance and `.podway/config.yaml` (`v1`–`v3` or
+   `v4` with `workspace_kind`). Find the canonical base path through project
+   policy and configured `procedure_paths`. The default is
+   `.podway/procedures/<procedure-id>.yaml` (materialized as real non-symlink
+   files inside the workspace root, including standalone directory workspaces).
+   Keep reusable groups in the owner's source locations and supply their exact
+   documents at activation. A group cannot be passed directly to `start`.
 3. On absent configuration, `WORKSPACE_CONFIG_INVALID` or an excluded base
    target, hand the runtime prerequisite to `$use-podway` under separate intent.
    Offline reading and validation can proceed on an authorized source file.
@@ -54,15 +59,16 @@ against the complete base and group together. Reserve replan for a declared
 Decision with current failure evidence and a justified structural change. Do
 not add execution hooks, Git effects, expressions, plugins or nested groups.
 
-From the owning worktree, validate both source documents and review the graph:
+From the owning workspace root (Git worktree or standalone directory), validate
+both source documents and review the graph:
 
 ```bash
 podway procedure check <base-file> --warnings-as-errors
 podway procedure check <group-file> --warnings-as-errors
 podway procedure graph <base-file> --format mermaid
 podway procedure graph <group-file> --format mermaid
-podway --json procedure preview <worktree-relative-base-file>
-podway --json procedure preview <worktree-relative-group-file>
+podway --json procedure preview <workspace-relative-base-file>
+podway --json procedure preview <workspace-relative-group-file>
 ```
 
 `check` combines formatting, validation, graph vetting and lint. Preview

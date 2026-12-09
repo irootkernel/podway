@@ -2,9 +2,8 @@
 
 - **Workspace:** one valid non-bare Git worktree by default, or an explicitly
   opted-in standalone non-Git directory workspace under
-  [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)
-  (directory runtime to be delivered across DIRWS-002 through DIRWS-005), with a
-  stable Podway identity.
+  [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md),
+  with a stable Podway identity.
 - **Procedure:** one admitted immutable `podway.procedure/v3` base graph snapshot.
 - **Execution group:** a selected execution of an immutable
   `podway.execution-group/v1` graph, with its own run identity and retained lineage.

@@ -3868,9 +3868,10 @@ fn maint003_native_non_utf8_argument_cannot_select_a_lossy_alias() {
     let before = fixture.podway_snapshot();
     let output = fixture.removal_at_native_path_in_pty(&invalid);
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("podway-test-pty-exit:2"), "{text}");
+    assert!(text.contains("podway-test-pty-exit:5"), "{text}");
     assert!(
-        text.contains("workspace removal requires an existing Git worktree"),
+        text.contains("WORKSPACE_STATE_UNREADABLE")
+            && text.contains("Target directory path does not exist or could not be accessed"),
         "{text}"
     );
     assert!(!text.contains("Type that exact path"), "{text}");

@@ -1,15 +1,20 @@
 # CLI Specification
 
 `podway` is the only supported user and automation executable. Each runtime invocation
-resolves the owning Git worktree and executes through the typed `podway-engine`
+resolves the owning workspace (a non-bare Git worktree by default, or an explicitly opted-in
+exact-root standalone non-Git directory workspace under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md))
+and executes through the typed `podway-engine`
 Direct API in that process; static commands run locally without a Store. Mutations commit synchronously; reads observe one
 committed snapshot without writing. There is no resident process, socket, service,
 queue, runtime mode, or user-global Podway runtime state. The accepted
 [integration-settings contract](../operations/integration-settings.md) permits
 only an explicit read-only user-settings query; it does not make ordinary Direct
-commands depend on HOME. Workspace v3 parsing and an explicit Engine read seam
-and `integration show dolgorae` are implemented. This Git/config-only query
-works before init, opens no Store or maintenance lease and reads no workspace or
+commands depend on HOME. Workspace v3/v4 parsing and an explicit Engine read seam
+and `integration show dolgorae` are implemented. This config-only query
+works before init in a Git worktree (even without `.podway/config.yaml`) and in
+a standalone directory workspace when a valid `podway.workspace/v4` config
+exists; it opens no Store or maintenance lease and reads no workspace or
 session identity.
 
 Human error rendering may include the exact Procedure path supplied to `start`
@@ -39,14 +44,16 @@ Both contract generations retain the same JSON error and recovery recipe.
 ## Integration permission query
 
 `podway integration show dolgorae` reports effective permission and the winning
-`project`, `user` or `default` source. It accepts `--worktree`, `--timeout`,
-`--json`, `--quiet`, `--no-color` and `--contract-generation 1|2`. It rejects
-idempotency keys, every workspace/session/revision/attempt/item/goal fence and
-destructive flags as `REQUEST_INVALID`; it takes no stdin document. Unknown
-names/options and unsupported generations fail before configuration access.
-Git discovery precedes project validation, which precedes HOME selection and
-user validation; an invalid user document fails even with a project override.
-See [settings](../operations/integration-settings.md) for bounded input semantics.
+`project`, `user` or `default` source for either a Git worktree or an exact-root
+standalone directory workspace (`podway.workspace/v4`). It accepts `--workspace`,
+`--worktree`, `--timeout`, `--json`, `--quiet`, `--no-color` and
+`--contract-generation 1|2`. It rejects idempotency keys, every
+workspace/session/revision/attempt/item/goal fence and destructive flags as
+`REQUEST_INVALID`; it takes no stdin document. Unknown names/options and
+unsupported generations fail before configuration access. Git/workspace
+discovery precedes project validation, which precedes HOME selection and user
+validation; an invalid user document fails even with a project override. See
+[settings](../operations/integration-settings.md) for bounded input semantics.
 
 Permission does not establish connection readiness or execution. A cooperating
 external adapter must adopt this query before new assignments. Disabling permission
@@ -87,13 +94,15 @@ topic is supplied.
 Angle brackets denote required values; brackets denote optional syntax. Global
 options may surround the command, but their identities and confirmation flags are
 accepted only by applicable routes. Non-applicable or duplicate stdin identity
-fields return `REQUEST_INVALID`. The worktree request options — `--worktree`,
-`--timeout`, `--idempotency-key`, `--if-workspace-uuid`, `--if-session-id`,
+fields return `REQUEST_INVALID`. The workspace request options — `--workspace`,
+`--worktree`, `--timeout`, `--idempotency-key`, `--if-workspace-uuid`, `--if-session-id`,
 `--if-session-revision`, `--if-attempt`, `--if-item-revision`,
 `--if-goal-revision`, `--if-cursor`, `--with-observation` and `--yes` — apply to workspace routes only: the local
 families `help`, `version`, `completions`, `preset` and `procedure` run
 in-process, open no workspace, and reject every one of them with exit-2
-`REQUEST_INVALID` naming each supplied option. Local commands also accept
+`REQUEST_INVALID` naming each supplied option. Passing both `--workspace` and
+`--worktree` on any command fails closed with exit-2 `REQUEST_INVALID` before
+touching the filesystem. Local commands also accept
 `--contract-generation`: every command accepts that global option, its value is
 validated after parsing and before local execution or reading stdin, and an
 invalid value fails with exit-2 `REQUEST_INVALID` attributed to the parsed
@@ -102,7 +111,8 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | Global option | Meaning and applicability |
 |---|---|
 | `--json` | Emit one machine JSON response |
-| `--worktree <PATH>` | Select the Git worktree explicitly |
+| `--workspace <PATH>` | Select an explicit workspace (Git worktree or standalone directory); mutually exclusive with `--worktree` |
+| `--worktree <PATH>` | Compatibility alias for `--workspace` on existing routes; rejected on `init --workspace-kind directory` and mutually exclusive with `--workspace` |
 | `--timeout <DURATION>` | Combined direct lock-wait budget described below |
 | `--no-color`, `--quiet` | Human rendering controls; quiet never enables prompts |
 | `--contract-generation <1\|2>` | Selects the closed contract generation for one invocation; accepted by every route, including the local families |
@@ -129,7 +139,7 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | `procedure vet\|preview <FILE>` | Read-only semantic budget checks or preview. Preview accepts files under the current directory and reports the path relative to that directory. |
 | `procedure graph <FILE> --format <json\|mermaid\|puml\|dot>` | Required projection format |
 | `procedure scaffold [--template minimal]` | `minimal` emits the canonical Procedure v3 base `custom-procedure-v3` with its own admitted digest. |
-| `init [--repair]`, `doctor [--deep]`, `workspace show\|repair` | Local initialization, diagnosis, or explicit repair. New configuration omits `default_preset`, which remains accepted, ignored and reserved in existing files. Doctor uses the retained generic result object. |
+| `init [--workspace-kind <git_worktree\|directory>] [--repair]`, `doctor [--deep]`, `workspace show\|repair` | Local initialization, diagnosis, or explicit repair. `--workspace-kind` defaults to `git_worktree` and is rejected on all other routes (`REQUEST_INVALID`). `--workspace-kind directory` requires an explicit `--workspace <PATH>` pointing to an existing real non-symlink directory outside Git (never `/`), rejects `--worktree` and implicit `cwd` before filesystem access, writes `podway.workspace/v4` (`workspace_kind: directory`), and creates no `.podway/.gitignore`. `init --workspace-kind directory --workspace <PATH> --repair` reconstructs missing `.podway/procedures/` or a missing default `v4` config on a binding-matched `Current` Store without overwriting custom `v4` config. Git `init` writes `podway.workspace/v1` omitting `default_preset` (retained as ignored/reserved in existing files). `workspace show` reports additive `workspace_kind` and kind-specific identity fingerprints. Doctor uses the retained generic result object. |
 | `workspace remove [--force] [--yes]` | Confirmed complete `.podway` removal and workspace fencing below |
 | `start (--preset <NAME>\|--procedure <FILE>) --task <TITLE>` | A contained absolute Procedure path is normalized to a worktree-relative path before request identity is computed. Optional file-only digest, policy, reason/actor/summary, paired session fences, repeatable `--context-ref <REF>` correlation refs, and dry-run controls below. |
 | `begin [--goal <TEXT> --criterion <ID=STATEMENT>...] [--actor <TEXT>]` | Goal and criteria require each other; actor requires goal |
@@ -210,11 +220,31 @@ for distinct counter producers and the complete nested input.
 
 ## Worktree selection and deadlines
 
-`--worktree <path>` selects an explicit Git worktree; omission discovers it from
-the current directory. Automation should supply the explicit path and observed
-workspace UUID. Workspace binding uses canonical Git paths, not replaceable Git
-filesystem object identity. A matching numeric revision does not substitute for
-workspace, session, or attempt identity.
+`--workspace <path>` (or compatibility alias `--worktree <path>`) selects an
+explicit Git worktree or exact-root standalone directory workspace; supplying
+both fails closed with exit-2 `REQUEST_INVALID` before filesystem access.
+Omission discovers a Git worktree from the current directory (or exact-root
+initialized standalone directory when the current directory itself is that
+root; Podway never walks upward to discover standalone directories). Before
+calling `fs::canonicalize`, the CLI inspects the raw leaf path (stripping
+trailing `/` and `/.` segments) with `symlink_metadata`: a symlink leaf target
+fails closed with `WORKSPACE_PATH_UNSAFE` for `init --workspace-kind directory`
+and standalone directory resolution while preserving OS ancestor symlinks (such
+as macOS `/tmp -> /private/tmp` and `/var -> /private/var`) and existing Git
+worktree symlink-alias behavior. Missing leaf paths under OS ancestor symlinks
+canonicalize their deepest existing ancestor so typos report missing-path
+guidance rather than symlink-target guidance. When operating on a standalone
+directory workspace from another working directory, callers must pass the exact
+absolute `--workspace <path>`, and add `--if-workspace-uuid <uuid>` on routes
+that accept workspace-UUID fences (or preserve `context.workspace_uuid` in
+scoped `--stdin` documents; `init`, `doctor`, `workspace show`,
+`workspace repair`, and `integration show` do not accept
+`--if-workspace-uuid`). Automation
+should supply the explicit path and observed workspace UUID. Workspace binding
+uses canonical paths (`common_dir_identity`/`worktree_admin_identity` for Git
+worktrees, role-tagged `directory_root_identity` for standalone directories),
+not replaceable filesystem object identity. A matching numeric revision does
+not substitute for workspace, session, or attempt identity.
 
 `--timeout <duration>` uses an unsigned integer followed by `ms`, `s`, or `m`,
 with a maximum of 3,600,000 ms. The default is 5,000 ms; `0ms` is a valid
@@ -249,15 +279,32 @@ usage failures. Family help topics are `daemon`, `job`, `runtime`,
 
 ## Workspace lifecycle
 
-`workspace remove [--force] [--if-workspace-uuid <uuid>] [--yes]` removes the
-complete `.podway` tree and preserves the Git worktree and user files. Unfenced
-human TTY
-use must confirm the exact resolved absolute root, including when `--yes` is
-supplied. A UUID-fenced TTY request may use `--yes` instead of that prompt. JSON and
-non-TTY use require `--yes`, the workspace UUID fence, and an idempotency key.
-JSON use also requires `--force`. Human removal may omit `--force` when no
-prepared or running session exists; a recovery recipe preserves the original
-force policy rather than changing the canonical request.
+`workspace remove [--force] [--if-workspace-uuid <uuid>] [--yes]` uses the shared
+workspace resolver, removes the complete `.podway` tree, and preserves the Git
+worktree or standalone directory files outside `.podway` (human output renders
+`"The Git worktree was preserved"` for `git_worktree` and `"The directory
+workspace files outside .podway were preserved"` for `directory`, reports
+`"Podway workspace state is already absent from <root>; nothing was removed."`
+when `already_absent` is `true` and `podway_directory_removed` is `false`, and
+reports removal of the leftover `.podway` directory when `already_absent` and
+`podway_directory_removed` are both `true`). On an
+explicit `--workspace`/`--worktree` path outside Git where `.podway/` is
+already absent, confirmed removal converges with `already_absent: true`,
+`workspace_uuid: null`, and `podway_directory_removed: false` without writing;
+implicit non-Git `cwd` fails closed with exit-5 `NOT_A_GIT_WORKTREE`. If an
+ancestor `.git` appears after `.podway/` was deleted, a retried
+`workspace remove` resolves to the ancestor Git root `G` (protected by UUID
+fence when `G` has a valid Store), so callers must verify that the returned
+`worktree_root` matches their intended target. Unfenced
+human TTY use must confirm the exact resolved absolute root, including when
+`--yes` is supplied; interactive removal pins the confirmed canonical root and
+`workspace_kind` through execution and refuses with exit-5 `WORKSPACE_ID_CONFLICT`
+before lease acquisition or deletion if the resolved root or kind changes after
+confirmation. A UUID-fenced TTY request may use `--yes` instead of that
+prompt. JSON and non-TTY use require `--yes`, the workspace UUID fence, and an
+idempotency key. JSON use also requires `--force`. Human removal may omit
+`--force` when no prepared or running session exists; a recovery recipe
+preserves the original force policy rather than changing the canonical request.
 
 Before an interactive removal prompt, Engine performs a bounded native-file
 compatibility precheck. Known unsupported newer state refuses before prompting,

@@ -2048,6 +2048,50 @@ conformance checks remain part of `make test`. These results do not prove group
 persistence, concurrent activation, process recovery, history paging or product
 CLI availability.
 
+## Standalone directory CLI, rendering, help and completion checks (`DIRWS-005`)
+
+`DIRWS-005` exposes the public standalone directory CLI surface (`--workspace`,
+`init --workspace-kind`, shared-resolver `workspace remove` with kind-aware
+confirmation/output, pre-canonicalization symlink-leaf refusal, `DF-062` human
+hint splitting, `DF-063` missing-leaf OS-ancestor canonicalization, help topics,
+and `bash`/`zsh`/`fish` completions) and updates canonical specs and skills.
+
+- CLI `e2e_dirws005_directory_cli` (registered in `podway-cli::e2e_suite`)
+  exercises:
+  - `dirws005_cli_flag_normalization_static_rejections_and_init_workspace_kind_rules`:
+    rejecting conflicting `--workspace` + `--worktree`, static-route
+    `--workspace` rejections, `--workspace-kind` rejection on non-`init` routes,
+    mandatory explicit `--workspace` on `init --workspace-kind directory`
+    (rejecting implicit `cwd` and `--worktree` before filesystem access), and
+    preserved plain/Git `init` behavior;
+  - `dirws005_cli_full_directory_lifecycle_repair_reset_remove_and_retry`:
+    cross-cwd `init --workspace-kind directory --workspace <PATH>` ->
+    `workspace show` (JSON + human) -> `--worktree` alias -> `init --repair` ->
+    `start` -> `begin` -> `__complete items --workspace` -> `record --stdin` ->
+    `cancel` -> `disposition` -> `archive` -> `reset --all` -> `workspace remove`
+    (kind-aware text, outside-file preservation, explicit absent-`.podway`
+    retry convergence, interactive PTY directory and Git-subdirectory confirmation,
+    and `DIRWS-001 L-3` implicit non-Git `NOT_A_GIT_WORKTREE` exit-5 refusal);
+  - `dirws005_cli_symlink_leaf_refusal_and_df063_missing_paths_under_os_ancestor_symlink`:
+    pre-canonicalization symlink-leaf refusal across `link`, `link/`, and
+    `link/.` for directory init and resolution, filesystem root `/` refusal,
+    preserved Git worktree symlink-alias behavior, OS ancestor canonicalization
+    (`/tmp -> /private/tmp`), and `DF-063` missing-leaf guidance under `/tmp`;
+  - `dirws005_cli_df062_human_workspace_id_conflict_hints_and_help_completions`:
+    `DF-062` human stderr `hint:` splitting across same-root `.git`, ancestor `.git`,
+    `KindConflict` (never advising unfenced `reset --all`), moved directory
+    `BindingMismatch`, and copied Git `BindingMismatch`, plus help and
+    `bash`/`zsh`/`fish` completion checks;
+  - `dirws005_cli_interactive_remove_refuses_target_change_after_confirmation`:
+    interactive PTY `workspace remove` confirmation-target pinning (refusing
+    with exit-5 `WORKSPACE_ID_CONFLICT` before lease acquisition or deletion
+    when either a Git subdirectory becomes its own Git workspace or a non-Git
+    parent becomes a Git workspace while the prompt is waiting).
+- CLI unit test `command::completion::tests::dirws005_workspace_and_workspace_kind_completions`
+  verifies `--workspace` parity with `--worktree` across `ROUTES`, `init`-only
+  `--workspace-kind` completion (`git_worktree directory`), and `--workspace`
+  extraction in dynamic shell helpers.
+
 ## Standalone directory Engine and Store hardening checks (`DIRWS-004`)
 
 `DIRWS-004` wires standalone directory workspaces (`workspace_kind: directory`)

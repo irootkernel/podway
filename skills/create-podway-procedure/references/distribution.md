@@ -30,7 +30,8 @@ paths belong to the delivered graph. Include goal and delegation settlement
 only when declared. Preserve concrete failure premises and current evidence.
 Test intentional fault injection only in isolated fixtures.
 
-Run paths through the public CLI in owned Git fixtures. Obtain separate runtime authorization
+Run paths through the public CLI in owned Git or standalone-directory fixtures
+(`--workspace <absolute-root>`). Obtain separate runtime authorization
 and follow `$use-podway`. Use changed interface/digest, stale scope
 or unmet-guard negative controls as applicable. Verify that rejection leaves
 state unchanged and retains no success outcome. Validate complete bounded paging only

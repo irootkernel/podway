@@ -1,7 +1,11 @@
 # Domain Model
 
-Podway owns one current Procedure v3 session per worktree. It binds an immutable
-base snapshot, task title, optional goal and one active attempt while running.
+Podway owns one current Procedure v3 session per workspace — either a non-bare
+Git worktree (`workspace_kind: git_worktree`) by default or an explicitly
+opted-in standalone non-Git directory (`workspace_kind: directory`) under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md).
+It binds an immutable base snapshot, task title, optional goal and one active
+attempt while running.
 
 The base snapshot contains the canonical `podway.procedure/v3` document,
 digest, source identity, graph entry, node definitions, placements, evidence

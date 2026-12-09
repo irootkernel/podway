@@ -12,7 +12,10 @@ IDs below retain provenance and do not attest a newly run gate or an installed
 consumer's compatibility.
 
 Automation invokes the single `podway` CLI through a controlled PATH, selects an
-explicit Git worktree, consumes JSON, retains keys and resolved fences, and
+explicit workspace (`--workspace <PATH>`, or compatibility alias `--worktree <PATH>`,
+for a Git worktree or an opted-in standalone non-Git directory workspace under
+[ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)),
+consumes JSON, retains keys and resolved fences, and
 reconciles committed success outcomes. Each process calls the typed Engine;
 there is no product daemon, socket, service, queue, runtime mode, or global state.
 A read is one coherent committed snapshot, not a completion barrier. A mutation
@@ -104,7 +107,7 @@ OS-read interception or performance claim.
 | ID | Normative requirement |
 |---|---|
 | `AUT-PATH-001` | Automation clients MUST invoke `podway` through a controlled `PATH`; they MUST NOT need a hard-coded CLI executable path. |
-| `AUT-HOME-004` | Workspace configuration, `runtime/state.sqlite3`, Procedure snapshots, immutable delegation receipts, successful outcomes, and other task state MUST remain in the owning worktree. No product-owned global copy is permitted. The former jobs/global-home clause is retired. |
+| `AUT-HOME-004` | Workspace configuration, `runtime/state.sqlite3`, Procedure snapshots, immutable delegation receipts, successful outcomes, and other task state MUST remain in the owning workspace (a non-bare Git worktree by default, or an explicitly opted-in standalone non-Git directory workspace under [ADR-0047](../../architecture-decision-records/0047-standalone-directory-workspaces.md)). No product-owned global copy is permitted. The former jobs/global-home clause is retired. |
 | `AUT-CONTRACT-002` | `podway version --json` MUST emit exactly the compact `name` and `v`-prefixed `version`; `podway version --json --identity` MUST emit a validated `podway.output/v4` envelope with closed `podway.version-result/v2`, exposing product, version, target, build identity, source commit when available, and manifest schema and digest. The former IPC-identity clause is retired. |
 
 The full identity version is `v`-prefixed, like the compact summary. Cargo and

@@ -1516,6 +1516,15 @@ fn resolution(error: &WorkspaceResolutionErrorV1, context: &DirectErrorContextV1
             }
             .with_message_suffix(guidance)
         }
+        E::ConfirmedRemovalTargetChanged => {
+            let guidance = "The resolved workspace root or kind changed after interactive removal confirmation. Removal was aborted without deleting any files; inspect the workspace and start a new removal request if still intended.";
+            Presentation {
+                message_suffix: None,
+                code: "WORKSPACE_ID_CONFLICT",
+                details: json!({"guidance": guidance}),
+            }
+            .with_message_suffix(guidance)
+        }
         E::GitStoreFingerprintMismatch { .. }
         | E::PreliminaryIdentityWasNotCandidate { .. }
         | E::RevalidatedIdentityStateMismatch { .. }
