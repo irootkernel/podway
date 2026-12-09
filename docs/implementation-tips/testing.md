@@ -2308,3 +2308,70 @@ release binary). Its local evidence records the binary SHA-256, both
 neutral-directory handshake responses, the enrolled manifest digest pin, and
 both `e2e_xrefs006_qualification` results. Independent whole-Epic validation
 and owner acceptance complete Epic closeout and dossier retirement.
+
+## DIRWS integrated qualification
+
+Run the real-CLI cross-project initiative and frozen generation-17 qualification
+scenarios under
+[ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md)
+and [ADR-0046](../architecture-decision-records/0046-record-session-correlation-refs.md).
+
+```bash
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_dirws006_cross_project_qualification::dirws006_isolated_cross_project_initiative_qualification
+make test-e2e-exact E2E_TEST=podway-cli::e2e_suite::e2e_dirws003_store_v18::dirws003_cli_refuses_frozen_generation_17_checkpointed_and_wal_only_and_recovers_via_reset
+```
+
+`dirws006_isolated_cross_project_initiative_qualification` admits the CLI in a
+neutral non-Git directory via `version --json --identity` and
+`version --json --read-schemas`, confirming the official `AUT-DIRWS-005`
+capability pin (`contract_manifest_digest`) and unchanged `read-profile-v1.json`
+invariants (36 active reads, 15 remote-eligible, `["none", "worktree"]` target
+enum, and 108 error actions). It initializes an isolated standalone non-Git
+directory initiative workspace (`init --workspace-kind directory --workspace
+<INITIATIVE_DIR>`) with `podway.workspace/v4` (`workspace_kind: directory`), no
+`.podway/.gitignore`, and caller-owned files outside `.podway/`. It materializes
+a custom `podway.procedure/v3` (`<INITIATIVE_DIR>/.podway/procedures/initiative.yaml`)
+and `podway.execution-group/v1` (`<INITIATIVE_DIR>/.podway/procedures/initiative-group.yaml`),
+starts and begins the parent initiative session (`<root-uuid>`) with goal
+tracking, and creates two isolated child Git repositories/worktrees (`git init`,
+initial commits, `podway init`) whose child sessions each record
+`--context-ref aq:podway:session:<root-uuid>` at child `start` (verifying
+child-to-parent XREFS direction through `context show --json`). Running from
+inside the child Git worktrees (`current_dir = child_git_worktree`), it executes
+`status`, `context show`, `goal define`, `observe`, `record --stdin`
+(child workspace/session UUIDs, external `reference`-form artifact, and
+structured `check_result`), `group activate --stdin`, `complete`,
+`goal assess-criteria --stdin`, `decide`, closeout `complete`,
+`disposition handed-off`, `archive`, `archive list` (v2 and paged v3),
+`archive show`, and archived `history item` readback against
+`--workspace <INITIATIVE_DIR>`, asserting every recorded payload value (child
+workspace/session UUIDs, external reference URI/digest/size/media type,
+structured `check_result` operation/basis/executor/outcome/output digest, goal
+criteria/outcome, and handoff disposition) before running `reset --all --yes`,
+interactive PTY `workspace remove`, and idempotent explicit-path
+`workspace remove` retry (`already_absent: true`, `podway_directory_removed:
+false`, `workspace_uuid: null`). Full-tree snapshots of both child Git worktree
+roots (including `README.md`, `.git/HEAD`, `.git/index`, and `.podway/`) plus
+SQLite counters prove neither child worktree nor its Store changes across
+cross-cwd parent operations while caller-owned files outside `.podway/` survive.
+
+`e2e_dirws003_store_v18` verifies the frozen
+[generation-17 development fixture](../../tests/fixtures/storage/direct-v17/README.md):
+`dirws003_cli_refuses_frozen_generation_17_checkpointed_and_wal_only_and_recovers_via_reset`
+checks JSON (`status`, `observe`, `context show`, `doctor`, `workspace show`,
+`start`) and human `status` refusal (byte-identical, zero `-shm`/lockfiles)
+across checkpointed (`user_version = 17`) and WAL-only (`main_header = 0`,
+`WAL = 17`) Store 17 layouts before explicit `reset --all --yes` recovery to
+Store generation 18;
+`dirws003_cli_refuses_frozen_generation_17_prior_schema_markers_before_lease_with_diagnose_writer`
+checks JSON refusal across `maintenance-intent.json`, `reset-all.marker`, and
+`removal.marker` from `interrupted-markers.json`; and
+`dirws003_cli_prior_schema_marker_takes_precedence_over_generation_17_store_without_shm`
+checks `--json status` with `reset-all.marker` over both checkpointed and
+WAL-only Store 17 fixtures.
+
+`DIRWS-006` delivers this cross-project initiative qualification, the frozen
+`direct-v17` checks, work-unit `v0.2.19` release upgrade QA, `DIRWS-002`/`DIRWS-005`
+watchlist remediation, and permanent documentation consolidation; post-commit
+Whole-Epic Validation (`aquarium-validation-v2`) and final owner-approved Epic
+closeout (`DIRWS: Completed` and dossier retirement) follow `DIRWS-006`.

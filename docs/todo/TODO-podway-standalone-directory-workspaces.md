@@ -513,7 +513,7 @@ numeric order, and every Task must keep `make test` green.
 | `DIRWS-003` | Enrolled `sqlite-v18.sql` DDL, discriminated `workspace_state` binding, distinct typed kind-conflict error excluded from `is_invalid_current_state()`, non-creating read-only Store kind inspection (`create = false`) running before writer-digest and binding admission, kind-tagged maintenance markers (`v2`/`v3`), Engine Git-path Store 18 & marker transition (keeping `make test` green), pre-lease refusal of generations 1–17 and same-filename prior-schema markers with no SHM/lockfile write, frozen generation 17 dev & interrupted-marker fixtures, and `docs/specs/storage/sqlite-model.md` (section 4.3) |
 | `DIRWS-004` | Full `podway-engine` `directory` workspace wiring: `init`/`init --repair` (including `Current`-Store `v4` reconstruction and pre-populated `procedures/` / lock-file admission), `workspace show`/`repair`/`remove` (including explicit-path absent-`.podway` convergence), `doctor`, `reset --all` (`v4`, no `.gitignore`), complete config × Store maintenance matrix, same-root and intermediate-`.podway` ancestor `.git` conflict classification (before any file-creating lease/marker/SHM), precommit ancestor `.git` re-check, interrupted `directory init` `recovery-recipe/v3` (`resume_maintenance`) recovery, ordinary session/group/history/context execution, `integration show dolgorae`, and `git-worktree-and-filesystem.md` / `recovery-retention-and-maintenance.md` (sections 4.2–4.4) |
 | `DIRWS-005` | CLI single post-parse `--workspace` / `--worktree` normalization, pre-canonicalization symlink-leaf check, `init --workspace-kind`, replacing `workspace_removal_target` with the shared resolver and kind-aware removal text, updating `crates/podway-cli/src/command/render.rs` so `WORKSPACE_ID_CONFLICT` human hints distinguish kind conflicts (without suggesting `reset --all`) from binding mismatches, help, shell completions, `README.md`, `cli-specification.md`, `json-contract.md`, `errors-and-exit-codes.md`, `integration-settings.md`, `observer-consumer-contract.md`, `automation-client-contract.md` (`AUT-HOME-004`), `domain/domain-model.md`, and `skills/use-podway/` + `skills/create-podway-procedure/` updates (sections 4.1, 4.4, 5) |
-| `DIRWS-006` | Integrated qualification (`make test`, whole-Epic review), isolated end-to-end cross-project initiative qualification (child-to-parent XREFS direction, cross-cwd execution, full CLI `init`→`archive`→`reset`→`remove`→retry flow), generation 17 dev fixture check + release upgrade QA against the actual previous published release, durable owner promotion and dossier retirement preparation |
+| `DIRWS-006` | Integrated qualification (`make test`), isolated end-to-end cross-project initiative qualification (child-to-parent XREFS direction, cross-cwd execution, archived value readback, full child-worktree immutability, full CLI `init`→`archive`→`reset`→`remove`→retry flow), generation 17 dev fixture check + work-unit release upgrade QA against the actual previous published release (`v0.2.19`), watchlist settlement, durable owner promotion, and preparation for post-commit whole-Epic validation (`aquarium-validation-v2`) and final Epic closeout |
 
 External orchestration conventions (such as Aquarium choosing
 `~/.aquarium/initiative_podways/<INITIATIVE_ID>/`, materializing Procedures,
@@ -588,9 +588,10 @@ Each Task defines its focused regression tests before implementation and passes
   worktree sessions recording the parent `aq:podway:session:<root-uuid>` ref at
   child `start`, parent session recording child workspace/session UUIDs via
   items, external `reference` and `check_result`, and cross-cwd execution),
-  verifies the frozen generation 17 dev fixture, runs the release upgrade
-  scenario against the actual previous published release, and completes
-  independent whole-Epic review.
+  verifies the frozen generation 17 dev fixture, runs work-unit release upgrade
+  QA against the actual previous published release (`v0.2.19`), consolidates
+  watchlist and permanent documentation, and prepares for post-commit
+  whole-Epic validation (`aquarium-validation-v2`) and final Epic closeout.
 
 Development completion establishes no release. Release, installation, consumer
 activation and any target release require separate owner authorization.

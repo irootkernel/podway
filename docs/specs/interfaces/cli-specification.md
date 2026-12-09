@@ -299,12 +299,13 @@ fence when `G` has a valid Store), so callers must verify that the returned
 human TTY use must confirm the exact resolved absolute root, including when
 `--yes` is supplied; interactive removal pins the confirmed canonical root and
 `workspace_kind` through execution and refuses with exit-5 `WORKSPACE_ID_CONFLICT`
-before lease acquisition or deletion if the resolved root or kind changes after
-confirmation. A UUID-fenced TTY request may use `--yes` instead of that
-prompt. JSON and non-TTY use require `--yes`, the workspace UUID fence, and an
-idempotency key. JSON use also requires `--force`. Human removal may omit
-`--force` when no prepared or running session exists; a recovery recipe
-preserves the original force policy rather than changing the canonical request.
+before deletion (checked before lease acquisition and re-verified under the
+exclusive lease) if the resolved root or kind changes after confirmation. A
+UUID-fenced TTY request may use `--yes` instead of that prompt. JSON and non-TTY
+use require `--yes`, the workspace UUID fence, and an idempotency key. JSON use
+also requires `--force`. Human removal may omit `--force` when no prepared or
+running session exists; a recovery recipe preserves the original force policy
+rather than changing the canonical request.
 
 Before an interactive removal prompt, Engine performs a bounded native-file
 compatibility precheck. Known unsupported newer state refuses before prompting,

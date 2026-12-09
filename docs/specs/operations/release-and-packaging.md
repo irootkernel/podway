@@ -15,7 +15,7 @@ are not release or support targets.
 Product releases use semantic versioning. Product and contract versions are
 independent. Current public identities are `podway.output/v4`, `podway.error/v2`,
 `podway.version-result/v2`, `podway.contract-manifest/v2`, workspace configuration
-v1/v2/v3, user-config v1, Procedure v3, Execution Group v1, and direct SQLite
+v1/v2/v3/v4, user-config v1, Procedure v3, Execution Group v1, and direct SQLite
 generation 18. The manifest has no
 `supported_ipc_ids`. Breaking public changes require an explicit versioned
 contract and adopted compatibility plan; there is no inferred migration promise.

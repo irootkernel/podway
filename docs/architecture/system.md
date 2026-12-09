@@ -3,10 +3,14 @@
 ## Context
 
 Podway runs one command in the invoking process. The single `podway` binary
-composes the CLI, Direct Engine and worktree-local Store. It exits after returning
-one result; it has no resident process, socket, service or account state.
-[ADR-0038](../architecture-decision-records/0038-remove-the-daemon.md) owns this
-model and supersedes the daemon writer model.
+composes the CLI, Direct Engine and workspace-local Store. It exits after
+returning one result; it has no resident process, socket, service or account
+state. [ADR-0038](../architecture-decision-records/0038-remove-the-daemon.md)
+owns the daemon-free direct model and supersedes the daemon writer model;
+[ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md)
+extends the owning workspace boundary from non-bare Git worktrees alone
+(`git_worktree`, default) to also allow explicitly opted-in exact-root
+standalone non-Git directory workspaces (`directory`).
 
 ```text
 Human, script, or AI agent
@@ -17,24 +21,26 @@ Human, script, or AI agent
           v
        Direct Engine
         /    |     \
-  Config   Core   Native Git and filesystem boundaries
+  Config   Core   Native Git and workspace filesystem boundaries
           |
           v
      Direct SQLite Store
           |
           v
-  owning Git worktree/.podway/runtime/
+  owning workspace/.podway/runtime/
+  (non-bare Git worktree by default, or opted-in directory workspace)
 ```
 
-Independent invocations share only their target worktree's filesystem locks and
-SQLite state. SQLite serializes mutations within a worktree. There is no durable
-admission, FIFO scheduler, detached job or global worktree catalog.
+Independent invocations share only their target workspace's filesystem locks and
+SQLite state. SQLite serializes mutations within a workspace. There is no durable
+admission, FIFO scheduler, detached job or global workspace catalog.
 
 ## Component responsibilities
 
 ### `podway` CLI
 
-The CLI MUST parse command grammar, select the target worktree, decode bounded
+The CLI MUST parse command grammar, select the target workspace (`--workspace`
+or compatibility alias `--worktree`), decode bounded
 inputs, construct typed Direct Engine requests and render validated public JSON
 or human text. It supplies the command deadline, caller-owned idempotency key and
 required workspace, session, attempt and item fences. Automatic fence reads remain
@@ -42,7 +48,9 @@ separate observations; transaction-time validation decides whether they are curr
 
 The CLI MUST NOT access Store internals, mutate Git or execute Procedure work.
 Static help, version, completion, preset and Procedure authoring commands may run
-without workspace state. Stateful commands resolve a valid non-bare worktree.
+without workspace state. Stateful commands resolve either a valid non-bare Git
+worktree or an explicitly opted-in exact-root standalone directory workspace
+([ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md)).
 The [CLI specification](../specs/interfaces/cli-specification.md) owns the exact
 command list, input rules and retired-command guidance.
 
@@ -250,23 +258,34 @@ grants no approval or permission. Direct Procedures require no adapter or receip
 See the [interface contract](../specs/interfaces/supervised-delegation.md) and
 [implementation guidance](../implementation-tips/supervised-delegation.md).
 
-### Git worktree resolver
+### Git worktree and standalone directory resolver
 
-`podway-git` discovers main and linked worktrees without invoking `git`, rejects
-bare or uncertain layouts, resolves lossless canonical Git paths and supplies
-native replacement-race evidence. Engine validates that evidence against the
-Store binding. The resolver exposes no Git mutation API.
-The [filesystem model](git-worktree-and-filesystem.md) owns move, copy, path and
-maintenance boundaries.
+`podway-git` owns both read-only native Git discovery and standalone directory
+workspace resolution under
+[ADR-0047](../architecture-decision-records/0047-standalone-directory-workspaces.md)
+without invoking `git` or depending on `podway-config` or `podway-store`. For
+Git workspaces it discovers main and linked worktrees, rejects bare (including
+symlinked bare markers) or corrupted/uncertain layouts, resolves lossless
+canonical Git paths, and supplies native replacement-race evidence. For
+standalone directory workspaces (admitted only on a clean `NonGitRepository`
+outcome) it validates exact roots without upward walking, refuses `/` and
+symlink target leaves, enumerates and safely reads intermediate `.podway`
+candidates with `O_NOFOLLOW` bounds for ancestor-`.git` conflict classification,
+computes role-tagged `directory-root` fingerprints, initializes `.podway/`
+layouts without `.podway/.gitignore`, and re-checks enclosing `.git` before
+writes. Engine validates the resolved evidence against the discriminated Store
+binding (`workspace_kind`, Git or `directory_root_fingerprint`). The resolver
+exposes no Git mutation API. The [filesystem model](git-worktree-and-filesystem.md)
+owns move, copy, path and maintenance boundaries.
 
 ## Data ownership
 
 | Data | Owner | Location |
 |---|---|---|
-| Tracked workspace config and custom Procedures | User/project | `.podway/config.yaml`, `.podway/procedures/` |
-| Current and archived sessions, snapshots and receipts | Worktree | `.podway/runtime/state.sqlite3` |
-| Successful mutation outcomes and operational journal | Worktree | same database |
-| Maintenance locks and recoverable operation markers | Worktree | `.podway/runtime/` |
+| Workspace config and custom Procedures | User/project | `.podway/config.yaml`, `.podway/procedures/` |
+| Current and archived sessions, snapshots and receipts | Workspace | `.podway/runtime/state.sqlite3` |
+| Successful mutation outcomes and operational journal | Workspace | same database |
+| Maintenance locks and recoverable operation markers | Workspace | `.podway/runtime/` |
 | Artifact bytes and external executor effects | External owner | original path or external system |
 
 The accepted user-settings location is `$HOME/.config/podway/config.yaml`,

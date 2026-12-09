@@ -40,6 +40,17 @@ fn materialize_gen17_witness(fixture: &Fixture, checkpointed: bool) {
             })
             .unwrap();
         assert_eq!(checkpoint, (0, 0, 0));
+        let main_bytes = fs::read(&staged_db).unwrap();
+        assert_eq!(
+            u32::from_be_bytes(main_bytes[60..64].try_into().unwrap()),
+            17
+        );
+    } else {
+        let main_bytes = fs::read(&staged_db).unwrap();
+        assert_eq!(
+            u32::from_be_bytes(main_bytes[60..64].try_into().unwrap()),
+            0
+        );
     }
 
     let runtime = fixture.0.join(".podway/runtime");
@@ -48,6 +59,8 @@ fn materialize_gen17_witness(fixture: &Fixture, checkpointed: bool) {
     let staged_wal = staging.0.join("state.sqlite3-wal");
     if staged_wal.exists() {
         fs::copy(&staged_wal, runtime.join("state.sqlite3-wal")).unwrap();
+    } else {
+        assert!(checkpointed);
     }
     drop(connection);
     assert!(!runtime.join("state.sqlite3-shm").exists());
@@ -125,6 +138,18 @@ fn dirws003_cli_refuses_frozen_generation_17_checkpointed_and_wal_only_and_recov
                     .exists()
             );
         }
+
+        // Human `status` also refuses unchanged without SHM and surfaces generation-17 guidance.
+        let human = fixture.raw_output(&["status"]);
+        assert_eq!(human.status.code(), Some(5));
+        let human_stderr = String::from_utf8_lossy(&human.stderr);
+        assert!(
+            human_stderr.contains("LEGACY_RUNTIME_STATE_UNSUPPORTED")
+                && human_stderr.contains("stored Store generation: 17"),
+            "checkpointed={checkpointed}: {human_stderr}"
+        );
+        fixture.assert_podway_snapshot(&before);
+        assert!(!fixture.0.join(".podway/runtime/state.sqlite3-shm").exists());
 
         // Explicit confirmed reset creates a fresh generation-18 git_worktree Store.
         let reset = fixture.run(&[
@@ -484,27 +509,34 @@ fn dirws003_cli_interrupted_reset_and_remove_recovery_with_kind_tagged_markers()
 #[test]
 fn dirws003_cli_prior_schema_marker_takes_precedence_over_generation_17_store_without_shm() {
     let markers_doc: Value = serde_json::from_str(GEN17_INTERRUPTED_MARKERS_JSON).unwrap();
-    let fixture = Fixture::new();
-    materialize_gen17_witness(&fixture, true);
-    let runtime = fixture.0.join(".podway/runtime");
-    let marker_bytes = canonicalize_json_v1(&markers_doc["markers"]["reset-all.marker"]).unwrap();
-    fs::write(runtime.join("reset-all.marker"), marker_bytes.as_bytes()).unwrap();
-    let before = fixture.podway_snapshot();
+    for checkpointed in [true, false] {
+        let fixture = Fixture::new();
+        materialize_gen17_witness(&fixture, checkpointed);
+        let runtime = fixture.0.join(".podway/runtime");
+        let marker_bytes =
+            canonicalize_json_v1(&markers_doc["markers"]["reset-all.marker"]).unwrap();
+        fs::write(runtime.join("reset-all.marker"), marker_bytes.as_bytes()).unwrap();
+        let before = fixture.podway_snapshot();
 
-    let output = fixture.raw_output(&["--json", "status"]);
-    assert_eq!(output.status.code(), Some(4));
-    let error: ErrorEnvelopeV2 = serde_json::from_slice(&output.stdout).unwrap();
-    let err = error.as_value();
-    assert_eq!(err["code"], "WORKSPACE_MAINTENANCE");
-    assert_eq!(
-        err["details"]["schema"],
-        "podway.workspace-maintenance-details/v2"
-    );
-    assert_eq!(err["details"]["boundary"], "reset_marker");
-    assert_eq!(err["details"]["recovery"]["action"], "diagnose_writer");
-    fixture.assert_podway_snapshot(&before);
-    assert!(!runtime.join("state.sqlite3-shm").exists());
-    assert!(!runtime.join("maintenance.lock").exists());
+        let output = fixture.raw_output(&["--json", "status"]);
+        assert_eq!(
+            output.status.code(),
+            Some(4),
+            "checkpointed={checkpointed}: {output:?}"
+        );
+        let error: ErrorEnvelopeV2 = serde_json::from_slice(&output.stdout).unwrap();
+        let err = error.as_value();
+        assert_eq!(err["code"], "WORKSPACE_MAINTENANCE");
+        assert_eq!(
+            err["details"]["schema"],
+            "podway.workspace-maintenance-details/v2"
+        );
+        assert_eq!(err["details"]["boundary"], "reset_marker");
+        assert_eq!(err["details"]["recovery"]["action"], "diagnose_writer");
+        fixture.assert_podway_snapshot(&before);
+        assert!(!runtime.join("state.sqlite3-shm").exists());
+        assert!(!runtime.join("maintenance.lock").exists());
+    }
 }
 
 #[test]

@@ -44,11 +44,12 @@ Failures use `podway.error/v2`. Version identity and the contract manifest use
 their v2 families. The current runtime observes through `podway.observation-result/v7`
 in the deprecated default generation 1, and through
 `podway.observation-result/v8` under `--contract-generation 2`.
-Workspace configuration supports v1/v2/v3; the explicit settings seam also parses
+Workspace configuration supports v1/v2/v3/v4 (standalone directory workspaces
+require v4); the explicit settings seam also parses
 user-config v1. Scoped result families retain independent versions.
 
 The accepted [integration permission contract](../operations/integration-settings.md)
-allows only explicit read-only user defaults with worktree overrides. Its
+allows only explicit read-only user defaults with workspace overrides. Its
 query does not authorize backend dispatch or introduce user-global
 runtime state; ordinary Direct work remains independent of HOME and Dolgorae.
 

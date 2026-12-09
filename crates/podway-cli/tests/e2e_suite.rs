@@ -6,6 +6,8 @@ mod e2e_adopt001_scoped_cli;
 mod e2e_dirws003_store_v18;
 #[path = "e2e_dirws005_directory_cli.rs"]
 mod e2e_dirws005_directory_cli;
+#[path = "e2e_dirws006_cross_project_qualification.rs"]
+mod e2e_dirws006_cross_project_qualification;
 #[path = "e2e_guide006_generation1_baselines.rs"]
 mod e2e_guide006_generation1_baselines;
 #[path = "e2e_guide009_generation2_lifecycle.rs"]

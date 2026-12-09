@@ -321,3 +321,59 @@ fn dirws002_legacy_v1_through_v3_procedure_paths_preserve_raw_scalar_coercion() 
         );
     }
 }
+
+#[test]
+fn dirws006_yaml_comments_and_special_scalars_never_panic_and_round_trip_v4() {
+    // Comment-only, trailing-comment-without-newline, and multi-doc inputs fail cleanly without panicking.
+    for invalid in [
+        "# comment only",
+        "# comment only\n",
+        "---\n# comment\n",
+        "schema: podway.workspace/v4\nworkspace_kind: directory\n---\nschema: podway.workspace/v4\nworkspace_kind: directory\n",
+        "schema: podway.workspace/v4\nworkspace_kind: directory\nprocedure_paths:\n  - [unterminated",
+    ] {
+        assert!(
+            parse_workspace_config_any_kind_v1(invalid).is_err(),
+            "must fail cleanly without panic: {invalid:?}"
+        );
+    }
+
+    // Leading, inline, and trailing YAML comments on valid v4 documents parse cleanly.
+    let commented = concat!(
+        "# header comment\n",
+        "schema: podway.workspace/v4 # inline schema comment\n",
+        "workspace_kind: directory # inline kind comment\n",
+        "procedure_paths:\n",
+        "  # list item comment\n",
+        "  - .podway/procedures # inline item comment\n",
+        "ui:\n",
+        "  show_stage_in_prompt: false # inline bool comment\n",
+        "# trailing comment without newline",
+    );
+    let parsed = parse_directory_workspace_config_v4(commented)
+        .expect("commented v4 config must parse cleanly");
+    assert_eq!(parsed, WorkspaceConfigV1::default_directory_v4());
+
+    // Rendering and reparsing procedure_paths containing comment hashes, markers, and U+FFFE/U+FFFF
+    // round-trips without loss or panic.
+    let tricky = WorkspaceConfigV1::new_v4(
+        WorkspaceKindV1::Directory,
+        vec![
+            ".podway/procedures".to_owned(),
+            "#leading-hash".to_owned(),
+            "dir #embedded-comment".to_owned(),
+            "dir#inline-hash".to_owned(),
+            "...".to_owned(),
+            "---".to_owned(),
+            "nonchar/\u{fffe}a".to_owned(),
+            "nonchar/\u{ffff}b".to_owned(),
+        ],
+        UiConfigV1::default(),
+        None,
+    )
+    .unwrap();
+    let rendered = render_directory_workspace_config_yaml_v4(&tricky).unwrap();
+    let reparsed = parse_directory_workspace_config_v4(&rendered)
+        .expect("tricky YAML scalars must round-trip cleanly");
+    assert_eq!(reparsed, tricky);
+}

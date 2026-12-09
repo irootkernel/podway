@@ -482,10 +482,11 @@ explicit confirmation. It cannot resolve writer mismatch. A newer unsupported
 Store remains refused.
 
 Remove the CLI through the original installation mechanism when no longer needed.
-That does not delete `.podway` in any worktree. Explicitly confirmed
-`podway workspace remove` deletes one selected worktree's complete `.podway` tree
-while preserving its Git worktree. Workspace removal, account cleanup and old
-service retirement are distinct grants; do not combine them implicitly.
+That does not delete `.podway` in any workspace. Explicitly confirmed
+`podway workspace remove` deletes one selected workspace's complete `.podway` tree
+while preserving its Git worktree or standalone directory files outside `.podway`.
+Workspace removal, account cleanup and old service retirement are distinct grants;
+do not combine them implicitly.
 
 ## Contributing and license
 

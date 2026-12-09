@@ -644,7 +644,7 @@ fn render_human_output_direct(
                 write_text_line(
                     stdout,
                     format_args!(
-                        "No Podway runtime state was present in {root}; the leftover .podway directory was removed. The Git worktree was preserved; tracked .podway paths may now appear deleted."
+                        "No Podway runtime state was present in {root}; the leftover .podway directory was removed. The Git worktree was preserved."
                     ),
                 )?;
             }
@@ -1195,5 +1195,76 @@ mod tests {
                 "hint: Use a Podway version that supports Store generation 19. This binary supports generation 18 and cannot open, reset or remove this newer Store.\n",
             )
         );
+    }
+
+    #[test]
+    fn dirws006_workspace_removal_human_text_scopes_tracked_deletion_warning() {
+        for (already_absent, podway_directory_removed, kind, expected_line) in [
+            (
+                true,
+                false,
+                Some(podway_core::WorkspaceKindV1::Directory),
+                "Podway workspace state is already absent from /tmp/ws; nothing was removed. The directory workspace files outside .podway were preserved.",
+            ),
+            (
+                true,
+                false,
+                Some(podway_core::WorkspaceKindV1::GitWorktree),
+                "Podway workspace state is already absent from /tmp/ws; nothing was removed. The Git worktree was preserved.",
+            ),
+            (
+                true,
+                true,
+                Some(podway_core::WorkspaceKindV1::Directory),
+                "No Podway runtime state was present in /tmp/ws; the leftover .podway directory was removed. The directory workspace files outside .podway were preserved.",
+            ),
+            (
+                true,
+                true,
+                Some(podway_core::WorkspaceKindV1::GitWorktree),
+                "No Podway runtime state was present in /tmp/ws; the leftover .podway directory was removed. The Git worktree was preserved.",
+            ),
+            (
+                false,
+                true,
+                Some(podway_core::WorkspaceKindV1::Directory),
+                "Podway workspace state was removed from /tmp/ws. The directory workspace files outside .podway were preserved.",
+            ),
+            (
+                false,
+                true,
+                Some(podway_core::WorkspaceKindV1::GitWorktree),
+                "Podway workspace state was removed from /tmp/ws. The Git worktree was preserved; tracked .podway paths may now appear deleted.",
+            ),
+        ] {
+            let output = podway_protocol::OutputEnvelopeV4::from_value(json!({
+                "schema": "podway.output/v4",
+                "request_id": "48414e44-532d-4030-8032-000000000003",
+                "command": "workspace.remove",
+                "generated_at": "2026-12-09T00:00:00.000Z",
+                "warnings": [],
+                "result": {
+                    "schema": "podway.workspace-removal-result/v2",
+                    "worktree_root": "/tmp/ws",
+                    "workspace_uuid": if already_absent { Value::Null } else { json!("11111111-1111-4111-8111-111111111111") },
+                    "already_absent": already_absent,
+                    "podway_directory_removed": podway_directory_removed,
+                },
+            }))
+            .unwrap();
+            let mut stdout = Vec::new();
+            render_human_output_direct(&output, kind, &mut stdout).unwrap();
+            let text = String::from_utf8(stdout).unwrap();
+            assert!(
+                text.lines().any(|line| line == expected_line),
+                "case ({already_absent}, {podway_directory_removed}, {kind:?}) missing {expected_line:?} in:\n{text}"
+            );
+            if already_absent || kind == Some(podway_core::WorkspaceKindV1::Directory) {
+                assert!(
+                    !text.contains("tracked .podway paths may now appear deleted"),
+                    "unexpected tracked-deletion warning in:\n{text}"
+                );
+            }
+        }
     }
 }
