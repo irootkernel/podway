@@ -2,7 +2,7 @@
 
 This file records concise shipped outcomes and the planned next stable release.
 
-## v0.2.20 - Unreleased
+## v0.2.20 - 2026-12-10
 
 ### Added
 

@@ -80,7 +80,7 @@ System Settings before its first run.
 ## Install a release
 
 The latest Procedure v3 and Execution Group v1 release is
-[v0.2.19](https://github.com/irootkernel/podway/releases/tag/v0.2.19).
+[v0.2.20](https://github.com/irootkernel/podway/releases/tag/v0.2.20).
 Select a released archive by its exact contract identity.
 
 If an older daemon-based generation is installed, complete the separately
@@ -173,8 +173,8 @@ For a small project-wide policy, add this template to the project's `AGENTS.md`:
 - Podway records assertions; it does not run the work or prove semantic truth.
 ```
 
-The [v0.2.19 runtime skill](https://github.com/irootkernel/podway/tree/v0.2.19/skills/use-podway) and
-[v0.2.19 authoring skill](https://github.com/irootkernel/podway/tree/v0.2.19/skills/create-podway-procedure) cover Procedure v3 and Execution Group v1.
+The [v0.2.20 runtime skill](https://github.com/irootkernel/podway/tree/v0.2.20/skills/use-podway) and
+[v0.2.20 authoring skill](https://github.com/irootkernel/podway/tree/v0.2.20/skills/create-podway-procedure) cover Procedure v3 and Execution Group v1.
 Use both complete directories from the same reviewed commit or published release
 as the matching CLI. See the
 [Procedure v3 continuation walkthrough](docs/examples/continuation-v3.md) for

@@ -986,8 +986,8 @@
       "sha256": "sha256:7de5f4f024eb795ae7fb73594d4847b833016bea6be9f2737c567b524ae5466e"
     }
   ],
-  "digest": "sha256:a5944920931e778cbe4cc420939acd1bb732b55b94597abaa271f9d123caf2be",
+  "digest": "sha256:313a71b0c85195731a364ec61b7ebc2477d6a6568a439cc8391633e979d22804",
   "product": "podway",
-  "product_version": "0.2.19",
+  "product_version": "0.2.20",
   "schema_version": "podway.contract-manifest/v2"
 }
