@@ -819,6 +819,10 @@ pub const RELEASED_CONTRACT_MANIFESTS_V1: &[(&str, &str)] = &[
         "v0.2.19",
         "sha256:5adf1b330eadafaf6f5e72f3741d0289c76a6d1753fb39a88ee0fd3ccae0c5ea",
     ),
+    (
+        "v0.2.20",
+        "sha256:313a71b0c85195731a364ec61b7ebc2477d6a6568a439cc8391633e979d22804",
+    ),
 ];
 
 /// Map a stored writer manifest digest to its release, or `None` when the
@@ -3096,6 +3100,10 @@ mod guide007_generation_tests {
                     "v0.2.19",
                     "sha256:5adf1b330eadafaf6f5e72f3741d0289c76a6d1753fb39a88ee0fd3ccae0c5ea"
                 ),
+                (
+                    "v0.2.20",
+                    "sha256:313a71b0c85195731a364ec61b7ebc2477d6a6568a439cc8391633e979d22804"
+                ),
             ]
         );
         assert_eq!(
@@ -3139,6 +3147,12 @@ mod guide007_generation_tests {
                 "sha256:5adf1b330eadafaf6f5e72f3741d0289c76a6d1753fb39a88ee0fd3ccae0c5ea"
             ),
             Some("v0.2.19")
+        );
+        assert_eq!(
+            released_writer_release_v1(
+                "sha256:313a71b0c85195731a364ec61b7ebc2477d6a6568a439cc8391633e979d22804"
+            ),
+            Some("v0.2.20")
         );
         assert_eq!(
             released_writer_release_v1(
