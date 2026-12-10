@@ -1160,6 +1160,163 @@ fn successor_goal_actor_and_unblock_all_round_trip_through_cli() {
     );
     fixture.assert_podway_snapshot(&before);
 }
+
+#[test]
+fn stale_prepared_cursor_reports_a_session_revision_conflict_without_effect() {
+    let fixture = Fixture::new();
+    fixture.run(&["init", "--idempotency-key", "init"]);
+    fixture.run(&[
+        "start",
+        "--preset",
+        "small-change-v3",
+        "--task",
+        "Refuse a stale prepared cursor",
+        "--idempotency-key",
+        "start",
+    ]);
+    let prepared = observe(&fixture);
+    assert!(prepared["result"]["cursor"]["attempt"].is_null());
+    fixture.run(&["begin", "--idempotency-key", "begin"]);
+    let running = observe(&fixture);
+    let before = durable_snapshot(&fixture);
+    let cursor = prepared["result"]["cursor"].to_string();
+    for (command, key) in [
+        (&["begin"][..], "stale-begin"),
+        (
+            &["block", "--reason", "Stale prepared cursor probe."][..],
+            "stale-block",
+        ),
+    ] {
+        let mut argv = command.to_vec();
+        argv.extend([
+            "--if-workspace-uuid",
+            prepared["workspace"]["uuid"].as_str().unwrap(),
+            "--if-cursor",
+            &cursor,
+            "--idempotency-key",
+            key,
+        ]);
+        let output = fixture.output(&argv);
+        let error: ErrorEnvelopeV2 = serde_json::from_slice(&output.stdout).unwrap();
+        let error = error.as_value();
+        assert_eq!(output.status.code(), Some(4), "{error}");
+        assert_eq!(error["code"], "SESSION_REVISION_CONFLICT", "{error}");
+        assert_eq!(error["retryable"], true);
+        let details = &error["details"];
+        assert_eq!(details["schema"], "podway.revision-conflict-details/v3");
+        assert_eq!(
+            details["expected_revision"],
+            prepared["result"]["cursor"]["session_revision"]
+        );
+        assert_eq!(
+            details["current_revision"],
+            running["result"]["cursor"]["session_revision"]
+        );
+        assert_eq!(details["recovery"]["command"], "session.observe");
+        assert_refusal(&fixture, output, "SESSION_REVISION_CONFLICT", Some(key));
+    }
+    assert_eq!(durable_snapshot(&fixture), before);
+    assert_eq!(observe(&fixture)["result"], running["result"]);
+}
+
+#[test]
+fn archived_session_history_reads_without_archived_report_a_session_mismatch() {
+    let fixture = Fixture::new();
+    fixture.run(&["init", "--idempotency-key", "init"]);
+    let started = fixture.run(&[
+        "start",
+        "--preset",
+        "small-change-v3",
+        "--task",
+        "Archive between observer polls",
+        "--idempotency-key",
+        "start",
+    ]);
+    let session = started["session"]["id"].as_str().unwrap().to_owned();
+    fixture.run(&["begin", "--idempotency-key", "begin"]);
+    let running = observe(&fixture);
+    let digest = running["result"]["base"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let attempt = running["result"]["cursor"]["attempt"].to_string();
+    fixture.run(&[
+        "cancel",
+        "--reason",
+        "End the archived fixture session.",
+        "--idempotency-key",
+        "cancel",
+    ]);
+    fixture.run(&[
+        "disposition",
+        "not-required",
+        "--reason",
+        "The owned fixture has no external handoff.",
+        "--idempotency-key",
+        "disposition",
+    ]);
+    fixture.run(&["archive", "--idempotency-key", "archive"]);
+    let reads = [
+        vec![
+            "history",
+            "attempts",
+            "--session",
+            &session,
+            "--definition-digest",
+            &digest,
+        ],
+        vec![
+            "history",
+            "dag",
+            "--session",
+            &session,
+            "--definition-digest",
+            &digest,
+        ],
+        vec!["history", "goal-revisions", "--session", &session],
+        vec![
+            "history",
+            "blockers",
+            "--session",
+            &session,
+            "--attempt",
+            &attempt,
+        ],
+        vec!["group", "list", "--session", &session],
+    ];
+    let check = |fixture: &Fixture| {
+        let before = durable_snapshot(fixture);
+        for read in &reads {
+            let output = fixture.output(read);
+            assert!(output.stderr.is_empty(), "{read:?}: {output:?}");
+            let error: ErrorEnvelopeV2 = serde_json::from_slice(&output.stdout).unwrap();
+            let error = error.as_value();
+            assert_eq!(output.status.code(), Some(4), "{read:?}: {error}");
+            assert_eq!(error["code"], "SESSION_ID_MISMATCH", "{read:?}: {error}");
+            assert_eq!(error["retryable"], false);
+            let details = &error["details"];
+            assert_eq!(details["schema"], "podway.session-id-mismatch-details/v3");
+            assert_eq!(details["expected_session_id"], session.as_str());
+            assert!(details["actual_session_id"].is_null(), "{error}");
+            assert_eq!(details["recovery"]["command"], "session.observe");
+            let archived = fixture.run(&[&read[..], &["--archived"]].concat());
+            assert_eq!(archived["result"]["session_location"], "archived");
+        }
+        assert_eq!(durable_snapshot(fixture), before);
+    };
+    check(&fixture);
+    fixture.run(&[
+        "start",
+        "--preset",
+        "small-change-v3",
+        "--task",
+        "Current successor session",
+        "--idempotency-key",
+        "successor",
+    ]);
+    check(&fixture);
+}
+
 fn prepare_small_change_review(
     score: i64,
     verdict: Option<&str>,

@@ -1341,12 +1341,12 @@
       {
         "id": "urn:podway:schema:legacy-runtime-state-unsupported-details:v3",
         "path": "schemas/legacy-runtime-state-unsupported-details-v3.schema.json",
-        "sha256": "sha256:b45bed6062a77d65f6ba6b5c2cff6ae1b4c511114845b096e24b71c39babd091"
+        "sha256": "sha256:cfefa20fec102c9003674bcbac3a00398769eb4ff1676475344c71b4731f176f"
       },
       {
         "id": "urn:podway:schema:legacy-runtime-state-unsupported-details:v4",
         "path": "schemas/legacy-runtime-state-unsupported-details-v4.schema.json",
-        "sha256": "sha256:c49abfe4aac107bcc56d5d839be5273dedc043674b498ceaa73e8b78a4ec01a8"
+        "sha256": "sha256:7d50b610891d49dcc90f59a1ad3a0195a4c410e0d6c68d272ce887f40047eff4"
       },
       {
         "id": "urn:podway:schema:mutation-observation-result:v1",
@@ -1871,12 +1871,12 @@
       {
         "id": "urn:podway:schema:workspace-schema-unsupported-details:v3",
         "path": "schemas/workspace-schema-unsupported-details-v3.schema.json",
-        "sha256": "sha256:b5c4ceafd303381d79a61a897a8166a4a2f1fb28865bf1d96b6f5ed9dddd25cc"
+        "sha256": "sha256:44c380a3132f2df3f2a33f7dec56138e1edaeb5792c5ad8dc30d0e54b4e37769"
       },
       {
         "id": "urn:podway:schema:workspace-schema-unsupported-details:v4",
         "path": "schemas/workspace-schema-unsupported-details-v4.schema.json",
-        "sha256": "sha256:1488722d4d8155ba944168b4f098625f6123cc8121cd04c1c9a595493e712dcb"
+        "sha256": "sha256:65061a27ab251bcea62a25fe6104fed11bfef0954e816df1517cc238e5ab6265"
       },
       {
         "id": "urn:podway:schema:workspace-uuid-mismatch-details:v3",

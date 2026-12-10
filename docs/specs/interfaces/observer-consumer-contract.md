@@ -78,7 +78,11 @@ the focused worktree and 10 s for other listed worktrees. Pass `--timeout 250ms`
 on every poll. Fetch `observe` and history for the first valid
 `(workspace.uuid, workspace.latest_workspace_sequence)` and whenever that pair
 changes. A changed UUID invalidates the worktree's cached detail and
-continuations. An error supplies no new marker.
+continuations. An error supplies no new marker. If the session named by a
+previous `observe` was archived before a history or group read without
+`--archived`, that read returns `SESSION_ID_MISMATCH` (`refresh`) with a null
+`actual_session_id`, never a workspace-state failure; refresh `observe`, then
+read the retained session with `--archived`.
 
 On `WORKSPACE_BUSY`, double the retry interval up to 30 s. On
 `WORKSPACE_MAINTENANCE`, show pending maintenance and retry every 30–60 s.

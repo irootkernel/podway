@@ -28,5 +28,5 @@
       "maxLength": 2048
     }
   },
-  "$comment": "Reserved for Store generation 18 under ADR-0047."
+  "$comment": "Current Store generation 18 under ADR-0047."
 }

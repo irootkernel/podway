@@ -487,7 +487,7 @@ fn cold_history_survives_ordinary_pruning_exhaustion_and_archive() {
     );
     rejection(
         history(&mut fixture, &terminal_target, Query::Groups, 1, None),
-        Refusal::ArchivedSession,
+        Refusal::MissingSession,
     );
     assert_eq!(
         fixture.inspect(&["first-activate", "cancel-exhausted", "one-over"]),

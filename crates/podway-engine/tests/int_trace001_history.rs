@@ -837,9 +837,9 @@ fn exact_group_history_survives_replacement_cancellation_and_archive() {
     assert_eq!(fixture.ledger(), before_archive);
     assert!(matches!(
         list(&mut fixture, Current, page(1, None)),
-        Err(SuccessorExecutionError::Store(
-            CandidateStoreError::ArchivedSession
-        ))
+        Err(SuccessorExecutionError::Domain(
+            DomainError::SessionIdentityMismatch { expected, actual: None }
+        )) if expected == fixture.session
     ));
     let before_refusals = logical_store(&fixture);
     let mut raw = Connection::open(&fixture.file).unwrap();

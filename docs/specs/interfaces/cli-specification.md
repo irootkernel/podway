@@ -152,7 +152,7 @@ route while retired syntax keeps `COMMAND_RETIRED` precedence.
 | `delegation receipt --session <UUID> --attempt <UUID>` | Exact receipt and its applicability across current and retained executions |
 | `group activate --stdin`, `group replan --stdin` | Closed, scoped requests supply every fence and the idempotency key |
 | `group return` | Move from the selected group's terminal action to the declared base successor |
-| `group list\|show\|prior-work`, `history dag\|attempts\|blockers\|item\|goal-revisions` | Exact session and optional `--archived`; bounded pages use the continuation returned by the same query |
+| `group list\|show\|prior-work`, `history dag\|attempts\|blockers\|item\|goal-revisions` | Exact session and optional `--archived`; without `--archived` the session must be current, and with it the session must be archived. An unknown session or one outside the selected location, including a session archived since it was observed, returns `SESSION_ID_MISMATCH` with null `actual_session_id` and no state change. Bounded pages use the continuation returned by the same query |
 | `history dag\|attempts --definition-digest <DIGEST>` | Omit `--group-execution` for a base definition. A retained group definition requires its execution UUID from `group list`. |
 | `complete`, `skip [--reason <TEXT>]`, `retry --reason <TEXT>` | Complete/skip act on actions; retry repeats the active action or decision |
 | `block --reason <TEXT>`, `unblock (<BLOCKER>\|--all)`, `cancel --reason <TEXT>` | Exactly one unblock selector |

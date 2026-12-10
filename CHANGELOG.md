@@ -42,6 +42,10 @@ This file records concise shipped outcomes and the planned next stable release.
 
 - Update `serde_json` to `1.0.157` to address `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650`.
 - Escape `U+FFFE` and `U+FFFF` noncharacters in formatted Procedure YAML so `procedure format` output stays parseable.
+- Return `SESSION_ID_MISMATCH` (exit 4) instead of `WORKSPACE_STATE_UNREADABLE` when history or group reads name
+  an archived session without `--archived`.
+- Return the retryable `SESSION_REVISION_CONFLICT` (exit 4) instead of `REQUEST_INVALID` when a cursor observed
+  before `begin` fences a mutation after the session has begun.
 
 ## v0.2.19 - 2026-11-26
 

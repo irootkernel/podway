@@ -1687,6 +1687,15 @@ impl ExecutionSessionV3 {
             self.verify_attempt(expected)
                 .map_err(ExecutionCursorMismatchV1::Domain)?;
         } else if let Some(actual) = self.active_attempt() {
+            // A cursor observed before this attempt began is stale, not malformed.
+            if fence.revision != self.revision {
+                return Err(ExecutionCursorMismatchV1::Domain(
+                    DomainError::PreconditionFailed {
+                        expected: fence.revision,
+                        actual: self.revision,
+                    },
+                ));
+            }
             return Err(ExecutionCursorMismatchV1::MissingAttempt {
                 actual: actual.target().attempt().clone(),
             });

@@ -15,7 +15,6 @@ use podway_core::{
 use podway_engine::direct_execution::NativeDirectIdSourceV1;
 use podway_engine::successor_execution::*;
 use podway_store::CanonicalExecutionJsonV1;
-use podway_store::successor_store::CandidateStoreError;
 use serde_json::{Value, json};
 
 fn issue(fixture: &mut Fixture, key: &str, operation: SuccessorCursorMutation) {
@@ -695,9 +694,9 @@ fn third_plan_pages_exact_first_group_work_without_inheriting_gates() {
     let ledger = fixture.ledger();
     assert!(matches!(
         list_successor_prior_work(&mut fixture.store, target, g3, digest, page(64, None)),
-        Err(SuccessorExecutionError::Store(
-            CandidateStoreError::ArchivedSession
-        ))
+        Err(SuccessorExecutionError::Domain(
+            DomainError::SessionIdentityMismatch { expected, actual: None }
+        )) if expected == session
     ));
     let archived_page = read_pages(&mut fixture, archived);
     assert_eq!(

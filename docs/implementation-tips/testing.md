@@ -1722,7 +1722,9 @@ qualification has its own selected candidate and evidence requirements.
 ## Successor CLI integration qualification
 
 Run the `native_process_` cases in the registered `e2e_adopt001_scoped_cli`
-module and the retained-work and bounded-history cases in
+module, its `stale_prepared_cursor_reports_a_session_revision_conflict_without_effect`
+and `archived_session_history_reads_without_archived_report_a_session_mismatch`
+refusal cases, and the retained-work and bounded-history cases in
 `e2e_v2dfc007_native_conformance`. The suite starts the product binary in owned
 Git fixtures. Run the complete development gate with the configured Gaori
 `full` command, which runs `make test`, on the same source candidate.
@@ -1735,6 +1737,8 @@ Git fixtures. Run the complete development gate with the configured Gaori
 | Lost activation output after commit | A saturated stdout pipe blocks delivery. Another CLI process retrieves the committed outcome while the writer is alive. The killed writer delivered no response bytes. Advancing the session preserves the original lookup and exact replay. |
 | Replacement provenance | Two goal revisions close the selected groups. The third activation uses a different definition and cites the first group's exact retained item through an empty second group. The fixture file keeps its revised contents, and prior work leaves the current slot unrecorded. |
 | Current, archived and purged history | Record 65,536 mixed escaped and Unicode scalars and refuse one more. Reassemble both bounded pages in current and archived history. Reject a current token in archived history. Purging removes the archived value while lookup can still recover the original mutation response. |
+| Stale prepared cursor | A cursor observed before `begin` refuses later `begin` and `block` with retryable exit-4 `SESSION_REVISION_CONFLICT` and both revisions, retaining no outcome and leaving durable bytes and the observation unchanged. |
+| Archived session location | History and group reads that name an archived session without `--archived` return exit-4 `SESSION_ID_MISMATCH` with a null actual session, both with no current session and with a successor current, while the `--archived` reads succeed and durable bytes stay unchanged. |
 
 Use these checks with the registered [guarded replan and Engine process
 qualification](#execution-group-process-qualification), the [writer

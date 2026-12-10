@@ -234,7 +234,11 @@ replay returns the identical response without another effect.
 Complete, skip, retry, block, unblock, decide, rework and cancel use the command's
 session-revision and active-attempt fences. A caller cannot adapt a request meant
 for one placement to another placement after contention. Goal-sensitive commands
-also validate the expected goal revision. Refresh observation and choose a new
+also validate the expected goal revision. A cursor observed before the active
+attempt began omits that attempt and carries an older session revision; it fails
+the session-revision fence with retryable `SESSION_REVISION_CONFLICT`, like any
+other stale cursor. Omitting the active attempt at the current session revision
+remains a malformed request. Refresh observation and choose a new
 request only after reconciling the original key when its outcome is uncertain.
 
 ## Item concurrency

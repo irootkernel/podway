@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:podway:schema:legacy-runtime-state-unsupported-details:v4",
   "title": "Podway Legacy Runtime State Unsupported Details v4",
-  "$comment": "Reserved for Store generation 18 under ADR-0047.",
+  "$comment": "Current Store generation 18 under ADR-0047.",
   "type": "object",
   "additionalProperties": false,
   "required": [

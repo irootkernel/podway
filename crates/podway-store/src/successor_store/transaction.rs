@@ -723,7 +723,16 @@ pub(crate) fn admitted_history_snapshot(
     location: CandidateSessionLocation,
     admit: impl Fn(&str) -> Result<CandidateDefinition>,
 ) -> Result<CandidateHistorySnapshot> {
-    require_session_location(connection, session, location)?;
+    // A session archived since the caller observed it is no longer current: report the
+    // same identity mismatch as an unknown session, not a Store failure.
+    require_session_location(connection, session, location).map_err(|error| match error {
+        CandidateStoreError::ArchivedSession => DomainError::SessionIdentityMismatch {
+            expected: session.clone(),
+            actual: None,
+        }
+        .into(),
+        error => error,
+    })?;
     let mut checksums = Sha256::new();
     checksums.update(b"podway.candidate-history-snapshot/v1");
     let (state, sources) = super::load_execution(connection, session, admit, Some(&mut checksums))?;
