@@ -402,7 +402,7 @@ existing goal and criterion bounds.
 
 Optional `--if-workspace-uuid`, `--if-session-id`, and `--if-attempt` fences are checked against the same coherent snapshot used for the read. `--if-attempt` identifies the consumer attempt; a changed consumer returns `ATTEMPT_NOT_CURRENT`, including on the first page without a continuation token.
 
-A read without a token starts at the beginning of the value. A response carries the complete-value digest, the total logical size, the page, a `truncated` flag, and a nullable continuation token. Text offsets and sizes count Unicode scalar values, list offsets and sizes count entries, and scalar item types return one terminal page. The token is opaque, bounded to 256 base64url characters, and is not an authentication or authorization credential.
+A read without a token starts at the beginning of the value. A response carries the complete-value digest, the total logical size, the page, a `truncated` flag, and a nullable continuation token. Text offsets and sizes count Unicode scalar values, list offsets and sizes count entries, and scalar item types return one terminal page. Under [ADR-0048](../../architecture-decision-records/0048-scoped-evidence-read-continuation-tokens.md), the token has the form `sha256:<64 hex binding>:<16 hex offset>`; callers pass it back unchanged and treat it as opaque, and it is not an authentication or authorization credential. A token whose binding no longer matches current state, including one from another session or selection, fails with retryable exit-4 `HISTORY_PAGE_TOKEN_STALE`: re-observe and restart from the first page. A malformed token, or one whose offset is at or past the end of the value, fails with exit-2 `REQUEST_INVALID`.
 
 ## Delegation commands
 
@@ -567,7 +567,11 @@ not identify which caller completed deletion.
 No archive command restores or mutates inactive state.
 
 Plain `start --dry-run` without an existing-session policy or session fences
-remains a local Procedure preview. A policy or fenced dry run reads the selected
+remains a local Procedure preview. A Procedure-file preview reads beneath the
+selected path, so a selector that names a regular file or a missing path refuses
+as workspace resolution does on other routes: exit-5 `WORKSPACE_PATH_UNSAFE`
+with not-a-directory guidance, or exit-5 `WORKSPACE_STATE_UNREADABLE` with
+missing-path recovery. A policy or fenced dry run reads the selected
 Store and returns the observed session identity, revision, lifecycle, and
 proposed action without mutation; a fenced dry run verifies the fences read-only
 and reports the same refusals.

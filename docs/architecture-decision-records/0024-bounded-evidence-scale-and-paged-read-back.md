@@ -1,7 +1,7 @@
 # ADR-0024: Bounded Evidence Scale and Paged Read-back
 
 - Status: Accepted
-- Superseded in part by: [ADR-0038](0038-remove-the-daemon.md)
+- Superseded in part by: [ADR-0038](0038-remove-the-daemon.md); [ADR-0048](0048-scoped-evidence-read-continuation-tokens.md), only the continuation-token format and the stale and exhausted token refusals for the Procedure v3 scoped `evidence.read` route
 - Date: 2026-08-19
 - Extends: [ADR-0007](0007-stage-items-not-evidence-ledger.md)
 - Extends: [ADR-0016](0016-recorded-item-workflow-memory.md)

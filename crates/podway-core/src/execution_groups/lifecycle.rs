@@ -1702,6 +1702,15 @@ impl ExecutionSessionV3 {
         }
         let actual_goal = self.goal_revision();
         if fence.goal_revision != actual_goal {
+            // A cursor observed before the first goal was defined is stale, not malformed.
+            if fence.goal_revision.is_none() && fence.revision != self.revision {
+                return Err(ExecutionCursorMismatchV1::Domain(
+                    DomainError::PreconditionFailed {
+                        expected: fence.revision,
+                        actual: self.revision,
+                    },
+                ));
+            }
             return Err(ExecutionCursorMismatchV1::GoalRevision {
                 expected: fence.goal_revision,
                 actual: actual_goal,

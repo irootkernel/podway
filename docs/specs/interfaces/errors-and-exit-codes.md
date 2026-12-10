@@ -118,8 +118,8 @@ defensive entries do not establish new guarantees.
 | `DELEGATION_RECEIPT_STALE` | 1 | no | The accepted receipt no longer matches the current delegated attempt. |
 | `DIGEST_CONFIRMATION_REQUIRED` | 2 | no | A custom Procedure start requires explicit digest confirmation. |
 | `EVIDENCE_NOT_AVAILABLE` | 1 | no | The declared evidence reference is unresolved or skipped, so the item has no readable page. |
-| `EVIDENCE_PAGE_TOKEN_EXHAUSTED` | 2 | no | The evidence page token offset is at or past the logical end of the value. |
-| `EVIDENCE_PAGE_TOKEN_STALE` | 4 | yes | The evidence page token no longer matches the current consumer, source value, or session identity. |
+| `EVIDENCE_PAGE_TOKEN_EXHAUSTED` | 2 | no | Legacy Procedure v2 evidence projection only: the evidence page token offset is at or past the logical end of the value. Scoped `evidence.read` uses `REQUEST_INVALID` (ADR-0048). |
+| `EVIDENCE_PAGE_TOKEN_STALE` | 4 | yes | Legacy Procedure v2 evidence projection only: the evidence page token no longer matches the current consumer, source value, or session identity. Scoped `evidence.read` uses `HISTORY_PAGE_TOKEN_STALE` (ADR-0048). |
 | `EVIDENCE_REFERENCE_STALE` | 4 | yes | A resolved evidence reference is stale. |
 | `EVIDENCE_REFERENCE_UNRESOLVED` | 1 | no | A required evidence reference is unresolved. |
 | `FRESH_GOAL_ASSESSMENT_MISSING` | 1 | no | A fresh final goal assessment is required. |
@@ -136,7 +136,7 @@ defensive entries do not establish new guarantees.
 | `GROUP_DEFINITION_MISMATCH` | 4 | yes | The supplied or retained group definition does not match the expected digest. |
 | `GROUP_EXECUTION_NOT_FOUND` | 1 | no | The requested execution group was not retained in the session. |
 | `GROUP_SELECTION_STALE` | 4 | yes | The selected execution group changed. |
-| `HISTORY_PAGE_TOKEN_STALE` | 4 | yes | The history page token no longer binds this request or snapshot. |
+| `HISTORY_PAGE_TOKEN_STALE` | 4 | yes | The history or scoped evidence-read page token no longer binds this request or snapshot. |
 | `IDEMPOTENCY_KEY_REUSED` | 2 | no | The idempotency key is bound to another request. |
 | `INTERNAL_ERROR` | 6 | no | An unexpected internal error occurred. |
 | `ITEM_ALREADY_SET` | 4 | yes | The item was expected to be unset. |
@@ -303,10 +303,11 @@ safe reassessment, not blind resubmission with new fences.
 Ordinary resolution and token-backed evidence reads use the same Engine UUID
 comparison and typed mismatch construction. Both generations retain the exact
 `workspace-uuid-mismatch-details/v3` expected/actual fields and diagnosis recipe.
-Ordinary UUID checks follow Store binding admission and precede resolver-stage
-native revalidation. Continuation reads check the supplied UUID after the view
-and token session/item binding, before supplied session and consumer-attempt
-checks. Invalid configuration or corrupt persisted identity can therefore fail
+Ordinary UUID checks, including scoped `evidence.read` with or without a page
+token, follow Store binding admission and precede resolver-stage native
+revalidation. Legacy Procedure v2 continuation reads check the supplied UUID
+after the view and token session/item binding, before supplied session and
+consumer-attempt checks. Invalid configuration or corrupt persisted identity can therefore fail
 admission before either comparison; a validly bound stale token with a wrong
 UUID retains `WORKSPACE_UUID_MISMATCH` priority.
 
@@ -503,14 +504,25 @@ invalid citation targets retain `CRITERION_CITATION_INVALID`, exit 1 and the
 existing generation-specific details. Rejections create no partial results or
 success outcomes.
 
-Malformed/oversized/cross-session/wrong-binding tokens fail `REQUEST_INVALID`
-before state comparison. Undeclared/unresolved/skipped references, unselected
-items and absent values use `EVIDENCE_NOT_AVAILABLE`. Availability precedes token
-comparison when a reference becomes unreadable. Changed bound state uses retryable
-`EVIDENCE_PAGE_TOKEN_STALE`; stale references keep `EVIDENCE_REFERENCE_STALE`.
-An offset at/past logical end uses `EVIDENCE_PAGE_TOKEN_EXHAUSTED`; the Engine never
-issues such a continuation token. A zero-length recorded value is complete and
-returns one empty terminal page. No evidence-read error writes state.
+Scoped `evidence.read` follows
+[ADR-0048](../../architecture-decision-records/0048-scoped-evidence-read-continuation-tokens.md).
+Undeclared/unresolved/skipped references, unselected items and absent values use
+`EVIDENCE_NOT_AVAILABLE`. Availability precedes token comparison when a reference
+becomes unreadable. A token that does not match
+`^sha256:[0-9a-f]{64}:[0-9a-f]{16}$` or carries a zero offset fails
+`REQUEST_INVALID`. A well-formed token whose binding no longer matches current
+state, including one issued for another workspace, session, route or selection,
+uses retryable exit-4 `HISTORY_PAGE_TOKEN_STALE` with empty details. An offset
+at/past logical end fails exit-2 `REQUEST_INVALID`; the Engine never issues such
+a continuation token. A zero-length recorded value is complete and returns one
+empty terminal page. No evidence-read error writes state.
+
+The legacy Procedure v2 evidence projection (`podway.evidence-read-result/v1`),
+which the shipped CLI does not select, keeps ADR-0024: malformed, oversized,
+cross-session and wrong-binding base64url tokens fail `REQUEST_INVALID` before
+state comparison, changed bound state uses retryable `EVIDENCE_PAGE_TOKEN_STALE`,
+stale references keep `EVIDENCE_REFERENCE_STALE`, and an offset at/past logical
+end uses `EVIDENCE_PAGE_TOKEN_EXHAUSTED`.
 
 ## Delegation failure behavior
 

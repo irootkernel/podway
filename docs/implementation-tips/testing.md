@@ -1722,10 +1722,14 @@ qualification has its own selected candidate and evidence requirements.
 ## Successor CLI integration qualification
 
 Run the `native_process_` cases in the registered `e2e_adopt001_scoped_cli`
-module, its `stale_prepared_cursor_reports_a_session_revision_conflict_without_effect`
+module, its `stale_prepared_cursor_reports_a_session_revision_conflict_without_effect`,
+`stale_pre_goal_cursor_reports_a_session_revision_conflict_without_effect`
 and `archived_session_history_reads_without_archived_report_a_session_mismatch`
-refusal cases, and the retained-work and bounded-history cases in
-`e2e_v2dfc007_native_conformance`. The suite starts the product binary in owned
+refusal cases, the retained-work and bounded-history cases in
+`e2e_v2dfc007_native_conformance`, and the
+`evidence_continuations_preserve_unicode_pages_and_rework_invalidates_old_tokens`
+and `scoped_evidence_read_refuses_exhausted_offsets_and_stales_foreign_bindings_without_effect`
+cases in `e2e_v2dfc007_runtime_cli`. The suite starts the product binary in owned
 Git fixtures. Run the complete development gate with the configured Gaori
 `full` command, which runs `make test`, on the same source candidate.
 
@@ -1738,6 +1742,8 @@ Git fixtures. Run the complete development gate with the configured Gaori
 | Replacement provenance | Two goal revisions close the selected groups. The third activation uses a different definition and cites the first group's exact retained item through an empty second group. The fixture file keeps its revised contents, and prior work leaves the current slot unrecorded. |
 | Current, archived and purged history | Record 65,536 mixed escaped and Unicode scalars and refuse one more. Reassemble both bounded pages in current and archived history. Reject a current token in archived history. Purging removes the archived value while lookup can still recover the original mutation response. |
 | Stale prepared cursor | A cursor observed before `begin` refuses later `begin` and `block` with retryable exit-4 `SESSION_REVISION_CONFLICT` and both revisions, retaining no outcome and leaving durable bytes and the observation unchanged. |
+| Stale pre-goal cursor | A cursor observed after `begin` but before `goal define` refuses later `block` and `complete` with retryable exit-4 `SESSION_REVISION_CONFLICT` and both revisions, retaining no outcome and leaving durable bytes and the observation unchanged. |
+| Scoped evidence continuation | Under [ADR-0048](../architecture-decision-records/0048-scoped-evidence-read-continuation-tokens.md), a two-page `evidence read` issues a `sha256:<64 hex>:<16 hex>` token whose offset equals the first page size. Offsets at and past the total and a zero or missing offset fail exit-2 `REQUEST_INVALID`; a well-formed token with a foreign binding, or one issued before rework, fails retryable exit-4 `HISTORY_PAGE_TOKEN_STALE`; the observation stays unchanged. |
 | Archived session location | History and group reads that name an archived session without `--archived` return exit-4 `SESSION_ID_MISMATCH` with a null actual session, both with no current session and with a successor current, while the `--archived` reads succeed and durable bytes stay unchanged. |
 
 Use these checks with the registered [guarded replan and Engine process
@@ -2086,6 +2092,13 @@ and `bash`/`zsh`/`fish` completions) and updates canonical specs and skills.
     `KindConflict` (never advising unfenced `reset --all`), moved directory
     `BindingMismatch`, and copied Git `BindingMismatch`, plus help and
     `bash`/`zsh`/`fish` completion checks;
+  - `dirws005_cli_procedure_preview_refuses_non_directory_selectors_like_other_routes`:
+    the unfenced Procedure-file `start --dry-run` (relative with and without
+    `--expect-procedure-digest`, and absolute) through `--workspace` and
+    `--worktree` refuses a regular-file selector with exit-5
+    `WORKSPACE_PATH_UNSAFE` and a missing selector with exit-5
+    `WORKSPACE_STATE_UNREADABLE`, matching `status` code, message, retryability
+    and details without creating `.podway/`;
   - `dirws005_cli_interactive_remove_refuses_target_change_after_confirmation`:
     interactive PTY `workspace remove` confirmation-target pinning (refusing
     with exit-5 `WORKSPACE_ID_CONFLICT` before lease acquisition or deletion

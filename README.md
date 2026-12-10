@@ -379,7 +379,7 @@ prepared or running state. Running deletion additionally requires
 `--progress-summary` and `--yes`. The former `--replace-eligible` and `--replace`
 CLI flags are removed. `reset` remains destructive and never archives implicitly.
 
-Inactive sessions are retained per worktree until explicitly purged or the
+Inactive sessions are retained per workspace until explicitly purged or the
 workspace runtime is reset. Podway never evicts one automatically. Inspect or
 remove retained sessions with:
 

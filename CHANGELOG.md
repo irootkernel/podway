@@ -4,6 +4,18 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ## v0.2.21 - Unreleased
 
+### Changed
+
+- Document scoped `evidence read` continuations as shipped since `v0.2.18` in ADR-0048: `sha256:<digest>:<offset>`
+  tokens, retryable `HISTORY_PAGE_TOKEN_STALE` for changed bindings and `REQUEST_INVALID` for exhausted offsets.
+
+### Fixed
+
+- Refuse a regular-file selector with `WORKSPACE_PATH_UNSAFE` and a missing one with `WORKSPACE_STATE_UNREADABLE`
+  (exit 5) on a Procedure-file `start --dry-run`, formerly `PATH_OUTSIDE_WORKTREE`, as workspace-resolving routes do.
+- Return the retryable `SESSION_REVISION_CONFLICT` (exit 4) instead of `REQUEST_INVALID` when a cursor observed
+  before the first `goal define` fences a mutation after the goal is defined.
+
 ## v0.2.20 - 2026-12-10
 
 ### Added

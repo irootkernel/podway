@@ -933,6 +933,68 @@ fn evidence_continuations_preserve_unicode_pages_and_rework_invalidates_old_toke
 }
 
 #[test]
+fn scoped_evidence_read_refuses_exhausted_offsets_and_stales_foreign_bindings_without_effect() {
+    use serde_json::json;
+    let fixture = scoped_runtime_start(&scoped_runtime_base(
+        json!({
+            "work":{"type":"action","title":"Work","intent":"Record wide current evidence.",
+                "items":[scoped_runtime_source("result",65536)]},
+            "review":{"type":"decision","title":"Review","objective":"Check current evidence.",
+                "prompt":"Is the result current?","options":[{"id":"accept","label":"Accept"}],
+                "reason":{"required":true}}
+        }),
+        vec![
+            json!({"id":"work","use":"work","next":"review"}),
+            json!({"id":"review","use":"review","routes":{"accept":{"effect":"advance","to":"plan"}},
+            "evidence_from":[{"scope":"local","node":"work","required":true,"items":["result"]}]}),
+        ],
+        false,
+    ));
+    let set = fixture.output_with_stdin(
+        &["set", "result", "--stdin", "--idempotency-key", "wide"],
+        "🦦".repeat(65_536).as_bytes(),
+    );
+    assert!(set.status.success(), "{set:?}");
+    fixture.run(&["complete", "--idempotency-key", "work-complete"]);
+    let read = ["evidence", "read", "--source", "work", "--item", "result"];
+    let first = fixture.run(&read);
+    let total = first["result"]["total"].as_u64().unwrap();
+    let token = first["result"]["next_page_token"].as_str().unwrap();
+    // ADR-0048: `sha256:<64 lowercase hex binding>:<16 lowercase hex next offset>`.
+    let (binding, offset) = token.rsplit_once(':').unwrap();
+    let digest = binding.strip_prefix("sha256:").unwrap();
+    assert_eq!((digest.len(), offset.len()), (64, 16));
+    assert!(
+        format!("{digest}{offset}")
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    );
+    assert_eq!(
+        u64::from_str_radix(offset, 16).unwrap(),
+        first["result"]["size"].as_u64().unwrap()
+    );
+    let before = scoped_runtime_observe(&fixture);
+    let page = |token: &str| {
+        let mut argv = read.to_vec();
+        argv.extend(["--page-token", token]);
+        fixture.output(&argv)
+    };
+    for exhausted in [total, total + 1] {
+        let token = format!("{binding}:{exhausted:016x}");
+        let error = scoped_runtime_error(page(&token), 2, "REQUEST_INVALID");
+        assert_eq!(error["retryable"], false);
+    }
+    for malformed in [format!("{binding}:0000000000000000"), binding.to_owned()] {
+        scoped_runtime_error(page(&malformed), 2, "REQUEST_INVALID");
+    }
+    let flipped = if digest.ends_with('0') { '1' } else { '0' };
+    let foreign = format!("sha256:{}{flipped}:{offset}", &digest[..63]);
+    let stale = scoped_runtime_error(page(&foreign), 4, "HISTORY_PAGE_TOKEN_STALE");
+    assert_eq!(stale["retryable"], true);
+    assert_eq!(scoped_runtime_observe(&fixture)["result"], before["result"]);
+}
+
+#[test]
 fn running_start_policies_preserve_or_delete_the_prior_session_with_partial_fences() {
     for preserve in [false, true] {
         for partial in [false, true] {

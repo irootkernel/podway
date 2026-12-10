@@ -129,10 +129,11 @@ release, installation, or external consumer adoption.
 | `AUT-ID-008` | `item.record_many` MUST enforce workspace UUID, session ID, session revision, active attempt, and every selected item revision before atomically changing any selected item; `goal.assess_criteria` MUST enforce workspace UUID, session ID, session revision, active attempt, and current goal revision before atomically recording any criterion assessment. |
 | `AUT-ID-009` | `begin`, terminal disposition, eligible or force replacement, and eligible or force reset MUST enforce the exact observed workspace UUID, session ID, and session revision; begin and disposition MUST NOT accept an attempt fence. |
 
-Ordinary reads enforce UUID assertions during binding resolution, before its bound
-native revalidation. Evidence continuation reads retain the supplied UUID check
-after the committed view and page-token session/item binding checks, before the
-supplied session and consumer-attempt checks. Shared Engine comparison ownership
+Ordinary reads, including scoped `evidence.read` with or without a page token,
+enforce UUID assertions during binding resolution, before its bound native
+revalidation. Legacy Procedure v2 evidence continuation reads retain the supplied
+UUID check after the committed view and page-token session/item binding checks,
+before the supplied session and consumer-attempt checks. Shared Engine comparison ownership
 does not move either boundary or bypass configuration and Store admission.
 
 `record --stdin` uses closed `podway.item-record-many-input/v1`; each operation
@@ -269,8 +270,8 @@ retain one usable template for every offered command.
 | `AUT-EVR-002` | A public value bound MUST NOT be narrower than its domain hard maximum. The named 1,048,576-byte complete `item.record_many` input bound remains independent of per-item and per-attempt limits and applies to stdin and typed Direct callers. |
 | `AUT-EVR-003` | `evidence.read` MUST read only an item selected by a currently resolved, declared evidence reference of the current consumer attempt, MUST be fenced by workspace UUID, session ID, and consumer attempt ID, and MUST create no session revision, outcome, or state change. |
 | `AUT-EVR-004` | An `evidence.read` page MUST end only at a Unicode scalar boundary for text and at an entry boundary for lists, MUST carry at most 262,144 bytes of encoded page data, and its complete encoded response including one token MUST NOT exceed 327,680 bytes. |
-| `AUT-EVR-005` | The page token MUST be opaque, at most 256 base64url characters, and validated field by field against current authoritative state on every read. It MUST NOT be represented as an authentication or authorization credential. |
-| `AUT-EVR-006` | Malformed, oversized, cross-session, and wrong-binding tokens MUST fail as `REQUEST_INVALID` before state comparison; an unresolved or skipped reference read without a token MUST fail with `EVIDENCE_NOT_AVAILABLE`; a changed bound snapshot MUST fail retryably with `EVIDENCE_PAGE_TOKEN_STALE`; and an offset at or past the logical end MUST fail with `EVIDENCE_PAGE_TOKEN_EXHAUSTED`, which the Engine MUST never issue a token for. |
+| `AUT-EVR-005` | The page token MUST be opaque to callers and validated against current authoritative state on every read. It MUST NOT be represented as an authentication or authorization credential. Under ADR-0048 the scoped route's token MUST match `^sha256:[0-9a-f]{64}:[0-9a-f]{16}$`, a binding digest the Engine recomputes from current state plus the logical offset; the legacy Procedure v2 projection keeps the ADR-0024 token of at most 256 base64url characters validated field by field. |
+| `AUT-EVR-006` | An unresolved or skipped reference read MUST fail with `EVIDENCE_NOT_AVAILABLE`, and the Engine MUST never issue a token whose offset is at or past the logical end. Under ADR-0048 the scoped route MUST refuse a malformed token or zero offset and an offset at or past the logical end as `REQUEST_INVALID`, and MUST refuse every well-formed token whose binding no longer matches current state, including a cross-session or wrong-binding token, retryably with `HISTORY_PAGE_TOKEN_STALE`. The legacy Procedure v2 projection keeps ADR-0024: malformed, oversized, cross-session, and wrong-binding tokens fail as `REQUEST_INVALID` before state comparison, a changed bound snapshot fails retryably with `EVIDENCE_PAGE_TOKEN_STALE`, and an exhausted offset fails with `EVIDENCE_PAGE_TOKEN_EXHAUSTED`. |
 | `AUT-EVR-007` | `session.next` MUST enforce five independent placement-local byte ceilings, add their actual charges to the exact complete graph-counter charge, and accept only an aggregate of at most 999,424 bytes so 49,152 bytes remain for serialization and the envelope. It MUST supply complete evidence metadata for every item in an accepted projection and MUST NOT mark its evidence metadata window truncated. Explicit selectors receive previews in declaration order for at most 32 items, and at most 128 item metadata records may appear in one response. |
 | `AUT-EVR-008` | Every parsed bound failure MUST report `field`, `actual`, `maximum`, and `unit` and name the violated constraint. `REQUEST_TOO_LARGE` is the exception for bounded stdin acceptance or complete typed-input encoding before a parsed field path is available. |
 

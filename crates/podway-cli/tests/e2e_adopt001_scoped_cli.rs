@@ -1220,6 +1220,78 @@ fn stale_prepared_cursor_reports_a_session_revision_conflict_without_effect() {
 }
 
 #[test]
+fn stale_pre_goal_cursor_reports_a_session_revision_conflict_without_effect() {
+    let fixture = Fixture::new();
+    fixture.run(&["init", "--idempotency-key", "init"]);
+    fixture.run(&[
+        "start",
+        "--preset",
+        "bug-fix-v3",
+        "--task",
+        "Refuse a stale pre-goal cursor",
+        "--idempotency-key",
+        "start",
+    ]);
+    fixture.run(&["begin", "--idempotency-key", "begin"]);
+    let pre_goal = observe(&fixture);
+    assert!(pre_goal["result"]["cursor"]["goal_revision"].is_null());
+    scoped(
+        &fixture,
+        &pre_goal,
+        &[
+            "goal",
+            "define",
+            "--goal",
+            "Fix the defect.",
+            "--criterion",
+            "c1=The defect no longer reproduces.",
+        ],
+        "goal",
+    );
+    let defined = observe(&fixture);
+    assert_eq!(defined["result"]["cursor"]["goal_revision"], 1);
+    let before = durable_snapshot(&fixture);
+    let cursor = pre_goal["result"]["cursor"].to_string();
+    for (command, key) in [
+        (
+            &["block", "--reason", "Stale pre-goal cursor probe."][..],
+            "stale-block",
+        ),
+        (&["complete"][..], "stale-complete"),
+    ] {
+        let mut argv = command.to_vec();
+        argv.extend([
+            "--if-workspace-uuid",
+            pre_goal["workspace"]["uuid"].as_str().unwrap(),
+            "--if-cursor",
+            &cursor,
+            "--idempotency-key",
+            key,
+        ]);
+        let output = fixture.output(&argv);
+        let error: ErrorEnvelopeV2 = serde_json::from_slice(&output.stdout).unwrap();
+        let error = error.as_value();
+        assert_eq!(output.status.code(), Some(4), "{error}");
+        assert_eq!(error["code"], "SESSION_REVISION_CONFLICT", "{error}");
+        assert_eq!(error["retryable"], true);
+        let details = &error["details"];
+        assert_eq!(details["schema"], "podway.revision-conflict-details/v3");
+        assert_eq!(
+            details["expected_revision"],
+            pre_goal["result"]["cursor"]["session_revision"]
+        );
+        assert_eq!(
+            details["current_revision"],
+            defined["result"]["cursor"]["session_revision"]
+        );
+        assert_eq!(details["recovery"]["command"], "session.observe");
+        assert_refusal(&fixture, output, "SESSION_REVISION_CONFLICT", Some(key));
+    }
+    assert_eq!(durable_snapshot(&fixture), before);
+    assert_eq!(observe(&fixture)["result"], defined["result"]);
+}
+
+#[test]
 fn archived_session_history_reads_without_archived_report_a_session_mismatch() {
     let fixture = Fixture::new();
     fixture.run(&["init", "--idempotency-key", "init"]);

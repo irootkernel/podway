@@ -181,7 +181,9 @@ impl LocalFailure {
             "ITEM_CONSTRAINT_FAILED" => (1, false),
             "DIGEST_CONFIRMATION_REQUIRED" => (LOCAL_USAGE_EXIT, false),
             "PROCEDURE_DIGEST_MISMATCH" => (4, false),
-            "PATH_OUTSIDE_WORKTREE" | "WORKSPACE_PATH_UNSAFE" => (5, false),
+            "PATH_OUTSIDE_WORKTREE" | "WORKSPACE_PATH_UNSAFE" | "WORKSPACE_STATE_UNREADABLE" => {
+                (5, false)
+            }
             "SESSION_START_DECISION_REQUIRED" => (5, false),
             "INTERNAL_ERROR" => (LOCAL_CLIENT_EXIT, false),
             _ => unreachable!("local failures must use a catalogued error code"),
@@ -267,6 +269,33 @@ impl LocalFailure {
             command,
         );
         failure.details = Map::from_iter([("guidance".to_owned(), json!(GUIDANCE))]);
+        failure
+    }
+
+    /// The missing-selector refusal that workspace resolution returns on Engine routes.
+    fn workspace_target_missing_unreadable(command: &str) -> Self {
+        const GUIDANCE: &str = "Target directory path does not exist or could not be accessed. Verify the target path and permissions before retrying.";
+        let mut failure = Self::catalog(
+            "WORKSPACE_STATE_UNREADABLE",
+            format!("Workspace state is corrupt or inaccessible. {GUIDANCE}"),
+            command,
+        );
+        failure.details = Map::from_iter([
+            (
+                "schema".to_owned(),
+                json!("podway.workspace-recovery-details/v2"),
+            ),
+            (
+                "recovery".to_owned(),
+                json!({
+                    "action": "diagnose_writer",
+                    "command": "version",
+                    "argv": ["podway", "--json", "version", "--identity"],
+                    "reason": GUIDANCE,
+                    "requires_explicit_authorization": false,
+                }),
+            ),
+        ]);
         failure
     }
 
@@ -1660,6 +1689,20 @@ fn enforce_symlink_leaf_policy(
         Err(LocalFailure::workspace_symlink_target_unsafe(route))
     } else {
         Ok(())
+    }
+}
+
+/// Refuses a selector that names no directory before a local read beneath it, with the
+/// classified refusal that workspace resolution returns on ordinary routes (ADR-0047 D-01).
+fn enforce_directory_selector(target: &WorkspaceTarget, command: &str) -> Result<(), LocalFailure> {
+    match fs::metadata(&target.path) {
+        Ok(metadata) if !metadata.is_dir() => {
+            Err(LocalFailure::workspace_target_not_directory_unsafe(command))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(LocalFailure::workspace_target_missing_unreadable(command))
+        }
+        _ => Ok(()),
     }
 }
 

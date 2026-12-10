@@ -838,7 +838,7 @@ CLI has no production Store or Git edge. Cycles and reverse edges are prohibited
 and [ADR-0037](../architecture-decision-records/0037-bound-procedure-graphs-at-1024-nodes.md)
 preserve these limits. Text lengths count Unicode scalar values:
 
-- one current session and one active attempt per worktree;
+- one current session and one active attempt per workspace;
 - at most 1,024 node definitions and graph placements;
 - at most 128 items per definition and attempt;
 - 1 MiB direct input and output budgets, independent of IPC;

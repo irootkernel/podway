@@ -37,7 +37,7 @@ narrative architecture and specifications when sources conflict.
 - [ADR-0021](0021-separate-session-preparation-from-execution.md): separate session preparation from execution
 - [ADR-0022](0022-bounded-correlated-daemon-logs.md): bounded correlated daemon and bootstrap logs (superseded by ADR-0038)
 - [ADR-0023](0023-daemon-owned-bootstrap-log.md): daemon-owned bounded bootstrap logging (superseded by ADR-0038)
-- [ADR-0024](0024-bounded-evidence-scale-and-paged-read-back.md): bounded evidence scale and paged read-back (superseded in part by ADR-0038)
+- [ADR-0024](0024-bounded-evidence-scale-and-paged-read-back.md): bounded evidence scale and paged read-back (superseded in part by ADR-0038 and ADR-0048)
 - [ADR-0025](0025-structurally-bound-external-check-results.md): structurally bound external check results
 - [ADR-0026](0026-retain-inactive-terminal-sessions.md): bounded inactive terminal-session retention
 - [ADR-0027](0027-state-aware-session-start.md): lifecycle-aware interactive and automated session start (superseded in part by ADR-0038)
@@ -71,3 +71,7 @@ narrative architecture and specifications when sources conflict.
   kind-tagged maintenance markers, `recovery-recipe/v3`,
   `workspace-maintenance-details/v2`, Store generation 18, D-01/D-02
   settlements, and capability detection.
+- [ADR-0048](0048-scoped-evidence-read-continuation-tokens.md): Accepted
+  settlement of the shipped scoped `evidence.read` continuation token and its
+  `HISTORY_PAGE_TOKEN_STALE` and exhausted-offset `REQUEST_INVALID` refusals
+  (supersedes ADR-0024 in part).

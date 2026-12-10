@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 
 use super::{
     Cli, Command, ExistingSessionPolicy, LocalFailure, RunResult, StartTerminalDisposition,
-    StatusPreflight, WorkspaceTarget, enforce_symlink_leaf_policy, invalid_v2_value,
-    local_result_v2, procedure_config_failure, procedure_format, read_worktree_procedure,
-    workspace_target,
+    StatusPreflight, WorkspaceTarget, enforce_directory_selector, enforce_symlink_leaf_policy,
+    invalid_v2_value, local_result_v2, procedure_config_failure, procedure_format,
+    read_worktree_procedure, workspace_target,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -298,6 +298,7 @@ pub(super) fn preview(
             None => workspace_target(cli.worktree.clone())?,
         };
         enforce_symlink_leaf_policy(&worktree, &cli.command)?;
+        enforce_directory_selector(&worktree, command)?;
         let procedure = Path::new(path);
         let source = read_worktree_procedure(&worktree, procedure)?;
         let admitted = validate_successor_definition(

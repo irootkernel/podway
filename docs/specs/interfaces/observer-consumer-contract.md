@@ -72,7 +72,7 @@ workspace kinds.
 
 ## Polling
 
-Poll only visible views. Allow one in-flight Podway process per worktree and
+Poll only visible views. Allow one in-flight Podway process per workspace and
 at most four overall. Use `status --compact` at intervals of at least 2 s for
 the focused worktree and 10 s for other listed worktrees. Pass `--timeout 250ms`
 on every poll. Fetch `observe` and history for the first valid

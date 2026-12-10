@@ -1395,6 +1395,72 @@ fn dirws005_cli_symlink_leaf_refusal_and_df063_missing_paths_under_os_ancestor_s
 }
 
 #[test]
+fn dirws005_cli_procedure_preview_refuses_non_directory_selectors_like_other_routes() {
+    // The unfenced Procedure-file preview reads beneath its selector, so a regular-file or
+    // missing selector must refuse exactly as the selector-resolving `status` route does.
+    let parent = StandaloneDir::new("dirws005-preview-selector");
+    let regular_file = parent.path().join("selector-file");
+    fs::write(&regular_file, "plain file\n").unwrap();
+    let missing = parent.path().join("selector-missing");
+    let digest = format!("sha256:{}", "0".repeat(64));
+    for (selector, code, details_schema) in [
+        (&regular_file, "WORKSPACE_PATH_UNSAFE", None),
+        (
+            &missing,
+            "WORKSPACE_STATE_UNREADABLE",
+            Some("podway.workspace-recovery-details/v2"),
+        ),
+    ] {
+        let selector_text = selector.to_str().unwrap();
+        let absolute_procedure = selector.join("p.yaml");
+        let absolute_procedure = absolute_procedure.to_str().unwrap();
+        for flag in ["--workspace", "--worktree"] {
+            let expected =
+                podway_err_json(parent.path(), &["--json", flag, selector_text, "status"], 5);
+            assert_eq!(expected["code"], code, "{flag}: {expected}");
+            assert_eq!(
+                expected["details"].get("schema").and_then(Value::as_str),
+                details_schema,
+                "{flag}: {expected}"
+            );
+            for procedure in [
+                &["--procedure", "p.yaml"][..],
+                &[
+                    "--procedure",
+                    "p.yaml",
+                    "--expect-procedure-digest",
+                    &digest,
+                ][..],
+                &[
+                    "--procedure",
+                    absolute_procedure,
+                    "--expect-procedure-digest",
+                    &digest,
+                ][..],
+            ] {
+                let args = [
+                    &["--json", flag, selector_text, "start"][..],
+                    procedure,
+                    &["--task", "Preview selector refusal", "--dry-run"][..],
+                ]
+                .concat();
+                let refused = podway_err_json(parent.path(), &args, 5);
+                assert_eq!(refused["command"], "session.start", "{args:?}: {refused}");
+                for field in ["code", "message", "retryable", "exit_code", "details"] {
+                    assert_eq!(
+                        refused[field], expected[field],
+                        "{args:?}: {field}: {refused}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(fs::read_to_string(&regular_file).unwrap(), "plain file\n");
+    assert!(!missing.exists());
+    assert!(!parent.path().join(".podway").exists());
+}
+
+#[test]
 fn dirws005_cli_df062_human_workspace_id_conflict_hints_and_help_completions() {
     // 1. Same-root `.git` inside an existing standalone directory workspace: human mode MUST NOT
     //    advise `confirm an unfenced reset --all`, and must advise removing `.git` instead.
